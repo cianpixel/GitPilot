@@ -234,6 +234,10 @@ export function ChangesPane({
     if (next.id) {
       void touchIdentity(next.id);
     }
+    // Auto-save to repo git config so future commits use this identity.
+    if (repo && next.name && next.email) {
+      void ipc.git.setIdentity(repo.path, next.name, next.email);
+    }
   }
 
   async function refresh() {
