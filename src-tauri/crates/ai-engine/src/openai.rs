@@ -13,7 +13,7 @@ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
-use crate::prompt::{build_messages, Role};
+use crate::prompt::build_messages;
 use crate::provider::{
     parse_commit_message, CommitMessageChunk, CommitMessageRequest, CommitMessageResult,
     LlmProvider,
@@ -79,6 +79,7 @@ struct StreamChunk {
 struct StreamChoice {
     #[serde(default)]
     delta: StreamDelta,
+    #[allow(dead_code)]
     #[serde(default)]
     finish_reason: Option<String>,
 }

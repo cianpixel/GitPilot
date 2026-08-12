@@ -48,6 +48,7 @@ pub struct CommitMessageResult {
     pub raw: String,
 }
 
+#[allow(dead_code)]
 pub type ChunkStream = Pin<Box<dyn Stream<Item = LlmResult<CommitMessageChunk>> + Send + 'static>>;
 
 #[async_trait]

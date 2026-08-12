@@ -1,7 +1,9 @@
 # --- Build ---
 dist/
+dist-node/
 target/
 *.local
+*.tsbuildinfo
 
 # --- Dependencies ---
 node_modules/

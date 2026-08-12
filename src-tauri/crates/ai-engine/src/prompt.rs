@@ -61,6 +61,7 @@ pub fn build_messages(req: &CommitMessageRequest) -> Vec<(Role, String)> {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
 pub enum Role {
     System,
     User,

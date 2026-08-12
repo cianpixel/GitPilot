@@ -10,7 +10,7 @@ use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
-use crate::prompt::{build_messages, Role};
+use crate::prompt::build_messages;
 use crate::provider::{
     parse_commit_message, CommitMessageChunk, CommitMessageRequest, CommitMessageResult,
     LlmProvider,
@@ -50,7 +50,7 @@ impl OllamaProvider {
         self
     }
 
-    pub fn with_api_key(mut self, _key: SecretString) -> Self {
+    pub fn with_api_key(self, _key: SecretString) -> Self {
         // Ollama does not require auth by default; ignore.
         self
     }
@@ -81,7 +81,7 @@ struct StreamChunk {
     message: Option<DeltaMsg>,
     #[serde(default)]
     done: bool,
-    #[serde(default)]
+    #[allow(dead_code)]
     response: Option<String>,
 }
 
