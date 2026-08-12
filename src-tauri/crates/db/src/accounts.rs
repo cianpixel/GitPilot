@@ -62,6 +62,59 @@ pub fn delete(db: &Db, id: uuid::Uuid) -> DbResult<()> {
     })
 }
 
+#[derive(Debug, Default)]
+pub struct UpdateAccountInput {
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<Option<String>>,
+}
+
+pub fn update(db: &Db, id: uuid::Uuid, input: UpdateAccountInput) -> DbResult<()> {
+    db.with_conn(|c| {
+        let mut parts = Vec::new();
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+
+        if let Some(username) = input.username {
+            parts.push("username = ?");
+            params_vec.push(Box::new(username));
+        }
+        if let Some(email) = input.email {
+            parts.push("email = ?");
+            params_vec.push(Box::new(email));
+        }
+        if let Some(display_name) = input.display_name {
+            parts.push("display_name = ?");
+            params_vec.push(Box::new(display_name));
+        }
+        if let Some(avatar_url) = input.avatar_url {
+            match avatar_url {
+                Some(url) => {
+                    parts.push("avatar_url = ?");
+                    params_vec.push(Box::new(Some(url)));
+                }
+                None => {
+                    parts.push("avatar_url = NULL");
+                }
+            }
+        }
+
+        if parts.is_empty() {
+            return Ok(());
+        }
+
+        params_vec.push(Box::new(id.to_string()));
+        let sql = format!(
+            "UPDATE accounts SET {} WHERE id = ?",
+            parts.join(", ")
+        );
+
+        let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        c.execute(&sql, params_refs.as_slice())?;
+        Ok(())
+    })
+}
+
 /// Touch `last_used_at` to now for the given account id.
 /// Called by the UI whenever the user switches to or selects an account,
 /// so the next app launch restores the last-used selection.

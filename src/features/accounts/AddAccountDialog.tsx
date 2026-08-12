@@ -1,55 +1,91 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Github, KeyRound, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAccountStore } from "@/features/accounts/store";
-import type { AddAccountInput, Provider } from "@/lib/ipc";
+import type { AddAccountInput, Provider, AccountView, UpdateAccountInput } from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 interface Props {
   open: boolean;
   onClose: () => void;
+  /** When provided, the dialog opens in edit mode for that account. */
+  account?: AccountView | null;
 }
 
-export function AddAccountDialog({ open, onClose }: Props) {
+export function AddAccountDialog({ open, onClose, account }: Props) {
   const { t } = useTranslation();
   const add = useAccountStore((s) => s.add);
+  const update = useAccountStore((s) => s.update);
 
-  const [provider, setProvider] = useState<Provider>("github");
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const isEdit = !!account;
+
+  useEffect(() => {
+    if (account) {
+      setProvider(account.provider);
+      setUsername(account.username);
+      setEmail(account.email);
+      setDisplayName(account.display_name);
+    } else {
+      setProvider("github");
+      setUsername("");
+      setEmail("");
+      setDisplayName("");
+    }
+    setToken("");
+  }, [account]);
+
+  const [provider, setProvider] = useState<Provider>(account?.provider ?? "github");
+  const [username, setUsername] = useState(account?.username ?? "");
+  const [email, setEmail] = useState(account?.email ?? "");
+  const [displayName, setDisplayName] = useState(account?.display_name ?? "");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
 
   function reset() {
-    setProvider("github");
-    setUsername("");
-    setEmail("");
-    setDisplayName("");
+    setProvider(account?.provider ?? "github");
+    setUsername(account?.username ?? "");
+    setEmail(account?.email ?? "");
+    setDisplayName(account?.display_name ?? "");
     setToken("");
   }
 
   async function submit() {
-    if (!username.trim() || !email.trim() || !token.trim()) {
+    if (!username.trim() || !email.trim()) {
       notify.warning(
-        t("accounts.requiredHint", "Username, email, and token are required"),
+        t("accounts.requiredHint", "Username and email are required"),
       );
+      return;
+    }
+    if (!isEdit && !token.trim()) {
+      notify.warning(t("accounts.tokenRequired", "Token is required"));
       return;
     }
     setBusy(true);
     try {
-      const input: AddAccountInput = {
-        provider,
-        username: username.trim(),
-        email: email.trim(),
-        display_name: displayName.trim() || username.trim(),
-        avatar_url: null,
-        token: token.trim(),
-      };
-      await add(input);
-      notify.success(t("accounts.added", "Account added"));
+      if (isEdit) {
+        const input: UpdateAccountInput = {
+          username: username.trim(),
+          email: email.trim(),
+          display_name: displayName.trim() || username.trim(),
+          avatar_url: account.avatar_url,
+          ...(token.trim() ? { token: token.trim() } : {}),
+        };
+        await update(account.id, input);
+        notify.success(t("accounts.updated", "Account updated"));
+      } else {
+        const input: AddAccountInput = {
+          provider,
+          username: username.trim(),
+          email: email.trim(),
+          display_name: displayName.trim() || username.trim(),
+          avatar_url: null,
+          token: token.trim(),
+        };
+        await add(input);
+        notify.success(t("accounts.added", "Account added"));
+      }
       reset();
       onClose();
     } catch (e) {
@@ -81,7 +117,9 @@ export function AddAccountDialog({ open, onClose }: Props) {
             <header className="flex items-center justify-between border-b px-5 py-3">
               <h2 className="flex items-center gap-2 font-semibold">
                 <KeyRound className="size-4" />
-                {t("accounts.addPatTitle", "Add account with PAT")}
+                {isEdit
+                  ? t("accounts.editTitle", "Edit account")
+                  : t("accounts.addPatTitle", "Add account with PAT")}
               </h2>
               <button
                 onClick={onClose}
@@ -93,30 +131,32 @@ export function AddAccountDialog({ open, onClose }: Props) {
             </header>
 
             <div className="space-y-4 p-5">
-              {/* Provider tabs */}
-              <div className="flex gap-1 border-b bg-muted/30 -mx-5 px-5 pt-1">
-                {(["github", "gitlab"] as const).map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => setProvider(p)}
-                    className={cn(
-                      "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
-                      provider === p
-                        ? "border-b-2 border-primary text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {p === "github" ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Github className="size-3" />
-                        GitHub
-                      </span>
-                    ) : (
-                      "GitLab"
-                    )}
-                  </button>
-                ))}
-              </div>
+              {/* Provider tabs - hidden in edit mode */}
+              {!isEdit && (
+                <div className="flex gap-1 border-b bg-muted/30 -mx-5 px-5 pt-1">
+                  {(["github", "gitlab"] as const).map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setProvider(p)}
+                      className={cn(
+                        "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
+                        provider === p
+                          ? "border-b-2 border-primary text-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {p === "github" ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Github className="size-3" />
+                          GitHub
+                        </span>
+                      ) : (
+                        "GitLab"
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <Field
                 label={t("accounts.username", "Username")}
@@ -139,10 +179,18 @@ export function AddAccountDialog({ open, onClose }: Props) {
                 placeholder="The Octocat"
               />
               <Field
-                label={t("accounts.token", "Personal Access Token")}
+                label={
+                  isEdit
+                    ? t("accounts.newToken", "New Personal Access Token")
+                    : t("accounts.token", "Personal Access Token")
+                }
                 value={token}
                 onChange={setToken}
-                placeholder={provider === "github" ? "ghp_…" : "glpat-…"}
+                placeholder={
+                  isEdit
+                    ? t("accounts.tokenPlaceholderEdit", "Leave blank to keep existing token")
+                    : (provider === "github" ? "ghp_…" : "glpat-…")
+                }
                 type="password"
                 hint={t(
                   "accounts.tokenHint",
@@ -163,7 +211,7 @@ export function AddAccountDialog({ open, onClose }: Props) {
                 disabled={busy}
                 className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
-                {t("actions.add")}
+                {isEdit ? t("actions.save") : t("actions.add")}
               </button>
             </footer>
           </motion.div>

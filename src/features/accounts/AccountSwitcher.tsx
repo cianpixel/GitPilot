@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Github, Plus } from "lucide-react";
+import { Check, Github, Plus, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
@@ -30,8 +30,8 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
   } = useAccountStore();
   const activeRepoId = useRepoStore((s) => s.activeRepoId);
   const [filter, setFilter] = useState("");
-  const [hovered, setHovered] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [editAccount, setEditAccount] = useState<ipc.AccountView | null>(null);
 
   useEffect(() => {
     if (switcherOpen) load();
@@ -128,46 +128,59 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
                 filtered.map((a) => (
                   <li
                     key={a.id}
-                    onMouseEnter={() => setHovered(a.id)}
-                    onMouseLeave={() => setHovered(null)}
-                    onClick={() => handleSelect(a)}
                     className={cn(
-                      "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 transition-colors",
-                      (hovered === a.id || checkedId === a.id) &&
-                        "bg-accent",
+                      "group flex items-center gap-3 rounded-lg px-3 py-2 transition-colors",
+                      checkedId === a.id
+                        ? "bg-accent"
+                        : "hover:bg-accent",
                     )}
                   >
                     <div
-                      className={cn(
-                        "size-8 shrink-0 rounded-full",
-                        a.provider === "github"
-                          ? "bg-provider-github/20 text-provider-github"
-                          : "bg-provider-gitlab/20 text-provider-gitlab",
-                      )}
+                      onClick={() => handleSelect(a)}
+                      className="flex flex-1 cursor-pointer items-center gap-3"
                     >
-                      {a.avatar_url ? (
-                        <img
-                          src={a.avatar_url}
-                          alt={a.username}
-                          className="size-8 rounded-full"
-                        />
-                      ) : (
-                        <span className="flex size-full items-center justify-center font-mono text-sm">
-                          {a.username[0]?.toUpperCase()}
-                        </span>
+                      <div
+                        className={cn(
+                          "size-8 shrink-0 rounded-full",
+                          a.provider === "github"
+                            ? "bg-provider-github/20 text-provider-github"
+                            : "bg-provider-gitlab/20 text-provider-gitlab",
+                        )}
+                      >
+                        {a.avatar_url ? (
+                          <img
+                            src={a.avatar_url}
+                            alt={a.username}
+                            className="size-8 rounded-full"
+                          />
+                        ) : (
+                          <span className="flex size-full items-center justify-center font-mono text-sm">
+                            {a.username[0]?.toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">
+                          {a.display_name}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {a.email}
+                        </div>
+                      </div>
+                      {checkedId === a.id && (
+                        <Check className="size-4 text-primary" />
                       )}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">
-                        {a.display_name}
-                      </div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {a.email}
-                      </div>
-                    </div>
-                    {checkedId === a.id && (
-                      <Check className="size-4 text-primary" />
-                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditAccount(a);
+                      }}
+                      className="size-7 rounded-md p-1.5 opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100"
+                      aria-label="Edit account"
+                    >
+                      <Pencil className="size-3" />
+                    </button>
                   </li>
                 ))
               )}
@@ -190,6 +203,11 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
         </motion.div>
       )}
       <AddAccountDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      <AddAccountDialog
+        open={!!editAccount}
+        onClose={() => setEditAccount(null)}
+        account={editAccount}
+      />
     </>
   );
 }

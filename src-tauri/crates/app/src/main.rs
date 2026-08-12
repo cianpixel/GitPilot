@@ -48,6 +48,7 @@ fn main() {
             commands::health::ping,
             commands::accounts::list_accounts,
             commands::accounts::add_account,
+            commands::accounts::update_account,
             commands::accounts::remove_account,
             commands::accounts::current_account,
             commands::accounts::touch_account,

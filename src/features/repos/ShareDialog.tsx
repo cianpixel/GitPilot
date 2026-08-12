@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Globe, Lock, LockOpen, Search, X, GitBranch, AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,7 +20,9 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
   const { t } = useTranslation();
   const effectiveRepoPath = initialRepoPath ?? repoPath;
   const { accounts } = useAccountStore();
+  const { repos } = useRepoStore();
   const activeRepoId = useRepoStore((s) => s.activeRepoId);
+  const activeRepo = repos.find((r) => r.id === activeRepoId);
   const activeAccount = useAccountForRepo(activeRepoId);
   const currentAccount = accounts.find((a) => a.id === activeAccount?.id) ?? accounts[0] ?? null;
 
@@ -30,6 +32,8 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadingRepos, setLoadingRepos] = useState(false);
+  // Cache remote repos by accountId - persists across tab/account switches
+  const [cachedRepos, setCachedRepos] = useState<Record<string, ipc.RemoteRepoView[]>>({});
 
   // Form for creating new repo
   const [newRepoName, setNewRepoName] = useState("");
@@ -39,39 +43,51 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
   // Check existing remotes
   const [hasRemote, setHasRemote] = useState(false);
 
+  const loadRemoteRepos = useCallback(() => {
+    if (!selectedAccountId) return;
+    if (cachedRepos[selectedAccountId]) {
+      setRemoteRepos(cachedRepos[selectedAccountId]);
+      return;
+    }
+    setLoadingRepos(true);
+    ipc.share.listRemoteRepos(selectedAccountId)
+      .then((repos) => {
+        setRemoteRepos(repos);
+        setCachedRepos((prev) => ({ ...prev, [selectedAccountId]: repos }));
+      })
+      .catch((e) => {
+        notify.error(notify.humanize(notify.fromError(e)));
+      })
+      .finally(() => {
+        setLoadingRepos(false);
+      });
+  }, [selectedAccountId, cachedRepos]);
+
+  // Reset state on open, clear cache on close
   useEffect(() => {
     if (open) {
       setStep(currentAccount ? "select" : "account");
       setSelectedAccountId(currentAccount?.id ?? null);
       setFilter("");
       setBusy(false);
-      // Check if repo has remote
+      setRemoteRepos([]);
       ipc.git.remotes(effectiveRepoPath).then((remotes) => {
         setHasRemote(remotes.length > 0);
       }).catch(() => {
         setHasRemote(false);
       });
+    } else {
+      setCachedRepos({});
+      setRemoteRepos([]);
     }
   }, [open, effectiveRepoPath, currentAccount]);
 
-  async function loadRemoteRepos() {
-    if (!selectedAccountId) return;
-    setLoadingRepos(true);
-    try {
-      const repos = await ipc.share.listRemoteRepos(selectedAccountId);
-      setRemoteRepos(repos);
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-    } finally {
-      setLoadingRepos(false);
-    }
-  }
-
+  // Load repos when on select tab
   useEffect(() => {
-    if (step === "select" && selectedAccountId) {
+    if (open && step === "select" && selectedAccountId) {
       loadRemoteRepos();
     }
-  }, [step, selectedAccountId]);
+  }, [open, step, selectedAccountId, loadRemoteRepos]);
 
   const filteredRepos = useMemo(() => {
     if (!filter) return remoteRepos;
@@ -84,14 +100,12 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
     );
   }, [remoteRepos, filter]);
 
-  // Suggest repo name from folder name
+  // Suggest repo name from Repositories pane
   useEffect(() => {
     if (step === "create" && !newRepoName) {
-      const parts = effectiveRepoPath.replace(/[/\\].*$/, "").split(/[/\\]/);
-      const folderName = parts[parts.length - 1] ?? "";
-      setNewRepoName(folderName);
+      setNewRepoName(activeRepo?.name ?? "");
     }
-  }, [step, effectiveRepoPath]);
+  }, [step, activeRepo?.name]);
 
   async function handleSelectExisting(repo: ipc.RemoteRepoView) {
     if (!selectedAccountId) return;

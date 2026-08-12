@@ -21,6 +21,15 @@ pub struct AddAccountInput {
     pub token: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateAccountInput {
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub token: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct AccountView {
     pub id: Uuid,
@@ -89,6 +98,48 @@ pub async fn add_account(
         display_name: account.display_name,
         avatar_url: account.avatar_url,
         created_at: account.created_at,
+    })
+}
+
+#[tauri::command]
+pub async fn update_account(
+    state: State<'_, AppState>,
+    id: Uuid,
+    input: UpdateAccountInput,
+) -> CommandResult<AccountView> {
+    // 1. Update SQLite metadata.
+    db::accounts::update(&state.db, id, db::accounts::UpdateAccountInput {
+        username: input.username,
+        email: input.email,
+        display_name: input.display_name,
+        avatar_url: input.avatar_url.map(Some),
+    })?;
+
+    // 2. If a new token was provided, update the keyring.
+    if let Some(token) = input.token {
+        if let Some(acc) = db::accounts::get(&state.db, id)? {
+            let store = KeyringStore::new();
+            store
+                .set(
+                    &acc.keyring_key,
+                    secrecy::SecretString::new(token.into_boxed_str()),
+                )
+                .map_err(|e| crate::commands::CommandError::Auth(e.to_string()))?;
+        }
+    }
+
+    // 3. Return the updated account.
+    let acc = db::accounts::get(&state.db, id)?
+        .ok_or(crate::commands::CommandError::NotFound)?;
+    Ok(AccountView {
+        is_current: true,
+        id: acc.id,
+        provider: acc.provider,
+        username: acc.username,
+        email: acc.email,
+        display_name: acc.display_name,
+        avatar_url: acc.avatar_url,
+        created_at: acc.created_at,
     })
 }
 

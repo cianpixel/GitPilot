@@ -39,10 +39,20 @@ export interface AddAccountInput {
   token: string;
 }
 
+export interface UpdateAccountInput {
+  username?: string;
+  email?: string;
+  display_name?: string;
+  avatar_url?: string | null;
+  token?: string;
+}
+
 export const accounts = {
   list: () => tauriInvoke<AccountView[]>("list_accounts"),
   add: (input: AddAccountInput) =>
     tauriInvoke<AccountView>("add_account", { input }),
+  update: (id: string, input: UpdateAccountInput) =>
+    tauriInvoke<AccountView>("update_account", { id, input }),
   remove: (id: string) => tauriInvoke<void>("remove_account", { id }),
   current: () => tauriInvoke<AccountView | null>("current_account"),
   /** Touch last_used_at so the next app launch restores this account. */

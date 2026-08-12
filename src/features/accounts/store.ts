@@ -23,6 +23,7 @@ interface AccountState {
   /** Pin an account to a specific repo: writes preferred_account_id to the
    *  repo's settings JSON in SQLite and keeps the in-memory map in sync. */
   setForRepo: (repoId: string, account: ipc.AccountView | null) => Promise<void>;
+  update: (id: string, input: ipc.UpdateAccountInput) => Promise<ipc.AccountView>;
 }
 
 export const useAccountStore = create<AccountState>((set, get) => ({
@@ -72,6 +73,11 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     // 3. Reload repos so the updated `preferred_account_id` is visible to
     //    all components that read from useRepoStore.
     await useRepoStore.getState().loadRepos();
+  },
+  async update(id, input) {
+    const acct = await ipc.accounts.update(id, input);
+    await get().load();
+    return acct;
   },
 }));
 
