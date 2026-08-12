@@ -4,12 +4,12 @@
 //! serializable values; failures are turned into a uniform `CommandError`
 //! shaped like `{ "kind": "...", "message": "..." }` for the UI.
 
-pub mod health;
 pub mod accounts;
-pub mod repos;
-pub mod history;
 pub mod ai;
 pub mod git_identities;
+pub mod health;
+pub mod history;
+pub mod repos;
 pub mod share;
 
 use serde::Serialize;

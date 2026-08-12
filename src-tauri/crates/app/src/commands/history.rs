@@ -9,9 +9,11 @@ use serde::Deserialize;
 #[tauri::command]
 pub async fn git_show(repo_path: String, oid: String) -> CommandResult<gc::CommitDetail> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::show_commit(&handle, &oid))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::show_commit(&handle, &oid))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,21 +42,21 @@ pub struct CommitOpInput {
 #[tauri::command]
 pub async fn git_cherry_pick(input: CommitOpInput) -> CommandResult<gc::CherryPickResult> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || {
-        gc::cherry_pick_commit(&handle, &input.commit_oid)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::cherry_pick_commit(&handle, &input.commit_oid))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn git_revert(input: CommitOpInput) -> CommandResult<gc::RevertResult> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || {
-        gc::revert_commit(&handle, &input.commit_oid)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::revert_commit(&handle, &input.commit_oid))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[derive(Debug, Deserialize)]

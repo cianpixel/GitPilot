@@ -5,20 +5,23 @@ use crate::state::AppState;
 use gitpilot_accounts::{KeyringStore, Provider as AccountProvider};
 use gitpilot_db as db;
 use gitpilot_git_core as gc;
-use gitpilot_git_providers::{CreateRepoInput, RemoteRepo, Provider as GitProvider};
+use gitpilot_git_providers::{CreateRepoInput, Provider as GitProvider, RemoteRepo};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 use tauri::State;
 use uuid::Uuid;
 
 /// Resolve the token for a given account.
-fn resolve_token(state: &AppState, account_id: &str) -> CommandResult<(gitpilot_accounts::Account, String)> {
+fn resolve_token(
+    state: &AppState,
+    account_id: &str,
+) -> CommandResult<(gitpilot_accounts::Account, String)> {
     let id = Uuid::parse_str(account_id)
         .map_err(|_| CommandError::Invalid("invalid account id".into()))?;
-    let acct = db::accounts::get(&state.db, id)?
-        .ok_or_else(|| CommandError::NotFound)?;
+    let acct = db::accounts::get(&state.db, id)?.ok_or_else(|| CommandError::NotFound)?;
     let store = KeyringStore::new();
-    let secret = store.get(&acct.keyring_key)
+    let secret = store
+        .get(&acct.keyring_key)
         .map_err(|e| CommandError::Auth(format!("keyring error: {e}")))?;
     Ok((acct, secret.expose_secret().to_string()))
 }
@@ -58,7 +61,9 @@ pub struct CreateRemoteRepoInput {
     pub private: bool,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 #[tauri::command]
 pub async fn create_remote_repo(
@@ -97,7 +102,9 @@ pub struct ShareRepoInput {
     pub new_repo_private: bool,
 }
 
-fn default_true_share() -> bool { true }
+fn default_true_share() -> bool {
+    true
+}
 
 #[tauri::command]
 pub async fn share_repo(
@@ -120,7 +127,8 @@ pub async fn share_repo(
 
     if remote_exists {
         // Remote exists, just push
-        let branch_name = branch.name
+        let branch_name = branch
+            .name
             .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;
         let creds = gc::Credentials {
             ssh_agent: false,
@@ -131,22 +139,23 @@ pub async fn share_repo(
             }),
             https_password: Some(token.clone()),
         };
-    let opts = gc::PushOpts {
-        remote: remote_name.clone(),
-        branch: branch_name.clone(),
-        force: false,
-        set_upstream: true,
-    };
-        return Ok(tokio::task::spawn_blocking(move || {
-            gc::ops::push(&handle, opts, &creds)
-        })
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??);
+        let opts = gc::PushOpts {
+            remote: remote_name.clone(),
+            branch: branch_name.clone(),
+            force: false,
+            set_upstream: true,
+        };
+        return Ok(
+            tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
+                .await
+                .map_err(|e| CommandError::Internal(e.to_string()))??,
+        );
     }
 
     // Remote doesn't exist - create new repo on provider
-    let repo_name = input.new_repo_name
-        .ok_or_else(|| CommandError::Invalid("new_repo_name is required when remote doesn't exist".into()))?;
+    let repo_name = input.new_repo_name.ok_or_else(|| {
+        CommandError::Invalid("new_repo_name is required when remote doesn't exist".into())
+    })?;
 
     let secret_for_api = secrecy::SecretString::from(token.clone());
     let create_input = CreateRepoInput {
@@ -158,24 +167,33 @@ pub async fn share_repo(
     // Create repo on the provider
     let _remote_repo: RemoteRepo = match acct.provider {
         AccountProvider::Github => {
-            gitpilot_git_providers::GitHubProvider::new().create_repo(&secret_for_api, create_input).await?
+            gitpilot_git_providers::GitHubProvider::new()
+                .create_repo(&secret_for_api, create_input)
+                .await?
         }
         AccountProvider::Gitlab => {
-            gitpilot_git_providers::GitLabProvider::gitlab_com().create_repo(&secret_for_api, create_input).await?
+            gitpilot_git_providers::GitLabProvider::gitlab_com()
+                .create_repo(&secret_for_api, create_input)
+                .await?
         }
     };
 
     // Construct remote URL
     let remote_url = match acct.provider {
-        AccountProvider::Github => format!("https://github.com/{}/{}.git", acct.username, repo_name),
-        AccountProvider::Gitlab => format!("https://gitlab.com/{}/{}.git", acct.username, repo_name),
+        AccountProvider::Github => {
+            format!("https://github.com/{}/{}.git", acct.username, repo_name)
+        }
+        AccountProvider::Gitlab => {
+            format!("https://gitlab.com/{}/{}.git", acct.username, repo_name)
+        }
     };
 
     // Add remote
     gc::add_remote(&handle, &remote_name, &remote_url)?;
 
     // Push
-    let branch_name = branch.name
+    let branch_name = branch
+        .name
         .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;
     let creds = gc::Credentials {
         ssh_agent: false,
@@ -192,18 +210,22 @@ pub async fn share_repo(
         force: false,
         set_upstream: true,
     };
-    let result: gc::PushResult = tokio::task::spawn_blocking(move || {
-        gc::ops::push(&handle, opts, &creds)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??;
+    let result: gc::PushResult =
+        tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??;
 
     // Validate push result
     if result.updated_refs.iter().any(|r| r.rejection.is_some()) {
-        let failures: Vec<String> = result.updated_refs.iter()
+        let failures: Vec<String> = result
+            .updated_refs
+            .iter()
             .filter_map(|r| r.rejection.clone())
             .collect();
-        return Err(CommandError::Push(format!("Push rejected: {}", failures.join("; "))));
+        return Err(CommandError::Push(format!(
+            "Push rejected: {}",
+            failures.join("; ")
+        )));
     }
 
     Ok(result)

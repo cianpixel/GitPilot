@@ -5,14 +5,14 @@
 //! which routes to the configured provider. Responses are streamed as
 //! `CommitMessageChunk` events so the UI can render tokens as they arrive.
 
-mod provider;
 mod prompt;
+mod provider;
 mod stream;
 
-pub mod openai;
 pub mod anthropic;
-pub mod ollama;
 pub mod gemini;
+pub mod ollama;
+pub mod openai;
 
 pub use provider::{
     CommitMessageChunk, CommitMessageRequest, CommitMessageResult, LlmClient, LlmProvider,

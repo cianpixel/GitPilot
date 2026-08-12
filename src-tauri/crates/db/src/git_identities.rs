@@ -204,11 +204,7 @@ fn row_to_identity(row: &rusqlite::Row<'_>) -> rusqlite::Result<GitIdentity> {
     let linked_str: Option<String> = row.get(5)?;
     let linked_account_id = match linked_str {
         Some(s) if !s.is_empty() => Some(Uuid::parse_str(&s).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(
-                5,
-                rusqlite::types::Type::Text,
-                Box::new(e),
-            )
+            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
         })?),
         _ => None,
     };
@@ -221,17 +217,12 @@ fn row_to_identity(row: &rusqlite::Row<'_>) -> rusqlite::Result<GitIdentity> {
         avatar_url: row.get(3)?,
         provider: row.get(4)?,
         linked_account_id,
-        last_used_at: last_used_ts
-            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-        created_at: DateTime::<Utc>::from_timestamp(created_at_ts, 0)
-            .unwrap_or_else(Utc::now),
+        last_used_at: last_used_ts.and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
+        created_at: DateTime::<Utc>::from_timestamp(created_at_ts, 0).unwrap_or_else(Utc::now),
     })
 }
 
-fn get_by_id_conn(
-    c: &rusqlite::Connection,
-    id: Uuid,
-) -> DbResult<Option<GitIdentity>> {
+fn get_by_id_conn(c: &rusqlite::Connection, id: Uuid) -> DbResult<Option<GitIdentity>> {
     let mut stmt = c.prepare(
         "SELECT id, name, email, avatar_url, provider, linked_account_id, last_used_at, created_at
          FROM git_identities WHERE id = ?1",

@@ -1,4 +1,4 @@
-﻿//! SQLite persistence layer. Holds the canonical record of accounts (without
+//! SQLite persistence layer. Holds the canonical record of accounts (without
 //! secrets — those live in the OS keyring) and the list of repositories the
 //! user has added to GitPilot.
 
@@ -55,8 +55,7 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
 
         // Run migrations synchronously; we have exclusive access right now.
-        let report = migrations::run(&mut conn)
-            .map_err(|e| DbError::Migration(e.to_string()))?;
+        let report = migrations::run(&mut conn).map_err(|e| DbError::Migration(e.to_string()))?;
         if !report.applied_migrations().is_empty() {
             tracing::info!(target: "db", "applied migrations: {:?}", report.applied_migrations());
         }
@@ -72,8 +71,7 @@ impl Db {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         // In-memory dbs need migrations applied explicitly so unit tests
         // see the same schema as a real on-disk database.
-        let _report = migrations::run(&mut conn)
-            .map_err(|e| DbError::Migration(e.to_string()))?;
+        let _report = migrations::run(&mut conn).map_err(|e| DbError::Migration(e.to_string()))?;
         Ok(Self {
             inner: Arc::new(Mutex::new(conn)),
             path: PathBuf::from(":memory:"),
@@ -91,10 +89,7 @@ impl Db {
         // If a thread panicked while holding the lock, the data may be
         // in an inconsistent state. For a single-connection SQLite db we
         // accept the risk for v0.1 and log loudly.
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard)
     }
 }

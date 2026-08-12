@@ -1,4 +1,4 @@
-﻿//! GitLab provider. Uses PAT primarily; Device Flow is available on
+//! GitLab provider. Uses PAT primarily; Device Flow is available on
 //! self-hosted GitLab 15.0+ but is not exercised here — we lean on PAT and
 //! OAuth Web Flow for self-hosted via a redirect URI configured at app
 //! creation time. This module ships the PAT-first path; OAuth can be
@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use crate::{
-    DeviceFlowPoll, DeviceFlowStart, Provider, ProviderError, ProviderResult, PullRequestRef,
-    PullRequestRequest, RemoteRepo, CreateRepoInput, UserIdentity,
+    CreateRepoInput, DeviceFlowPoll, DeviceFlowStart, Provider, ProviderError, ProviderResult,
+    PullRequestRef, PullRequestRequest, RemoteRepo, UserIdentity,
 };
 
 pub struct GitLabProvider {
@@ -72,14 +72,22 @@ impl Provider for GitLabProvider {
         "gitlab"
     }
 
-    async fn start_device_flow(&self, _client_id: &str, _scopes: &[&str]) -> ProviderResult<DeviceFlowStart> {
+    async fn start_device_flow(
+        &self,
+        _client_id: &str,
+        _scopes: &[&str],
+    ) -> ProviderResult<DeviceFlowStart> {
         // GitLab OAuth uses a web-redirect flow, not Device Flow on gitlab.com.
         // For self-hosted GitLab 15.0+ we could implement device flow here,
         // but we keep the surface narrow for v1 and recommend PAT.
         Err(ProviderError::NotImplemented)
     }
 
-    async fn poll_device_flow(&self, _device_code: &str, _poll_interval: Duration) -> ProviderResult<DeviceFlowPoll> {
+    async fn poll_device_flow(
+        &self,
+        _device_code: &str,
+        _poll_interval: Duration,
+    ) -> ProviderResult<DeviceFlowPoll> {
         Err(ProviderError::NotImplemented)
     }
 
@@ -120,7 +128,11 @@ impl Provider for GitLabProvider {
         })
     }
 
-    async fn open_pull_request(&self, token: &SecretString, req: PullRequestRequest) -> ProviderResult<PullRequestRef> {
+    async fn open_pull_request(
+        &self,
+        token: &SecretString,
+        req: PullRequestRequest,
+    ) -> ProviderResult<PullRequestRef> {
         // GitLab calls them "merge requests". Project ID is path-encoded.
         let url = format!(
             "{}/api/v4/projects/{}/merge_requests",
@@ -162,9 +174,14 @@ impl Provider for GitLabProvider {
             default_branch: String,
             web_url: String,
         }
-        fn default_branch() -> String { "main".to_string() }
+        fn default_branch() -> String {
+            "main".to_string()
+        }
 
-        let url = format!("{}/api/v4/projects?membership=true&per_page=100&order_by=updated_at", self.base_url);
+        let url = format!(
+            "{}/api/v4/projects?membership=true&per_page=100&order_by=updated_at",
+            self.base_url
+        );
         let repos: Vec<RepoResp> = self
             .http
             .get(&url)
@@ -189,7 +206,11 @@ impl Provider for GitLabProvider {
             .collect())
     }
 
-    async fn create_repo(&self, token: &SecretString, input: CreateRepoInput) -> ProviderResult<RemoteRepo> {
+    async fn create_repo(
+        &self,
+        token: &SecretString,
+        input: CreateRepoInput,
+    ) -> ProviderResult<RemoteRepo> {
         #[derive(Serialize)]
         struct CreateReq<'a> {
             name: &'a str,
@@ -210,7 +231,9 @@ impl Provider for GitLabProvider {
             default_branch: String,
             web_url: String,
         }
-        fn default_branch() -> String { "main".to_string() }
+        fn default_branch() -> String {
+            "main".to_string()
+        }
 
         let resp: CreateResp = self
             .http

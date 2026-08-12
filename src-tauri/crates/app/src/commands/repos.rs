@@ -24,10 +24,7 @@ use uuid::Uuid;
 /// If `account_id` is `None`, or the account/token can't be loaded, this
 /// returns `Credentials::default()` so the caller can fall back to SSH-agent
 /// or local-only git config.
-fn resolve_credentials(
-    state: &AppState,
-    account_id: Option<&str>,
-) -> gc::Credentials {
+fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Credentials {
     let Some(id_str) = account_id else {
         tracing::debug!("resolve_credentials: no account_id supplied");
         return gc::Credentials::default();
@@ -166,10 +163,7 @@ pub async fn commit_log(
 }
 
 #[tauri::command]
-pub async fn diff(
-    repo_path: String,
-    target: Option<String>,
-) -> CommandResult<Vec<gc::FileDiff>> {
+pub async fn diff(repo_path: String, target: Option<String>) -> CommandResult<Vec<gc::FileDiff>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
     let target = match target.as_deref() {
         Some("index_vs_head") => gc::diff::DiffTarget::IndexVsHead,
@@ -210,7 +204,11 @@ pub async fn commit(input: CommitInput) -> CommandResult<String> {
 
 #[tauri::command]
 pub async fn clone(input: CloneInput) -> CommandResult<()> {
-    gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &gc::Credentials::default())?;
+    gc::ops::clone(
+        &input.url,
+        &PathBuf::from(&input.dest),
+        &gc::Credentials::default(),
+    )?;
     Ok(())
 }
 
@@ -256,8 +254,12 @@ pub async fn git_identity(repo_path: String) -> CommandResult<gc::GitIdentity> {
 /// override" from "no config at all").
 #[tauri::command]
 pub async fn git_global_identity() -> CommandResult<gc::GitIdentity> {
-    let name = read_global("user.name").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let email = read_global("user.email").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let name = read_global("user.name")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let email = read_global("user.email")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     Ok(gc::GitIdentity { name, email })
 }
 
@@ -281,11 +283,7 @@ fn read_global(key: &str) -> Option<String> {
 #[tauri::command]
 pub async fn git_set_identity(input: SetIdentityInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::set_identity(
-        &handle,
-        input.name.as_deref(),
-        input.email.as_deref(),
-    )?;
+    gc::set_identity(&handle, input.name.as_deref(), input.email.as_deref())?;
     Ok(())
 }
 
@@ -313,12 +311,7 @@ pub async fn git_remove_remote(input: RemoteMutationInput) -> CommandResult<()> 
 #[tauri::command]
 pub async fn git_set_remote_url(input: RemoteMutationInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::set_remote_url(
-        &handle,
-        &input.name,
-        &input.url,
-        input.push_url.as_deref(),
-    )?;
+    gc::set_remote_url(&handle, &input.name, &input.url, input.push_url.as_deref())?;
     Ok(())
 }
 
@@ -345,10 +338,7 @@ pub struct PushInput {
 }
 
 #[tauri::command]
-pub async fn push(
-    state: State<'_, AppState>,
-    input: PushInput,
-) -> CommandResult<gc::PushResult> {
+pub async fn push(state: State<'_, AppState>, input: PushInput) -> CommandResult<gc::PushResult> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
     let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
     let opts = gc::PushOpts {
@@ -357,11 +347,11 @@ pub async fn push(
         force: input.force,
         set_upstream: false,
     };
-    Ok(tokio::task::spawn_blocking(move || {
-        gc::ops::push(&handle, opts, &creds)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -378,8 +368,12 @@ pub struct FetchInput {
     pub account_id: Option<String>,
 }
 
-fn default_true() -> bool { true }
-fn default_tag_mode() -> String { "auto".to_string() }
+fn default_true() -> bool {
+    true
+}
+fn default_tag_mode() -> String {
+    "auto".to_string()
+}
 
 #[tauri::command]
 pub async fn fetch(
@@ -394,11 +388,11 @@ pub async fn fetch(
         prune: input.prune,
         tags: input.tags,
     };
-    Ok(tokio::task::spawn_blocking(move || {
-        gc::ops::fetch(&handle, opts, &creds)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::fetch(&handle, opts, &creds))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -414,10 +408,7 @@ pub struct PullInput {
 }
 
 #[tauri::command]
-pub async fn pull(
-    state: State<'_, AppState>,
-    input: PullInput,
-) -> CommandResult<gc::PullResult> {
+pub async fn pull(state: State<'_, AppState>, input: PullInput) -> CommandResult<gc::PullResult> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
     let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
     let opts = gc::PullOptions {
@@ -425,11 +416,11 @@ pub async fn pull(
         branch: input.branch,
         fast_forward: input.fast_forward,
     };
-    Ok(tokio::task::spawn_blocking(move || {
-        gc::ops::pull(&handle, opts, &creds)
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::pull(&handle, opts, &creds))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 // ----- Reset / Clean -----
@@ -437,17 +428,21 @@ pub async fn pull(
 #[tauri::command]
 pub async fn reset(input: gc::ResetOptions, repo_path: String) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::reset(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::reset(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn clean(input: gc::CleanOptions, repo_path: String) -> CommandResult<usize> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::clean(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::clean(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 // ----- Stash -----
@@ -458,17 +453,21 @@ pub async fn stash_save(
     repo_path: String,
 ) -> CommandResult<Option<gc::StashEntry>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_save(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::stash_save(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn stash_list(repo_path: String) -> CommandResult<Vec<gc::StashEntry>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_list(&handle))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::stash_list(&handle))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -480,17 +479,21 @@ pub struct StashIndexInput {
 #[tauri::command]
 pub async fn stash_drop(input: StashIndexInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_drop(&handle, input.index))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::stash_drop(&handle, input.index))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_pop(&handle, input.index))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::stash_pop(&handle, input.index))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 // ----- Branch operations -----
@@ -498,9 +501,11 @@ pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
 #[tauri::command]
 pub async fn branch_list(repo_path: String) -> CommandResult<Vec<gc::BranchSummary>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::branch::list(&handle))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::branch::list(&handle))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
@@ -509,25 +514,31 @@ pub async fn branch_create(
     repo_path: String,
 ) -> CommandResult<gc::BranchMutationResult> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::branch::create(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::branch::create(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn branch_delete(input: gc::DeleteBranchInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::branch::delete_branch(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::branch::delete_branch(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
 pub async fn branch_rename(input: gc::RenameBranchInput) -> CommandResult<String> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::branch::rename_branch(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::branch::rename_branch(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }
 
 #[tauri::command]
@@ -537,8 +548,7 @@ pub async fn set_repo_preferred_account(
     account_id: Option<Uuid>,
 ) -> CommandResult<()> {
     // Load the repo, merge the preferred_account_id into settings, save back.
-    let mut repo = db::repos::get(&state.db, repo_id)?
-        .ok_or_else(|| CommandError::NotFound)?;
+    let mut repo = db::repos::get(&state.db, repo_id)?.ok_or_else(|| CommandError::NotFound)?;
     repo.settings.preferred_account_id = account_id;
     db::repos::update_settings(&state.db, repo_id, &repo.settings)?;
     Ok(())
@@ -547,7 +557,9 @@ pub async fn set_repo_preferred_account(
 #[tauri::command]
 pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::branch::switch_branch(&handle, input))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    Ok(
+        tokio::task::spawn_blocking(move || gc::branch::switch_branch(&handle, input))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
 }

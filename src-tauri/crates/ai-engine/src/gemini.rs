@@ -154,7 +154,9 @@ impl LlmProvider for GeminiProvider {
             match role {
                 Role::System => {
                     system_instruction = Some(SystemInstruction {
-                        parts: vec![TextPart { text: content.as_str() }],
+                        parts: vec![TextPart {
+                            text: content.as_str(),
+                        }],
                     });
                 }
                 Role::User | Role::Assistant => {
@@ -191,10 +193,7 @@ impl LlmProvider for GeminiProvider {
             self.api_key.expose_secret(),
         );
         let mut headers = HeaderMap::new();
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
         let resp = self
             .http

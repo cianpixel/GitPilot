@@ -1,4 +1,4 @@
-﻿//! GitHub provider implementation.
+//! GitHub provider implementation.
 //!
 //! GitHub supports OAuth Device Flow since 2022. The flow:
 //!   1. POST /login/device/code  with client_id + scope
@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 use crate::{
-    DeviceFlowPoll, DeviceFlowStart, Provider, ProviderError, ProviderResult, PullRequestRef,
-    PullRequestRequest, RemoteRepo, CreateRepoInput, UserIdentity,
+    CreateRepoInput, DeviceFlowPoll, DeviceFlowStart, Provider, ProviderError, ProviderResult,
+    PullRequestRef, PullRequestRequest, RemoteRepo, UserIdentity,
 };
 
 const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
@@ -103,13 +103,20 @@ impl Provider for GitHubProvider {
         "github"
     }
 
-    async fn start_device_flow(&self, client_id: &str, scopes: &[&str]) -> ProviderResult<DeviceFlowStart> {
+    async fn start_device_flow(
+        &self,
+        client_id: &str,
+        scopes: &[&str],
+    ) -> ProviderResult<DeviceFlowStart> {
         let scope = scopes.join(" ");
         let resp: DeviceCodeResp = self
             .http
             .post(DEVICE_CODE_URL)
             .header("Accept", "application/json")
-            .form(&DeviceCodeReq { client_id, scope: &scope })
+            .form(&DeviceCodeReq {
+                client_id,
+                scope: &scope,
+            })
             .send()
             .await?
             .error_for_status()?
@@ -123,7 +130,11 @@ impl Provider for GitHubProvider {
         })
     }
 
-    async fn poll_device_flow(&self, device_code: &str, _poll_interval: Duration) -> ProviderResult<DeviceFlowPoll> {
+    async fn poll_device_flow(
+        &self,
+        device_code: &str,
+        _poll_interval: Duration,
+    ) -> ProviderResult<DeviceFlowPoll> {
         let resp: AccessTokenResp = self
             .http
             .post(ACCESS_TOKEN_URL)
@@ -139,7 +150,9 @@ impl Provider for GitHubProvider {
             .json()
             .await?;
         Ok(match resp.error.as_deref() {
-            Some("authorization_pending") | None if resp.access_token.is_none() => DeviceFlowPoll::Pending,
+            Some("authorization_pending") | None if resp.access_token.is_none() => {
+                DeviceFlowPoll::Pending
+            }
             Some("slow_down") => DeviceFlowPoll::SlowDown { extra_secs: 5 },
             Some("expired_token") => DeviceFlowPoll::Denied {
                 message: "device code expired; please restart the flow".into(),
@@ -203,7 +216,11 @@ impl Provider for GitHubProvider {
         })
     }
 
-    async fn open_pull_request(&self, token: &SecretString, req: PullRequestRequest) -> ProviderResult<PullRequestRef> {
+    async fn open_pull_request(
+        &self,
+        token: &SecretString,
+        req: PullRequestRequest,
+    ) -> ProviderResult<PullRequestRef> {
         #[derive(Serialize)]
         struct CreatePrReq<'a> {
             title: &'a str,
@@ -217,7 +234,10 @@ impl Provider for GitHubProvider {
             html_url: String,
         }
 
-        let url = format!("https://api.github.com/repos/{}/{}/pulls", req.owner, req.repo);
+        let url = format!(
+            "https://api.github.com/repos/{}/{}/pulls",
+            req.owner, req.repo
+        );
         let resp: CreatePrResp = self
             .http
             .post(&url)
@@ -254,7 +274,9 @@ impl Provider for GitHubProvider {
             default_branch: String,
             html_url: String,
         }
-        fn default_branch() -> String { "main".to_string() }
+        fn default_branch() -> String {
+            "main".to_string()
+        }
 
         let repos: Vec<RepoResp> = self
             .http
@@ -281,7 +303,11 @@ impl Provider for GitHubProvider {
             .collect())
     }
 
-    async fn create_repo(&self, token: &SecretString, input: CreateRepoInput) -> ProviderResult<RemoteRepo> {
+    async fn create_repo(
+        &self,
+        token: &SecretString,
+        input: CreateRepoInput,
+    ) -> ProviderResult<RemoteRepo> {
         #[derive(Serialize)]
         struct CreateReq<'a> {
             name: &'a str,
@@ -302,7 +328,9 @@ impl Provider for GitHubProvider {
             default_branch: String,
             html_url: String,
         }
-        fn default_branch() -> String { "main".to_string() }
+        fn default_branch() -> String {
+            "main".to_string()
+        }
 
         let resp: CreateResp = self
             .http

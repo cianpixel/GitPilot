@@ -69,17 +69,11 @@ pub fn list_all(db: &Db) -> DbResult<Vec<AiSettingsRow>> {
 
 /// Read the row for a single provider id. Returns `None` if the user has
 /// never saved a configuration for that provider.
-pub fn get_for_provider(
-    db: &Db,
-    provider: &str,
-) -> DbResult<Option<AiSettingsRow>> {
+pub fn get_for_provider(db: &Db, provider: &str) -> DbResult<Option<AiSettingsRow>> {
     db.with_conn(|c| get_for_provider_conn(c, provider))
 }
 
-fn get_for_provider_conn(
-    c: &Connection,
-    provider: &str,
-) -> DbResult<Option<AiSettingsRow>> {
+fn get_for_provider_conn(c: &Connection, provider: &str) -> DbResult<Option<AiSettingsRow>> {
     let mut stmt = c.prepare(&format!(
         "{select} WHERE provider = ?1",
         select = select_columns()
@@ -134,9 +128,8 @@ pub fn delete_for_provider(db: &Db, provider: &str) -> DbResult<()> {
 /// back to a default provider).
 pub fn get_active(db: &Db) -> DbResult<Option<AiActiveRow>> {
     db.with_conn(|c| {
-        let mut stmt = c.prepare(
-            "SELECT provider, updated_at FROM ai_settings_active WHERE id = 1",
-        )?;
+        let mut stmt =
+            c.prepare("SELECT provider, updated_at FROM ai_settings_active WHERE id = 1")?;
         let row = stmt
             .query_row([], |row| {
                 Ok(AiActiveRow {

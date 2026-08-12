@@ -40,8 +40,12 @@ pub struct FetchOpts {
     pub tags: String,
 }
 
-fn default_true() -> bool { true }
-fn default_tag_mode() -> String { "auto".to_string() }
+fn default_true() -> bool {
+    true
+}
+fn default_tag_mode() -> String {
+    "auto".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PullOptions {
@@ -193,14 +197,7 @@ pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {
 
         let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
 
-        let oid = r.commit(
-            Some("HEAD"),
-            &sig,
-            &sig,
-            &opts.message,
-            &tree,
-            &parent_refs,
-        )?;
+        let oid = r.commit(Some("HEAD"), &sig, &sig, &opts.message, &tree, &parent_refs)?;
         Ok(oid.to_string())
     })
 }
@@ -223,14 +220,15 @@ pub struct UpdatedRef {
 
 /// Note: `push_update_reference` callback receives `(refname, rejection_msg)`.
 /// rejection_msg is `Some(&str)` when the update was rejected by the server.
-pub fn push(
-    repo: &RepoHandle,
-    opts: PushOpts,
-    creds: &Credentials,
-) -> GitResult<PushResult> {
+pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult<PushResult> {
     repo.with(|r| {
-        tracing::info!("Starting push: remote={}, branch={}, force={}, set_upstream={}",
-            opts.remote, opts.branch, opts.force, opts.set_upstream);
+        tracing::info!(
+            "Starting push: remote={}, branch={}, force={}, set_upstream={}",
+            opts.remote,
+            opts.branch,
+            opts.force,
+            opts.set_upstream
+        );
 
         // Unshallow if repo is shallow - required for push
         let shallow_path = r.path().join("shallow");
@@ -248,7 +246,11 @@ pub fn push(
                 Ok(output) => {
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     let stdout = String::from_utf8_lossy(&output.stdout);
-                    tracing::warn!("Failed to unshallow repo. stdout: {}, stderr: {}", stdout, stderr);
+                    tracing::warn!(
+                        "Failed to unshallow repo. stdout: {}, stderr: {}",
+                        stdout,
+                        stderr
+                    );
                 }
                 Err(e) => {
                     tracing::warn!("Failed to run git fetch --unshallow: {}", e);
@@ -258,16 +260,15 @@ pub fn push(
             tracing::info!("Repository is not shallow");
         }
 
-        let mut remote = r
-            .find_remote(&opts.remote)
-            .map_err(|e| {
-                tracing::error!("Failed to find remote {}: {}", opts.remote, e);
-                GitError::Invalid(format!("remote '{}' not found", opts.remote))
-            })?;
+        let mut remote = r.find_remote(&opts.remote).map_err(|e| {
+            tracing::error!("Failed to find remote {}: {}", opts.remote, e);
+            GitError::Invalid(format!("remote '{}' not found", opts.remote))
+        })?;
 
         // Get local branch OID for verification
         let branch_name = &opts.branch;
-        let local_oid = r.refname_to_id(&format!("refs/heads/{}", branch_name))
+        let local_oid = r
+            .refname_to_id(&format!("refs/heads/{}", branch_name))
             .map(|oid| {
                 tracing::info!("Local branch {} OID: {}", branch_name, oid);
                 oid
@@ -302,20 +303,26 @@ pub fn push(
         let push_called_cb = Arc::clone(&push_called);
         let push_error_cb = Arc::clone(&push_error);
 
-        remote_cb.push_update_reference(move |refname, rejection: Option<&str>| -> Result<(), git2::Error> {
-            *push_called_cb.lock().unwrap() = true;
-            tracing::info!("push_update_reference callback: refname={}, rejection={:?}", refname, rejection);
-            ref_updates_cb.lock().unwrap().push(UpdatedRef {
-                ref_name: refname.to_string(),
-                local_oid: None,
-                remote_oid: rejection.map(|r| r.to_string()),
-                rejection: rejection.map(|r| r.to_string()),
-            });
-            if let Some(rej) = rejection {
-                *push_error_cb.lock().unwrap() = Some(rej.to_string());
-            }
-            Ok(())
-        });
+        remote_cb.push_update_reference(
+            move |refname, rejection: Option<&str>| -> Result<(), git2::Error> {
+                *push_called_cb.lock().unwrap() = true;
+                tracing::info!(
+                    "push_update_reference callback: refname={}, rejection={:?}",
+                    refname,
+                    rejection
+                );
+                ref_updates_cb.lock().unwrap().push(UpdatedRef {
+                    ref_name: refname.to_string(),
+                    local_oid: None,
+                    remote_oid: rejection.map(|r| r.to_string()),
+                    rejection: rejection.map(|r| r.to_string()),
+                });
+                if let Some(rej) = rejection {
+                    *push_error_cb.lock().unwrap() = Some(rej.to_string());
+                }
+                Ok(())
+            },
+        );
 
         remote_cb.push_transfer_progress(|_stage, _current, _total| {
             // Do nothing on progress updates
@@ -343,9 +350,14 @@ pub fn push(
         }
 
         // Verify push success by checking if remote ref matches local OID
-        let ref_updates_collected: Vec<UpdatedRef> = ref_updates.lock().unwrap().drain(..).collect();
+        let ref_updates_collected: Vec<UpdatedRef> =
+            ref_updates.lock().unwrap().drain(..).collect();
         let was_called = *push_called.lock().unwrap();
-        tracing::info!("Push callback was_called: {}, ref_updates_collected: {:?}", was_called, ref_updates_collected);
+        tracing::info!(
+            "Push callback was_called: {}, ref_updates_collected: {:?}",
+            was_called,
+            ref_updates_collected
+        );
 
         // If push was called, verify by fetching and comparing with tracking ref
         if was_called {
@@ -380,12 +392,20 @@ pub fn push(
                             Ok(mut remote_refs) => {
                                 let has_ref = remote_refs.any(|r| {
                                     if let Ok(r) = r {
-                                        r.name().map(|n| n.contains(&format!("refs/heads/{}", branch_name))).unwrap_or(false)
+                                        r.name()
+                                            .map(|n| {
+                                                n.contains(&format!("refs/heads/{}", branch_name))
+                                            })
+                                            .unwrap_or(false)
                                     } else {
                                         false
                                     }
                                 });
-                                tracing::info!("Remote has ref refs/heads/{}: {}", branch_name, has_ref);
+                                tracing::info!(
+                                    "Remote has ref refs/heads/{}: {}",
+                                    branch_name,
+                                    has_ref
+                                );
                                 if !has_ref && !ref_updates_collected.is_empty() {
                                     let msg = "remote ref not found after push";
                                     tracing::error!("{}", msg);
@@ -458,9 +478,7 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
         let refspec: &str = if let Some(r) = opts.refspec.as_deref() {
             r
         } else {
-            let arr = remote
-                .fetch_refspecs()
-                .map_err(|e| GitError::Git2(e))?;
+            let arr = remote.fetch_refspecs().map_err(|e| GitError::Git2(e))?;
             refspec_owned = arr
                 .get(0)
                 .map(|s| s.to_string())
@@ -480,7 +498,11 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
             if let Ok(s) = std::str::from_utf8(msg) {
                 let trimmed = s.trim();
                 if !trimmed.is_empty() {
-                    progress_cb.lock().unwrap().messages.push(trimmed.to_string());
+                    progress_cb
+                        .lock()
+                        .unwrap()
+                        .messages
+                        .push(trimmed.to_string());
                 }
             }
             true
@@ -526,7 +548,8 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
         }
 
         let specs: Vec<&str> = vec![refspec];
-        remote.fetch(&specs, Some(&mut fetch_opts), None)
+        remote
+            .fetch(&specs, Some(&mut fetch_opts), None)
             .map_err(GitError::Git2)?;
 
         let collected_updates: Vec<RefUpdate> = ref_updates.lock().unwrap().drain(..).collect();
@@ -555,19 +578,13 @@ pub struct PullResult {
     pub ff: bool,
 }
 
-pub fn pull(
-    repo: &RepoHandle,
-    opts: PullOptions,
-    creds: &Credentials,
-) -> GitResult<PullResult> {
+pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitResult<PullResult> {
     repo.with(|r| {
         let mut remote = r.find_remote(&opts.remote)?;
 
         let refspec_owned: String;
         let refspec: &str = {
-            let arr = remote
-                .fetch_refspecs()
-                .map_err(|e| GitError::Git2(e))?;
+            let arr = remote.fetch_refspecs().map_err(|e| GitError::Git2(e))?;
             refspec_owned = arr
                 .get(0)
                 .map(|s| s.to_string())
@@ -586,7 +603,8 @@ pub fn pull(
         fetch_opts.download_tags(git2::AutotagOption::Auto);
 
         let specs: Vec<&str> = vec![refspec];
-        remote.fetch(&specs, Some(&mut fetch_opts), None)
+        remote
+            .fetch(&specs, Some(&mut fetch_opts), None)
             .map_err(GitError::Git2)?;
 
         let tracking_ref = format!("refs/remotes/{}/{}", opts.remote, opts.branch);
@@ -599,20 +617,19 @@ pub fn pull(
         // Fast-forward: move branch tip forward.
         if analysis.0.is_fast_forward() && opts.fast_forward {
             let ref_update = r.find_reference(&tracking_ref)?;
-            let target_oid = ref_update.target().ok_or_else(|| {
-                GitError::Invalid("tracking branch has no target Oid".into())
-            })?;
+            let target_oid = ref_update
+                .target()
+                .ok_or_else(|| GitError::Invalid("tracking branch has no target Oid".into()))?;
             let target_commit = r.find_commit(target_oid)?;
-            r.checkout_tree(target_commit.as_object(), Some(&mut CheckoutBuilder::new().force()))?;
+            r.checkout_tree(
+                target_commit.as_object(),
+                Some(&mut CheckoutBuilder::new().force()),
+            )?;
             let refname = format!("refs/heads/{}", opts.branch);
             r.set_head(&refname)?;
             return Ok(PullResult {
                 ff: true,
-                summary: format!(
-                    "Fast-forward: {} → {}",
-                    short(head.id()),
-                    short(target_oid),
-                ),
+                summary: format!("Fast-forward: {} → {}", short(head.id()), short(target_oid),),
             });
         }
 
@@ -623,8 +640,7 @@ pub fn pull(
             let our_tree = head.tree()?;
             let their_tree = fetch_head.tree()?;
 
-            let mut merge_index =
-                r.merge_trees(&ancestor_tree, &our_tree, &their_tree, None)?;
+            let mut merge_index = r.merge_trees(&ancestor_tree, &our_tree, &their_tree, None)?;
             merge_index.write()?;
             let merge_tree_oid = merge_index.write_tree_to(&r)?;
             let merge_tree = r.find_tree(merge_tree_oid)?;
@@ -654,7 +670,9 @@ pub fn pull(
                 ff: false,
                 summary: format!(
                     "Merged '{}' into {} (commit: {})",
-                    opts.branch, branch_label, short(merge_oid),
+                    opts.branch,
+                    branch_label,
+                    short(merge_oid),
                 ),
             });
         }
@@ -717,7 +735,9 @@ pub fn reset(repo: &RepoHandle, opts: ResetOptions) -> GitResult<()> {
 pub fn clean(repo: &RepoHandle, opts: CleanOptions) -> GitResult<usize> {
     repo.with(|r| {
         let mut status_opts = git2::StatusOptions::new();
-        status_opts.include_untracked(true).recurse_untracked_dirs(true);
+        status_opts
+            .include_untracked(true)
+            .recurse_untracked_dirs(true);
         if opts.ignored {
             status_opts.include_ignored(true);
         }
@@ -733,7 +753,10 @@ pub fn clean(repo: &RepoHandle, opts: CleanOptions) -> GitResult<usize> {
             }
             let path = entry.path().unwrap_or("");
             if !opts.paths.is_empty()
-                && !opts.paths.iter().any(|p| path == p || path.starts_with(&format!("{p}/")))
+                && !opts
+                    .paths
+                    .iter()
+                    .any(|p| path == p || path.starts_with(&format!("{p}/")))
             {
                 continue;
             }
@@ -825,10 +848,7 @@ pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
 }
 
 pub fn stash_pop(repo: &RepoHandle, index: usize) -> GitResult<()> {
-    repo.with_mut(|r| {
-        r.stash_pop(index, None)
-            .map_err(GitError::Git2)
-    })
+    repo.with_mut(|r| r.stash_pop(index, None).map_err(GitError::Git2))
 }
 
 // ----- Clone -----

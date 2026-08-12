@@ -82,19 +82,13 @@ pub async fn upsert_git_identity(
 }
 
 #[tauri::command]
-pub async fn delete_git_identity(
-    state: State<'_, AppState>,
-    id: Uuid,
-) -> CommandResult<()> {
+pub async fn delete_git_identity(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
     db::git_identities::delete(&state.db, id)?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn touch_git_identity(
-    state: State<'_, AppState>,
-    id: Uuid,
-) -> CommandResult<()> {
+pub async fn touch_git_identity(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
     db::git_identities::touch(&state.db, id)?;
     Ok(())
 }

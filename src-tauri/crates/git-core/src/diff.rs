@@ -117,18 +117,28 @@ pub fn diff_commit<'a>(
 }
 
 fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
-
     use std::cell::RefCell;
     let out: RefCell<Vec<FileDiff>> = RefCell::new(Vec::new());
     diff.foreach(
         &mut |delta, _progress| {
             let status = DiffStatus::from(delta.status());
-            let new_path = delta.new_file().path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-            let old_path = delta.old_file().path().map(|p| p.to_string_lossy().into_owned());
+            let new_path = delta
+                .new_file()
+                .path()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let old_path = delta
+                .old_file()
+                .path()
+                .map(|p| p.to_string_lossy().into_owned());
 
             let mut fd = FileDiff {
                 path: new_path.clone(),
-                old_path: if old_path.as_deref() != Some(&new_path) { old_path } else { None },
+                old_path: if old_path.as_deref() != Some(&new_path) {
+                    old_path
+                } else {
+                    None
+                },
                 status,
                 hunks: Vec::new(),
             };
@@ -137,52 +147,56 @@ fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
         },
         None,
         None,
-        Some(&mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
-            let Some(hunk) = hunk else { return true };
-            // The file callback ran first, so the last entry is ours.
-            let mut out = out.borrow_mut();
-            if let Some(fd) = out.last_mut() {
-                let old_start = hunk.old_start();
-                let new_start = hunk.new_start();
-                let old_lines = hunk.old_lines();
-                let new_lines = hunk.new_lines();
+        Some(
+            &mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
+                let Some(hunk) = hunk else { return true };
+                // The file callback ran first, so the last entry is ours.
+                let mut out = out.borrow_mut();
+                if let Some(fd) = out.last_mut() {
+                    let old_start = hunk.old_start();
+                    let new_start = hunk.new_start();
+                    let old_lines = hunk.old_lines();
+                    let new_lines = hunk.new_lines();
 
-                // Lazily create a hunk when we hit the first line.
-                if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
-                    // Only create a new hunk if we haven't just created one
-                    // for this exact hunk window.
-                    let same_window = fd
-                        .hunks
-                        .last()
-                        .map(|h| h.old_start == old_start && h.new_start == new_start)
-                        .unwrap_or(false);
-                    if !same_window {
-                        fd.hunks.push(Hunk {
-                            old_start,
-                            old_lines,
-                            new_start,
-                            new_lines,
-                            lines: Vec::new(),
-                        });
+                    // Lazily create a hunk when we hit the first line.
+                    if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
+                        // Only create a new hunk if we haven't just created one
+                        // for this exact hunk window.
+                        let same_window = fd
+                            .hunks
+                            .last()
+                            .map(|h| h.old_start == old_start && h.new_start == new_start)
+                            .unwrap_or(false);
+                        if !same_window {
+                            fd.hunks.push(Hunk {
+                                old_start,
+                                old_lines,
+                                new_start,
+                                new_lines,
+                                lines: Vec::new(),
+                            });
+                        }
                     }
-                }
-                let h = fd.hunks.last_mut().unwrap();
+                    let h = fd.hunks.last_mut().unwrap();
 
-                let prefix = match line.origin() {
-                    '+' => LineKind::Add,
-                    '-' => LineKind::Delete,
-                    _ => LineKind::Context,
-                };
-                let content = String::from_utf8_lossy(line.content()).trim_end_matches('\n').to_string();
-                h.lines.push(DiffLine {
-                    kind: prefix,
-                    old_lineno: line.old_lineno(),
-                    new_lineno: line.new_lineno(),
-                    content,
-                });
-            }
-            true
-        }),
+                    let prefix = match line.origin() {
+                        '+' => LineKind::Add,
+                        '-' => LineKind::Delete,
+                        _ => LineKind::Context,
+                    };
+                    let content = String::from_utf8_lossy(line.content())
+                        .trim_end_matches('\n')
+                        .to_string();
+                    h.lines.push(DiffLine {
+                        kind: prefix,
+                        old_lineno: line.old_lineno(),
+                        new_lineno: line.new_lineno(),
+                        content,
+                    });
+                }
+                true
+            },
+        ),
     )?;
 
     Ok(out.into_inner())

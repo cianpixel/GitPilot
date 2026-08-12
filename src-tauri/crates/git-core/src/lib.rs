@@ -4,33 +4,36 @@
 //! leaking). It exposes synchronous operations that the `app` crate can run
 //! inside a Tokio blocking pool.
 
-pub mod status;
-pub mod log;
-pub mod diff;
-pub mod show;
-pub mod ops;
-pub mod history_ops;
 pub mod branch;
 pub mod config_remote;
+pub mod diff;
+pub mod history_ops;
+pub mod log;
+pub mod ops;
+pub mod show;
+pub mod status;
 
-pub use status::{FileStatus, StatusEntry, WorkingTreeStatus};
-pub use log::{CommitInfo, CommitLog};
-pub use diff::FileDiff;
-pub use show::{show as show_commit, CommitDetail};
-pub use history_ops::{
-    checkout_file_from_commit, cherry_pick as cherry_pick_commit, CherryPickResult,
-    reset_to as history_ops_reset_to, revert as revert_commit, RevertResult,
-};
-pub use ops::{
-    CleanOptions, CommitOptions, Credentials, FetchOpts, FetchProgress, FetchResult,
-    PullOptions, PullResult, PushOpts, PushResult, RefUpdate, ResetKind,
-    ResetOptions, StashEntry, StashSaveOptions, UpdatedRef,
-};
 pub use branch::{
     BranchInfo, BranchMutationResult, BranchSummary, CreateBranchInput, DeleteBranchInput,
     RenameBranchInput, SwitchBranchInput,
 };
-pub use config_remote::{add_remote, identity, list_remotes, remove_remote, set_identity, set_remote_url, GitIdentity, RemoteInfo};
+pub use config_remote::{
+    add_remote, identity, list_remotes, remove_remote, set_identity, set_remote_url, GitIdentity,
+    RemoteInfo,
+};
+pub use diff::FileDiff;
+pub use history_ops::{
+    checkout_file_from_commit, cherry_pick as cherry_pick_commit, reset_to as history_ops_reset_to,
+    revert as revert_commit, CherryPickResult, RevertResult,
+};
+pub use log::{CommitInfo, CommitLog};
+pub use ops::{
+    CleanOptions, CommitOptions, Credentials, FetchOpts, FetchProgress, FetchResult, PullOptions,
+    PullResult, PushOpts, PushResult, RefUpdate, ResetKind, ResetOptions, StashEntry,
+    StashSaveOptions, UpdatedRef,
+};
+pub use show::{show as show_commit, CommitDetail};
+pub use status::{FileStatus, StatusEntry, WorkingTreeStatus};
 
 use std::path::{Path, PathBuf};
 use thiserror::Error;

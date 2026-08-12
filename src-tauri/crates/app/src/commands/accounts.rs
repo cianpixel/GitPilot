@@ -108,12 +108,16 @@ pub async fn update_account(
     input: UpdateAccountInput,
 ) -> CommandResult<AccountView> {
     // 1. Update SQLite metadata.
-    db::accounts::update(&state.db, id, db::accounts::UpdateAccountInput {
-        username: input.username,
-        email: input.email,
-        display_name: input.display_name,
-        avatar_url: input.avatar_url.map(Some),
-    })?;
+    db::accounts::update(
+        &state.db,
+        id,
+        db::accounts::UpdateAccountInput {
+            username: input.username,
+            email: input.email,
+            display_name: input.display_name,
+            avatar_url: input.avatar_url.map(Some),
+        },
+    )?;
 
     // 2. If a new token was provided, update the keyring.
     if let Some(token) = input.token {
@@ -129,8 +133,7 @@ pub async fn update_account(
     }
 
     // 3. Return the updated account.
-    let acc = db::accounts::get(&state.db, id)?
-        .ok_or(crate::commands::CommandError::NotFound)?;
+    let acc = db::accounts::get(&state.db, id)?.ok_or(crate::commands::CommandError::NotFound)?;
     Ok(AccountView {
         is_current: true,
         id: acc.id,

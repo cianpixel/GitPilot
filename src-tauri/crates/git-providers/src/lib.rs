@@ -1,4 +1,4 @@
-﻿//! Git providers (GitHub, GitLab).
+//! Git providers (GitHub, GitLab).
 //!
 //! Each provider implements [`Provider`] which exposes:
 //!   * OAuth Device Flow (where supported)
@@ -114,17 +114,27 @@ pub struct CreateRepoInput {
     pub private: bool,
 }
 
-fn default_private() -> bool { true }
+fn default_private() -> bool {
+    true
+}
 
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// Begin the OAuth Device Flow.
-    async fn start_device_flow(&self, client_id: &str, scopes: &[&str]) -> ProviderResult<DeviceFlowStart>;
+    async fn start_device_flow(
+        &self,
+        client_id: &str,
+        scopes: &[&str],
+    ) -> ProviderResult<DeviceFlowStart>;
 
     /// Poll the Device Flow after the user has authorized in their browser.
-    async fn poll_device_flow(&self, device_code: &str, poll_interval: Duration) -> ProviderResult<DeviceFlowPoll>;
+    async fn poll_device_flow(
+        &self,
+        device_code: &str,
+        poll_interval: Duration,
+    ) -> ProviderResult<DeviceFlowPoll>;
 
     /// Exchange a PAT for an access token (effectively, validate it and return it).
     async fn login_with_pat(&self, pat: SecretString) -> ProviderResult<SecretString>;
@@ -133,11 +143,19 @@ pub trait Provider: Send + Sync {
     async fn whoami(&self, token: &SecretString) -> ProviderResult<UserIdentity>;
 
     /// Open a pull / merge request.
-    async fn open_pull_request(&self, token: &SecretString, req: PullRequestRequest) -> ProviderResult<PullRequestRef>;
+    async fn open_pull_request(
+        &self,
+        token: &SecretString,
+        req: PullRequestRequest,
+    ) -> ProviderResult<PullRequestRef>;
 
     /// List all repositories for the authenticated user.
     async fn list_repos(&self, token: &SecretString) -> ProviderResult<Vec<RemoteRepo>>;
 
     /// Create a new repository.
-    async fn create_repo(&self, token: &SecretString, input: CreateRepoInput) -> ProviderResult<RemoteRepo>;
+    async fn create_repo(
+        &self,
+        token: &SecretString,
+        input: CreateRepoInput,
+    ) -> ProviderResult<RemoteRepo>;
 }

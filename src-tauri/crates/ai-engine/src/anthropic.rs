@@ -1,4 +1,4 @@
-﻿//! Anthropic Messages API provider. Streams SSE responses.
+//! Anthropic Messages API provider. Streams SSE responses.
 //!
 //! Differences from OpenAI:
 //!   * System prompt is a top-level `system` field, not a `messages` entry.
@@ -136,11 +136,20 @@ impl LlmProvider for AnthropicProvider {
         let url = format!("{}/messages", self.base_url.trim_end_matches('/'));
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert("x-api-key", HeaderValue::from_str(self.api_key.expose_secret())
-            .map_err(|e| LlmError::Invalid(format!("api key header: {e}")))?);
+        headers.insert(
+            "x-api-key",
+            HeaderValue::from_str(self.api_key.expose_secret())
+                .map_err(|e| LlmError::Invalid(format!("api key header: {e}")))?,
+        );
         headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
 
-        let resp = self.http.post(&url).headers(headers).json(&body).send().await?;
+        let resp = self
+            .http
+            .post(&url)
+            .headers(headers)
+            .json(&body)
+            .send()
+            .await?;
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();

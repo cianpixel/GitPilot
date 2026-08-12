@@ -54,7 +54,10 @@ pub fn insert(db: &Db, account: &Account) -> DbResult<()> {
 
 pub fn delete(db: &Db, id: uuid::Uuid) -> DbResult<()> {
     db.with_conn(|c| {
-        let n = c.execute("DELETE FROM accounts WHERE id = ?1", params![id.to_string()])?;
+        let n = c.execute(
+            "DELETE FROM accounts WHERE id = ?1",
+            params![id.to_string()],
+        )?;
         if n == 0 {
             return Err(crate::DbError::NotFound);
         }
@@ -104,12 +107,10 @@ pub fn update(db: &Db, id: uuid::Uuid, input: UpdateAccountInput) -> DbResult<()
         }
 
         params_vec.push(Box::new(id.to_string()));
-        let sql = format!(
-            "UPDATE accounts SET {} WHERE id = ?",
-            parts.join(", ")
-        );
+        let sql = format!("UPDATE accounts SET {} WHERE id = ?", parts.join(", "));
 
-        let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        let params_refs: Vec<&dyn rusqlite::ToSql> =
+            params_vec.iter().map(|p| p.as_ref()).collect();
         c.execute(&sql, params_refs.as_slice())?;
         Ok(())
     })
@@ -253,7 +254,10 @@ mod tests {
 
         // Now "newer" should win because its last_used_at is strictly later.
         let latest = most_recent(&db).unwrap().expect("at least one");
-        assert_eq!(latest.id, newer.id, "touched account should win over untouched");
+        assert_eq!(
+            latest.id, newer.id,
+            "touched account should win over untouched"
+        );
     }
 
     #[test]

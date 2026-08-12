@@ -42,13 +42,10 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
         let author = commit.author();
         let committer = commit.committer();
         let ts = commit.time();
-        let dt: chrono::DateTime<chrono::Utc> = chrono::TimeZone::timestamp_opt(
-            &chrono::Utc,
-            ts.seconds(),
-            0,
-        )
-        .single()
-        .unwrap_or_else(chrono::Utc::now);
+        let dt: chrono::DateTime<chrono::Utc> =
+            chrono::TimeZone::timestamp_opt(&chrono::Utc, ts.seconds(), 0)
+                .single()
+                .unwrap_or_else(chrono::Utc::now);
 
         // Body: full message minus the summary, trimmed.
         let body = commit.message().and_then(|m| {

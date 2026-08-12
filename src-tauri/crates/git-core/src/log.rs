@@ -52,10 +52,7 @@ impl Default for LogOptions {
 /// Decorate each commit with the list of refs that point to it. Called once
 /// after walking so we only inspect refs for commits that survived the
 /// skip/limit window.
-fn decorate_refs(
-    r: &git2::Repository,
-    commits: &mut Vec<CommitInfo>,
-) -> GitResult<()> {
+fn decorate_refs(r: &git2::Repository, commits: &mut Vec<CommitInfo>) -> GitResult<()> {
     if commits.is_empty() {
         return Ok(());
     }
@@ -197,13 +194,22 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
             let commit = r.find_commit(oid)?;
             let author = commit.author();
             let ts = commit.time();
-            let dt: DateTime<Utc> = Utc.timestamp_opt(ts.seconds(), 0).single().unwrap_or_else(Utc::now);
+            let dt: DateTime<Utc> = Utc
+                .timestamp_opt(ts.seconds(), 0)
+                .single()
+                .unwrap_or_else(Utc::now);
 
             // git2 0.19 has no `message_body`; split the full message at
             // the first blank line.
             let body = commit.message().and_then(|m| {
-                let trimmed = m.trim_start_matches(commit.summary().unwrap_or("")).trim_start();
-                if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+                let trimmed = m
+                    .trim_start_matches(commit.summary().unwrap_or(""))
+                    .trim_start();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
             });
 
             commits.push(CommitInfo {

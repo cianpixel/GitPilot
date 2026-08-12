@@ -44,9 +44,8 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
                     .ok()
             })
             .or_else(|| {
-                name.as_deref().and_then(|n| {
-                    r.branch_upstream_name(&format!("refs/remotes/{n}")).ok()
-                })
+                name.as_deref()
+                    .and_then(|n| r.branch_upstream_name(&format!("refs/remotes/{n}")).ok())
             })
             .map(|buf| String::from_utf8_lossy(&buf).into_owned())
             .or_else(|| {
@@ -88,8 +87,10 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
 
 pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
     repo.with(|r| {
-        let head_name: Option<String> =
-            r.head().ok().and_then(|h| h.shorthand().map(|s| s.to_string()));
+        let head_name: Option<String> = r
+            .head()
+            .ok()
+            .and_then(|h| h.shorthand().map(|s| s.to_string()));
 
         let mut out = Vec::new();
 
@@ -117,8 +118,7 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
         }
 
         let iter = r.branches(Some(BranchType::Remote))?;
-        let seen_local: std::collections::HashSet<_> =
-            out.iter().map(|b| b.name.clone()).collect();
+        let seen_local: std::collections::HashSet<_> = out.iter().map(|b| b.name.clone()).collect();
         for item in iter {
             let (branch, _flag) = item?;
             let full = branch.name()?.unwrap_or_default();
@@ -192,9 +192,7 @@ pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMu
             || name.ends_with('/')
             || name.contains("..")
         {
-            return Err(GitError::Invalid(format!(
-                "invalid branch name: '{name}'"
-            )));
+            return Err(GitError::Invalid(format!("invalid branch name: '{name}'")));
         }
 
         let commit = if let Some(ref sp) = input.start_point {

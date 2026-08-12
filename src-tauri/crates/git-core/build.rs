@@ -6,14 +6,7 @@
 fn main() {
     if cfg!(target_os = "windows") {
         for lib in [
-            "ws2_32",
-            "crypt32",
-            "bcrypt",
-            "advapi32",
-            "ntdll",
-            "secur32",
-            "userenv",
-            "kernel32",
+            "ws2_32", "crypt32", "bcrypt", "advapi32", "ntdll", "secur32", "userenv", "kernel32",
             "rpcrt4",
         ] {
             println!("cargo:rustc-link-lib=dylib={}", lib);

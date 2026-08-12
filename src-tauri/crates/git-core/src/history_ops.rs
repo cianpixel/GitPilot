@@ -10,11 +10,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// `path` is repo-relative. The change goes straight into the working tree;
 /// nothing is staged (matches IntelliJ's "Get from version control…").
-pub fn checkout_file_from_commit(
-    repo: &RepoHandle,
-    commit_oid: &str,
-    path: &str,
-) -> GitResult<()> {
+pub fn checkout_file_from_commit(repo: &RepoHandle, commit_oid: &str, path: &str) -> GitResult<()> {
     repo.with(|r| {
         let commit = r
             .revparse_single(commit_oid)
@@ -72,8 +68,14 @@ pub fn cherry_pick(repo: &RepoHandle, commit_oid: &str) -> GitResult<CherryPickR
         let mut conflicts: Vec<String> = Vec::new();
         if index.has_conflicts() {
             for entry in index.conflicts()?.flatten() {
-                let our = entry.our.as_ref().map(|o| String::from_utf8_lossy(&o.path).into_owned());
-                let their = entry.their.as_ref().map(|o| String::from_utf8_lossy(&o.path).into_owned());
+                let our = entry
+                    .our
+                    .as_ref()
+                    .map(|o| String::from_utf8_lossy(&o.path).into_owned());
+                let their = entry
+                    .their
+                    .as_ref()
+                    .map(|o| String::from_utf8_lossy(&o.path).into_owned());
                 let path = our.or(their).unwrap_or_default();
                 if !path.is_empty() {
                     conflicts.push(path);
@@ -87,11 +89,8 @@ pub fn cherry_pick(repo: &RepoHandle, commit_oid: &str) -> GitResult<CherryPickR
         }
 
         let head_oid = r.head()?.peel_to_commit()?.id();
-        let new_oid = create_commit_from_index(
-            r,
-            &format!("Cherry-pick {}", commit_oid),
-            &[head_oid],
-        )?;
+        let new_oid =
+            create_commit_from_index(r, &format!("Cherry-pick {}", commit_oid), &[head_oid])?;
         Ok(CherryPickResult {
             new_oid: Some(new_oid),
             conflicts: Vec::new(),
@@ -151,11 +150,7 @@ pub fn revert(repo: &RepoHandle, commit_oid: &str) -> GitResult<RevertResult> {
         }
 
         let head_oid = r.head()?.peel_to_commit()?.id();
-        let new_oid = create_commit_from_index(
-            r,
-            &format!("Revert \"{summary}\""),
-            &[head_oid],
-        )?;
+        let new_oid = create_commit_from_index(r, &format!("Revert \"{summary}\""), &[head_oid])?;
         Ok(RevertResult {
             new_oid: Some(new_oid),
             conflicts: Vec::new(),
@@ -164,11 +159,7 @@ pub fn revert(repo: &RepoHandle, commit_oid: &str) -> GitResult<RevertResult> {
 }
 
 /// Move HEAD's branch tip to `target_oid`. Caller picks the reset mode.
-pub fn reset_to(
-    repo: &RepoHandle,
-    target_oid: &str,
-    mode: crate::ops::ResetKind,
-) -> GitResult<()> {
+pub fn reset_to(repo: &RepoHandle, target_oid: &str, mode: crate::ops::ResetKind) -> GitResult<()> {
     repo.with(|r| {
         let target = r
             .revparse_single(target_oid)

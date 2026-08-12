@@ -20,9 +20,9 @@ pub struct GitIdentity {
 pub fn identity(repo: &RepoHandle) -> GitResult<GitIdentity> {
     repo.with(|r| {
         let mut cfg = r.config()?;
-        let snapshot = cfg.snapshot().map_err(|e| {
-            GitError::Invalid(format!("config snapshot: {e}"))
-        })?;
+        let snapshot = cfg
+            .snapshot()
+            .map_err(|e| GitError::Invalid(format!("config snapshot: {e}")))?;
 
         let name = snapshot
             .get_string("user.name")
@@ -44,11 +44,7 @@ pub fn identity(repo: &RepoHandle) -> GitResult<GitIdentity> {
 /// Passing `None` removes the key; passing `Some("")` is treated as `None`.
 /// Empty strings on either side is rejected with `GitError::Invalid` so the
 /// UI can warn the user before saving a half-identity.
-pub fn set_identity(
-    repo: &RepoHandle,
-    name: Option<&str>,
-    email: Option<&str>,
-) -> GitResult<()> {
+pub fn set_identity(repo: &RepoHandle, name: Option<&str>, email: Option<&str>) -> GitResult<()> {
     let name_clean = name.map(str::trim).filter(|s| !s.is_empty());
     let email_clean = email.map(str::trim).filter(|s| !s.is_empty());
 

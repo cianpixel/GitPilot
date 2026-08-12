@@ -6,9 +6,7 @@
 use crate::commands::CommandResult;
 use crate::state::{keyring_for, keyring_for_id, AppState, ProviderKind};
 use gitpilot_accounts::KeyringStore;
-use gitpilot_ai_engine::{
-    CommitMessageChunk, CommitMessageRequest, CommitMessageResult,
-};
+use gitpilot_ai_engine::{CommitMessageChunk, CommitMessageRequest, CommitMessageResult};
 use gitpilot_db as db;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -46,9 +44,7 @@ pub struct AiSettingsBundleView {
 /// frontend uses this on dialog open to seed its per-tab cache so
 /// switching tabs doesn't lose saved values across sessions.
 #[tauri::command]
-pub async fn ai_settings_list(
-    state: State<'_, AppState>,
-) -> CommandResult<AiSettingsBundleView> {
+pub async fn ai_settings_list(state: State<'_, AppState>) -> CommandResult<AiSettingsBundleView> {
     let rows = db::ai_settings::list_all(&state.db)?;
     let active = db::ai_settings::get_active(&state.db)?;
     let mut providers = Vec::with_capacity(rows.len());
@@ -144,12 +140,7 @@ pub async fn ai_settings_set(
         // the key from keyring so the freshly-saved value is in effect
         // immediately.
         let key = KeyringStore::new().get(slot).ok();
-        let client = state.build_client(
-            kind,
-            input.model.clone(),
-            input.base_url.clone(),
-            key,
-        )?;
+        let client = state.build_client(kind, input.model.clone(), input.base_url.clone(), key)?;
         let mut ai = state.ai.write().await;
         ai.provider_kind = kind;
         ai.model = input.model.clone();
@@ -181,12 +172,7 @@ pub async fn ai_settings_set_active(
     };
     db::ai_settings::set_active(&state.db, &provider)?;
     let key = KeyringStore::new().get(keyring_for(kind)).ok();
-    let client = state.build_client(
-        kind,
-        row.model.clone(),
-        row.base_url.clone(),
-        key,
-    )?;
+    let client = state.build_client(kind, row.model.clone(), row.base_url.clone(), key)?;
     let mut ai = state.ai.write().await;
     ai.provider_kind = kind;
     ai.model = row.model;
@@ -259,7 +245,9 @@ pub async fn generate_commit_message(
         locale: input.locale,
     };
 
-    let correlation = input.correlation_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    let correlation = input
+        .correlation_id
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let app_clone = app.clone();
     let correlation_clone = correlation.clone();
 

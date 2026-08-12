@@ -1,4 +1,4 @@
-﻿//! Ollama local provider. Uses the OpenAI-compatible `/v1/chat/completions`
+//! Ollama local provider. Uses the OpenAI-compatible `/v1/chat/completions`
 //! endpoint exposed by recent Ollama versions, falling back to the native
 //! `/api/chat` endpoint which streams NDJSON instead of SSE.
 
@@ -123,7 +123,13 @@ impl LlmProvider for OllamaProvider {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
-        let resp = self.http.post(&url).headers(headers).json(&body).send().await?;
+        let resp = self
+            .http
+            .post(&url)
+            .headers(headers)
+            .json(&body)
+            .send()
+            .await?;
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -157,7 +163,11 @@ impl LlmProvider for OllamaProvider {
                 };
 
                 if let Some(text) = parsed.message.and_then(|m| {
-                    if m.content.is_empty() { None } else { Some(m.content) }
+                    if m.content.is_empty() {
+                        None
+                    } else {
+                        Some(m.content)
+                    }
                 }) {
                     full.push_str(&text);
                     on_chunk(CommitMessageChunk::Delta { text });

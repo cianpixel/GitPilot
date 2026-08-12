@@ -132,15 +132,12 @@ impl AppState {
         //   3. If no rows at all, leave the client unset and let the
         //      UI surface a "not configured" state.
         let active = db::ai_settings::get_active(&db).ok().flatten();
-        let active_provider_id = active
-            .as_ref()
-            .map(|r| r.provider.clone())
-            .or_else(|| {
-                db::ai_settings::list_all(&db)
-                    .ok()
-                    .and_then(|rows| rows.into_iter().next())
-                    .map(|r| r.provider)
-            });
+        let active_provider_id = active.as_ref().map(|r| r.provider.clone()).or_else(|| {
+            db::ai_settings::list_all(&db)
+                .ok()
+                .and_then(|rows| rows.into_iter().next())
+                .map(|r| r.provider)
+        });
 
         let ai = match active_provider_id {
             Some(provider_id) => {
@@ -150,9 +147,7 @@ impl AppState {
                 match row {
                     Some(row) => {
                         let kind = ProviderKind::from_db(&row.provider);
-                        let key = KeyringStore::new()
-                            .get(keyring_for(kind))
-                            .ok();
+                        let key = KeyringStore::new().get(keyring_for(kind)).ok();
                         let client = match Self::try_build(
                             kind,
                             row.model.clone(),
@@ -252,15 +247,18 @@ impl AppState {
             | ProviderKind::Nvidia
             | ProviderKind::Cloudflare => {
                 let key = key.ok_or_else(|| {
-                    anyhow::anyhow!("{kind_label} requires an API key", kind_label = match kind {
-                        ProviderKind::Groq => "Groq",
-                        ProviderKind::OpenRouter => "OpenRouter",
-                        ProviderKind::Cerebras => "Cerebras",
-                        ProviderKind::Mistral => "Mistral",
-                        ProviderKind::Nvidia => "NVIDIA NIM",
-                        ProviderKind::Cloudflare => "Cloudflare",
-                        _ => unreachable!(),
-                    })
+                    anyhow::anyhow!(
+                        "{kind_label} requires an API key",
+                        kind_label = match kind {
+                            ProviderKind::Groq => "Groq",
+                            ProviderKind::OpenRouter => "OpenRouter",
+                            ProviderKind::Cerebras => "Cerebras",
+                            ProviderKind::Mistral => "Mistral",
+                            ProviderKind::Nvidia => "NVIDIA NIM",
+                            ProviderKind::Cloudflare => "Cloudflare",
+                            _ => unreachable!(),
+                        }
+                    )
                 })?;
                 let mut p = OpenAiProvider::with_model(key, model);
                 if let Some(url) = base_url {
