@@ -106,6 +106,6 @@ fn main() {
             commands::share::create_remote_repo,
             commands::share::share_repo,
         ])
-        .run(tauri::generate_context!("../../tauri.conf.json"))
+        .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
