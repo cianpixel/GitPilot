@@ -84,7 +84,6 @@ export function HistoryPane({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo, refreshKey, allRefs, isRepoReady]);
 
   // When the active repo changes, clear the selected commit so the detail
@@ -92,7 +91,6 @@ export function HistoryPane({
   // an OID that belongs to the previous repo.
   useEffect(() => {
     setSelectedOid(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo]);
 
   // Briefly highlight the row matching the new commit SHA so the user
@@ -214,6 +212,7 @@ export function HistoryPane({
             loading={detailLoading}
             repoPath={repo.path}
             shortId={(detail?.short_id ?? selectedOid).slice(0, 7)}
+            refreshKey={refreshKey}
             onClose={() => {
               setSelectedOid(null);
               setDetail(null);
@@ -323,6 +322,7 @@ interface DetailProps {
   loading: boolean;
   repoPath: string;
   shortId: string;
+  refreshKey?: number;
   onClose: () => void;
   onMutated: () => void;
 }
@@ -332,11 +332,31 @@ function CommitDetailPanel({
   loading,
   repoPath,
   shortId,
+  refreshKey = 0,
   onClose,
   onMutated,
 }: DetailProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
+
+  // Re-fetch detail when refreshKey changes (e.g. after push) to update refs
+  const [localDetail, setLocalDetail] = useState(detail);
+  useEffect(() => {
+    setLocalDetail(detail);
+  }, [detail]);
+
+  useEffect(() => {
+    if (!detail || refreshKey === 0) return;
+    setBusy("refresh");
+    ipc.history
+      .show(repoPath, detail.id)
+      .then((d) => {
+        setLocalDetail(d);
+        onMutated();
+      })
+      .catch(() => {})
+      .finally(() => setBusy(null));
+  }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function confirm(message: string): boolean {
     return window.confirm(message);
@@ -445,18 +465,18 @@ function CommitDetailPanel({
   }
 
   function copyFull() {
-    if (!detail) return;
+    if (!localDetail) return;
     navigator.clipboard
-      .writeText(detail.id)
+      .writeText(localDetail.id)
       .then(() => notify.success(t("history.detail.copySha", "Copied full SHA")))
       .catch(() => notify.error("Copy failed"));
   }
 
   async function checkoutFile(path: string) {
-    if (!detail) return;
+    if (!localDetail) return;
     setBusy(`file-${path}`);
     try {
-      await ipc.history.checkoutFile(repoPath, detail.id, path);
+      await ipc.history.checkoutFile(repoPath, localDetail.id, path);
       notify.success(
         t("history.detail.success.fileRestored", "Restored {{path}}", { path }),
       );
@@ -486,7 +506,7 @@ function CommitDetailPanel({
               <GitCommit className="size-3" />
               {shortId}
             </button>
-            {detail?.refs.map((r) => (
+            {localDetail?.refs.map((r) => (
               <RefBadge key={r} name={r} />
             ))}
           </div>
@@ -494,18 +514,18 @@ function CommitDetailPanel({
             <div className="mt-1 text-sm text-muted-foreground">
               {t("history.detail.loading", "Loading commit…")}
             </div>
-          ) : detail ? (
+          ) : localDetail ? (
             <>
               <div className="mt-1 truncate text-sm font-medium">
-                {detail.summary || t("history.detail.noSummary", "(no message)")}
+                {localDetail.summary || t("history.detail.noSummary", "(no message)")}
               </div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                {detail.author_name} &lt;{detail.author_email}&gt; ·{" "}
-                {formatRelativeTime(detail.timestamp * 1000)}
+                {localDetail.author_name} &lt;{localDetail.author_email}&gt; ·{" "}
+                {formatRelativeTime(localDetail.timestamp * 1000)}
               </div>
-              {detail.body && (
+              {localDetail.body && (
                 <pre className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded bg-background/60 p-2 text-xs text-foreground/80">
-                  {detail.body}
+                  {localDetail.body}
                 </pre>
               )}
             </>
@@ -521,7 +541,7 @@ function CommitDetailPanel({
       </div>
 
       {/* Action buttons */}
-      {detail && (
+      {localDetail && (
         <div className="flex flex-wrap gap-1 px-4 pb-2">
           <ActionButton
             icon={CherryIcon}
@@ -563,9 +583,9 @@ function CommitDetailPanel({
       )}
 
       {/* Files grouped by status */}
-      {detail && detail.files.length > 0 && (
+      {localDetail && localDetail.files.length > 0 && (
         <FileGroupList
-          files={detail.files}
+          files={localDetail.files}
           onCheckout={checkoutFile}
           busy={busy}
           t={t}

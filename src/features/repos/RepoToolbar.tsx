@@ -12,6 +12,8 @@ import {
   GitMerge,
   Github,
   Share2,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
@@ -283,13 +285,15 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             {branch.name ?? <span className="text-muted-foreground">—</span>}
           </span>
           {branch.ahead > 0 && (
-            <span className="text-emerald-600 dark:text-emerald-400" title="ahead">
-              ↑{branch.ahead}
+            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400" title={`${branch.ahead} commit(s) ahead of upstream`}>
+              <ArrowUp className="size-3" />
+              {branch.ahead}
             </span>
           )}
           {branch.behind > 0 && (
-            <span className="text-amber-600 dark:text-amber-400" title="behind">
-              ↓{branch.behind}
+            <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400" title={`${branch.behind} commit(s) behind upstream`}>
+              <ArrowDown className="size-3" />
+              {branch.behind}
             </span>
           )}
           <ChevronDown className="size-3 text-muted-foreground" />
@@ -369,7 +373,8 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         )}
         <span className="hidden sm:inline">{tr("toolbar.push", "Push")}</span>
         {branch.ahead > 0 && (
-          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+          <span className="flex items-center gap-0.5 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+            <ArrowUp className="size-2.5" />
             {branch.ahead}
           </span>
         )}
@@ -393,7 +398,8 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         )}
         <span className="hidden sm:inline">{tr("toolbar.pull", "Pull")}</span>
         {branch.behind > 0 && (
-          <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+          <span className="flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+            <ArrowDown className="size-2.5" />
             {branch.behind}
           </span>
         )}

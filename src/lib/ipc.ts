@@ -139,18 +139,18 @@ export interface FileDiff {
     | "renamed"
     | "copied"
     | "untracked";
-  hunks: Array<{
+  hunks: {
     old_start: number;
     old_lines: number;
     new_start: number;
     new_lines: number;
-    lines: Array<{
+    lines: {
       kind: "context" | "add" | "delete";
       old_lineno: number | null;
       new_lineno: number | null;
       content: string;
-    }>;
-  }>;
+    }[];
+  }[];
 }
 
 export const repos = {

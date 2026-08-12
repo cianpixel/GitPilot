@@ -44,7 +44,7 @@ export function CommandPalette() {
 
   // Group filtered commands by group while preserving original order.
   const grouped = useMemo(() => {
-    const out: Array<{ group: string; items: PaletteCommand[] }> = [];
+    const out: { group: string; items: PaletteCommand[] }[] = [];
     for (const cmd of filtered) {
       const last = out[out.length - 1];
       if (last && last.group === cmd.group) last.items.push(cmd);

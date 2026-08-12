@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as ipc from "@/lib/ipc";
+import { useRepoStore } from "@/features/repos/store";
 
 interface BranchState {
   name: string | null;
@@ -31,7 +32,7 @@ export function useBranch(
       return;
     }
     let cancelled = false;
-    const repo = useRepoFor(activeRepoId);
+    const repo = useRepoStore.getState().repos.find((r) => r.id === activeRepoId);
     if (!repo) {
       setInfo(EMPTY);
       return;
@@ -56,10 +57,4 @@ export function useBranch(
   }, [activeRepoId, refreshKey]);
 
   return info;
-}
-
-// Local re-export so we don't drag the whole store into a hook file's deps.
-import { useRepoStore } from "@/features/repos/store";
-function useRepoFor(id: string): ipc.RepoRecord | undefined {
-  return useRepoStore.getState().repos.find((r) => r.id === id);
 }

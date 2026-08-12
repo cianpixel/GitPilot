@@ -31,7 +31,7 @@ export function useCommandBridge() {
 
   // Stable commands.
   useEffect(() => {
-    const unregisters: Array<() => void> = [];
+    const unregisters: (() => void)[] = [];
 
     unregisters.push(
       register({
@@ -112,7 +112,7 @@ export function useCommandBridge() {
                 success: tr("cmd.fetched", "Fetched"),
                 error: tr("cmd.fetchFailed", "Fetch failed"),
               });
-            } catch (e) {
+            } catch (_e) {
               // already toasted
             }
           },
@@ -133,7 +133,7 @@ export function useCommandBridge() {
                 success: tr("cmd.pulled", "Pulled"),
                 error: tr("cmd.pullFailed", "Pull failed"),
               });
-            } catch (e) {
+            } catch (_e) {
               // already toasted
             }
           },
@@ -154,7 +154,7 @@ export function useCommandBridge() {
                 success: tr("cmd.pushed", "Pushed"),
                 error: tr("cmd.pushFailed", "Push failed"),
               });
-            } catch (e) {
+            } catch (_e) {
               // already toasted
             }
           },
@@ -170,7 +170,7 @@ export function useCommandBridge() {
                 success: tr("cmd.stashed", "Stashed"),
                 error: tr("cmd.stashFailed", "Stash failed"),
               });
-            } catch (e) {
+            } catch (_e) {
               // already toasted
             }
           },
@@ -179,7 +179,7 @@ export function useCommandBridge() {
     }
 
     // Repo switcher commands — one per repo, regenerated on change.
-    let repoUnregisters: Array<() => void> = [];
+    const repoUnregisters: (() => void)[] = [];
     for (const r of repos) {
       repoUnregisters.push(
         register({
