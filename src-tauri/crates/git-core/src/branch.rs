@@ -10,6 +10,10 @@ pub struct BranchInfo {
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
+    /// Number of commits ahead of the default remote branch (origin/{branch})
+    pub unpushed: u32,
+    /// Number of commits behind the default remote branch (origin/{branch})
+    pub unpulled: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,11 +80,39 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
             _ => (0, 0),
         };
 
+        // Also calculate unpushed/unpulled by comparing with origin/{branch}
+        // This works even when upstream is not explicitly set
+        let (unpushed, unpulled) = match (head.target(), name.as_deref()) {
+            (Some(local), Some(branch_name)) => {
+                // Try to find origin/{branch_name}
+                let remote_ref = format!("refs/remotes/origin/{branch_name}");
+                match r.revparse_single(&remote_ref) {
+                    Ok(remote_obj) => {
+                        let remote_oid = remote_obj
+                            .peel(git2::ObjectType::Commit)
+                            .ok()
+                            .map(|o| o.id());
+                        match remote_oid {
+                            Some(remote_oid) => r
+                                .graph_ahead_behind(local, remote_oid)
+                                .map(|(a, b)| (a as u32, b as u32))
+                                .unwrap_or((0, 0)),
+                            None => (0, 0),
+                        }
+                    }
+                    Err(_) => (0, 0),
+                }
+            }
+            _ => (0, 0),
+        };
+
         Ok(BranchInfo {
             name,
             upstream,
             ahead,
             behind,
+            unpushed,
+            unpulled,
         })
     })
 }

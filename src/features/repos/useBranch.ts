@@ -7,6 +7,8 @@ interface BranchState {
   upstream: string | null;
   ahead: number;
   behind: number;
+  unpushed: number;
+  unpulled: number;
 }
 
 const EMPTY: BranchState = {
@@ -14,6 +16,8 @@ const EMPTY: BranchState = {
   upstream: null,
   ahead: 0,
   behind: 0,
+  unpushed: 0,
+  unpulled: 0,
 };
 
 /**
@@ -46,6 +50,8 @@ export function useBranch(
           upstream: b.upstream,
           ahead: b.ahead,
           behind: b.behind,
+          unpushed: b.unpushed,
+          unpulled: b.unpulled,
         });
       })
       .catch(() => {

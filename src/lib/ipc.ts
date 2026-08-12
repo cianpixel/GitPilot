@@ -202,6 +202,10 @@ export interface BranchInfo {
   upstream: string | null;
   ahead: number;
   behind: number;
+  /** Commits ahead of origin/{branch} (works even without upstream set) */
+  unpushed: number;
+  /** Commits behind origin/{branch} (works even without upstream set) */
+  unpulled: number;
 }
 
 // ----- Per-repo git config + remotes -----
