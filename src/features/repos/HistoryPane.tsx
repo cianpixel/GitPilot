@@ -352,7 +352,6 @@ function CommitDetailPanel({
       .show(repoPath, detail.id)
       .then((d) => {
         setLocalDetail(d);
-        onMutated();
       })
       .catch(() => {})
       .finally(() => setBusy(null));
