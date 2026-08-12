@@ -355,6 +355,7 @@ pub async fn push(
         remote: input.remote,
         branch: input.branch,
         force: input.force,
+        set_upstream: false,
     };
     Ok(tokio::task::spawn_blocking(move || {
         gc::ops::push(&handle, opts, &creds)

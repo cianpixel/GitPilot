@@ -131,11 +131,12 @@ pub async fn share_repo(
             }),
             https_password: Some(token.clone()),
         };
-        let opts = gc::PushOpts {
-            remote: remote_name.clone(),
-            branch: branch_name.clone(),
-            force: false,
-        };
+    let opts = gc::PushOpts {
+        remote: remote_name.clone(),
+        branch: branch_name.clone(),
+        force: false,
+        set_upstream: true,
+    };
         return Ok(tokio::task::spawn_blocking(move || {
             gc::ops::push(&handle, opts, &creds)
         })
@@ -189,10 +190,21 @@ pub async fn share_repo(
         remote: remote_name,
         branch: branch_name,
         force: false,
+        set_upstream: true,
     };
-    Ok(tokio::task::spawn_blocking(move || {
+    let result: gc::PushResult = tokio::task::spawn_blocking(move || {
         gc::ops::push(&handle, opts, &creds)
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
+    .map_err(|e| CommandError::Internal(e.to_string()))??;
+
+    // Validate push result
+    if result.updated_refs.iter().any(|r| r.rejection.is_some()) {
+        let failures: Vec<String> = result.updated_refs.iter()
+            .filter_map(|r| r.rejection.clone())
+            .collect();
+        return Err(CommandError::Push(format!("Push rejected: {}", failures.join("; "))));
+    }
+
+    Ok(result)
 }

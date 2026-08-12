@@ -287,6 +287,14 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
                       placeholder="my-awesome-project"
                       className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
                     />
+                    {newRepoName.trim() && remoteRepos.some(
+                      (r) => r.name.toLowerCase() === newRepoName.trim().toLowerCase()
+                    ) && (
+                      <p className="text-xs text-destructive flex items-center gap-1">
+                        <AlertCircle className="size-3" />
+                        {t("share.repoExists", "A repository with this name already exists")}
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-2">
@@ -454,7 +462,14 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
               {step === "create" && (
                 <button
                   onClick={handleCreateAndPush}
-                  disabled={busy || !selectedAccountId || !newRepoName.trim()}
+                  disabled={
+                    busy ||
+                    !selectedAccountId ||
+                    !newRepoName.trim() ||
+                    remoteRepos.some(
+                      (r) => r.name.toLowerCase() === newRepoName.trim().toLowerCase()
+                    )
+                  }
                   className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                 >
                   {busy

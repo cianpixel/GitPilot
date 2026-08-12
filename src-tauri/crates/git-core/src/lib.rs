@@ -57,6 +57,9 @@ pub enum GitError {
 
     #[error("operation cancelled")]
     Cancelled,
+
+    #[error("push failed: {0}")]
+    Push(String),
 }
 
 pub type GitResult<T> = Result<T, GitError>;

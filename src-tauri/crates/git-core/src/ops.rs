@@ -26,6 +26,8 @@ pub struct PushOpts {
     pub branch: String,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub set_upstream: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +217,8 @@ pub struct UpdatedRef {
     pub ref_name: String,
     pub local_oid: Option<String>,
     pub remote_oid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejection: Option<String>,
 }
 
 /// Note: `push_update_reference` callback receives `(refname, rejection_msg)`.
@@ -225,40 +229,194 @@ pub fn push(
     creds: &Credentials,
 ) -> GitResult<PushResult> {
     repo.with(|r| {
+        tracing::info!("Starting push: remote={}, branch={}, force={}, set_upstream={}",
+            opts.remote, opts.branch, opts.force, opts.set_upstream);
+
+        // Unshallow if repo is shallow - required for push
+        let shallow_path = r.path().join("shallow");
+        if shallow_path.exists() {
+            tracing::info!("Repository is shallow, attempting to unshallow...");
+            let status = std::process::Command::new("git")
+                .args(["fetch", "--unshallow"])
+                .current_dir(r.path())
+                .output();
+
+            match status {
+                Ok(output) if output.status.success() => {
+                    tracing::info!("Repository unshallowed successfully");
+                }
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    tracing::warn!("Failed to unshallow repo. stdout: {}, stderr: {}", stdout, stderr);
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to run git fetch --unshallow: {}", e);
+                }
+            }
+        } else {
+            tracing::info!("Repository is not shallow");
+        }
+
         let mut remote = r
             .find_remote(&opts.remote)
-            .map_err(|_| GitError::Invalid(format!("remote '{}' not found", opts.remote)))?;
+            .map_err(|e| {
+                tracing::error!("Failed to find remote {}: {}", opts.remote, e);
+                GitError::Invalid(format!("remote '{}' not found", opts.remote))
+            })?;
+
+        // Get local branch OID for verification
+        let branch_name = &opts.branch;
+        let local_oid = r.refname_to_id(&format!("refs/heads/{}", branch_name))
+            .map(|oid| {
+                tracing::info!("Local branch {} OID: {}", branch_name, oid);
+                oid
+            })
+            .ok();
 
         let refspec = if opts.force {
-            format!("+refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+            format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
         } else {
-            format!("refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+            format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
+        };
+        tracing::info!("Refspec: {}", refspec);
+
+        // Add upstream tracking refspec if requested
+        let upstream_refspec = format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name);
+        let refspecs: Vec<&str> = if opts.set_upstream {
+            tracing::info!("set_upstream is true, adding upstream tracking refspec");
+            vec![refspec.as_str(), &upstream_refspec]
+        } else {
+            vec![refspec.as_str()]
         };
 
         let ref_updates: Arc<Mutex<Vec<UpdatedRef>>> = Arc::new(Mutex::new(Vec::new()));
+        let push_called: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
+        let push_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let mut remote_cb = RemoteCallbacks::new();
         if let Some(cb) = creds.clone().into_callbacks() {
             remote_cb = cb;
         }
         let ref_updates_cb = Arc::clone(&ref_updates);
+        let push_called_cb = Arc::clone(&push_called);
+        let push_error_cb = Arc::clone(&push_error);
+
         remote_cb.push_update_reference(move |refname, rejection: Option<&str>| -> Result<(), git2::Error> {
+            *push_called_cb.lock().unwrap() = true;
+            tracing::info!("push_update_reference callback: refname={}, rejection={:?}", refname, rejection);
+            ref_updates_cb.lock().unwrap().push(UpdatedRef {
+                ref_name: refname.to_string(),
+                local_oid: None,
+                remote_oid: rejection.map(|r| r.to_string()),
+                rejection: rejection.map(|r| r.to_string()),
+            });
             if let Some(rej) = rejection {
-                ref_updates_cb.lock().unwrap().push(UpdatedRef {
-                    ref_name: refname.to_string(),
-                    local_oid: None,
-                    remote_oid: Some(rej.to_string()),
-                });
+                *push_error_cb.lock().unwrap() = Some(rej.to_string());
             }
             Ok(())
+        });
+
+        remote_cb.push_transfer_progress(|_stage, _current, _total| {
+            // Do nothing on progress updates
         });
 
         let mut push_opts = GitPushOpts::default();
         push_opts.remote_callbacks(remote_cb);
 
-        remote.push(&[&refspec], Some(&mut push_opts))?;
+        tracing::info!("Calling remote.push() with refspecs: {:?}", refspecs);
 
+        match remote.push(&refspecs, Some(&mut push_opts)) {
+            Ok(_) => {
+                tracing::info!("remote.push() succeeded without error");
+            }
+            Err(e) => {
+                tracing::error!("remote.push() failed: {}", e);
+                return Err(e.into());
+            }
+        }
+
+        // Check for push errors from callback
+        if let Some(err) = push_error.lock().unwrap().take() {
+            tracing::error!("Push rejected by remote: {}", err);
+            return Err(GitError::Push(err));
+        }
+
+        // Verify push success by checking if remote ref matches local OID
         let ref_updates_collected: Vec<UpdatedRef> = ref_updates.lock().unwrap().drain(..).collect();
+        let was_called = *push_called.lock().unwrap();
+        tracing::info!("Push callback was_called: {}, ref_updates_collected: {:?}", was_called, ref_updates_collected);
+
+        // If push was called, verify by fetching and comparing with tracking ref
+        if was_called {
+            if let Some(local) = local_oid {
+                // Refresh remote refs
+                if let Err(e) = remote.connect(git2::Direction::Push) {
+                    tracing::warn!("Failed to connect to remote for verification: {}", e);
+                } else {
+                    if let Err(e) = remote.disconnect() {
+                        tracing::warn!("Failed to disconnect from remote: {}", e);
+                    }
+                }
+
+                // Check tracking ref
+                let tracking_ref = format!("refs/remotes/{}/{}", opts.remote, branch_name);
+                match r.refname_to_id(&tracking_ref) {
+                    Ok(remote_oid) => {
+                        tracing::info!("Tracking ref {} OID: {}", tracking_ref, remote_oid);
+                        if remote_oid != local {
+                            let msg = format!(
+                                "remote ref mismatch: expected {}, got {}",
+                                local, remote_oid
+                            );
+                            tracing::error!("{}", msg);
+                            return Err(GitError::Push(msg));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("Could not read tracking ref {}: {}", tracking_ref, e);
+                        // Try listing references to check if branch exists on remote
+                        match r.references() {
+                            Ok(mut remote_refs) => {
+                                let has_ref = remote_refs.any(|r| {
+                                    if let Ok(r) = r {
+                                        r.name().map(|n| n.contains(&format!("refs/heads/{}", branch_name))).unwrap_or(false)
+                                    } else {
+                                        false
+                                    }
+                                });
+                                tracing::info!("Remote has ref refs/heads/{}: {}", branch_name, has_ref);
+                                if !has_ref && !ref_updates_collected.is_empty() {
+                                    let msg = "remote ref not found after push";
+                                    tracing::error!("{}", msg);
+                                    return Err(GitError::Push(msg.into()));
+                                }
+                            }
+                            Err(e) => {
+                                tracing::warn!("Failed to list references: {}", e);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            tracing::warn!("push_update_reference callback was never called - this is unusual");
+        }
+
+        // If push was called but no refs were reported, add success entry
+        if was_called && ref_updates_collected.is_empty() {
+            tracing::info!("Push succeeded (no rejections, no updates reported)");
+            return Ok(PushResult {
+                updated_refs: vec![UpdatedRef {
+                    ref_name: format!("refs/heads/{}", opts.branch),
+                    local_oid: local_oid.map(|o| o.to_string()),
+                    remote_oid: None,
+                    rejection: None,
+                }],
+            });
+        }
+
+        tracing::info!("Push result: {:?}", ref_updates_collected);
         Ok(PushResult {
             updated_refs: ref_updates_collected,
         })

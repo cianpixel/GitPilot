@@ -41,6 +41,9 @@ pub enum CommandError {
 
     #[error("internal: {0}")]
     Internal(String),
+
+    #[error("push failed: {0}")]
+    Push(String),
 }
 
 impl From<std::io::Error> for CommandError {
