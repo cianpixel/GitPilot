@@ -1,0 +1,189 @@
+//! File-level diffs between the working tree, the index, and HEAD.
+
+use crate::{GitResult, RepoHandle};
+use serde::{Deserialize, Serialize};
+
+/// Hunks are flattened to `(old_start, old_lines, new_start, new_lines, text)`.
+/// We don't try to be clever for v1; richer line markers can come later.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Context,
+    Add,
+    Delete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old_lineno: Option<u32>,
+    pub new_lineno: Option<u32>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: DiffStatus,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffStatus {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    Untracked,
+}
+
+impl From<git2::Delta> for DiffStatus {
+    fn from(d: git2::Delta) -> Self {
+        match d {
+            git2::Delta::Added => Self::Added,
+            git2::Delta::Deleted => Self::Deleted,
+            git2::Delta::Renamed => Self::Renamed,
+            git2::Delta::Copied => Self::Copied,
+            git2::Delta::Untracked => Self::Untracked,
+            _ => Self::Modified,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum DiffTarget {
+    /// Working tree vs index (default).
+    WorkingTreeVsIndex,
+    /// Index vs HEAD (staged changes).
+    IndexVsHead,
+    /// Working tree vs HEAD (full pending change set).
+    WorkingTreeVsHead,
+}
+
+pub fn diff(repo: &RepoHandle, target: DiffTarget) -> GitResult<Vec<FileDiff>> {
+    repo.with(|r| {
+        let diff = match target {
+            DiffTarget::WorkingTreeVsIndex => r.diff_index_to_workdir(None, None)?,
+            DiffTarget::IndexVsHead => {
+                // Empty repo (init'd, no commits yet) has HEAD pointing to
+                // an unborn branch — `r.head()` returns UnbornBranch, which
+                // would otherwise surface as a confusing "not a git repo"
+                // toast on the very first AI-suggest commit. Diff the
+                // staged index against the empty tree instead, which is
+                // what the user actually wants to summarise.
+                let head_tree = match r.head() {
+                    Ok(h) => Some(h.peel_to_tree()?),
+                    Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+                    Err(e) => return Err(e.into()),
+                };
+                r.diff_tree_to_index(head_tree.as_ref(), None, None)?
+            }
+            DiffTarget::WorkingTreeVsHead => {
+                let head_tree = r.head().ok().and_then(|h| h.peel_to_tree().ok());
+                r.diff_tree_to_workdir(head_tree.as_ref(), None)?
+            }
+        };
+        collect_deltas(diff)
+    })
+}
+
+/// Diff a commit against its first parent (or the empty tree for a root
+/// commit) and return the list of file-level changes. Reuses the same
+/// `FileDiff` shape as the working-tree diffs so the UI can render both
+/// with one component.
+pub fn diff_commit<'a>(
+    r: &'a git2::Repository,
+    commit: &git2::Commit<'a>,
+) -> GitResult<Vec<FileDiff>> {
+    let new_tree = commit.tree()?;
+    let old_tree = match commit.parent(0).ok() {
+        Some(p) => Some(p.tree()?),
+        None => None,
+    };
+    let diff = r.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?;
+    collect_deltas(diff)
+}
+
+fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
+
+    use std::cell::RefCell;
+    let out: RefCell<Vec<FileDiff>> = RefCell::new(Vec::new());
+    diff.foreach(
+        &mut |delta, _progress| {
+            let status = DiffStatus::from(delta.status());
+            let new_path = delta.new_file().path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let old_path = delta.old_file().path().map(|p| p.to_string_lossy().into_owned());
+
+            let mut fd = FileDiff {
+                path: new_path.clone(),
+                old_path: if old_path.as_deref() != Some(&new_path) { old_path } else { None },
+                status,
+                hunks: Vec::new(),
+            };
+            out.borrow_mut().push(fd);
+            true
+        },
+        None,
+        None,
+        Some(&mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
+            let Some(hunk) = hunk else { return true };
+            // The file callback ran first, so the last entry is ours.
+            let mut out = out.borrow_mut();
+            if let Some(fd) = out.last_mut() {
+                let old_start = hunk.old_start();
+                let new_start = hunk.new_start();
+                let old_lines = hunk.old_lines();
+                let new_lines = hunk.new_lines();
+
+                // Lazily create a hunk when we hit the first line.
+                if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
+                    // Only create a new hunk if we haven't just created one
+                    // for this exact hunk window.
+                    let same_window = fd
+                        .hunks
+                        .last()
+                        .map(|h| h.old_start == old_start && h.new_start == new_start)
+                        .unwrap_or(false);
+                    if !same_window {
+                        fd.hunks.push(Hunk {
+                            old_start,
+                            old_lines,
+                            new_start,
+                            new_lines,
+                            lines: Vec::new(),
+                        });
+                    }
+                }
+                let h = fd.hunks.last_mut().unwrap();
+
+                let prefix = match line.origin() {
+                    '+' => LineKind::Add,
+                    '-' => LineKind::Delete,
+                    _ => LineKind::Context,
+                };
+                let content = String::from_utf8_lossy(line.content()).trim_end_matches('\n').to_string();
+                h.lines.push(DiffLine {
+                    kind: prefix,
+                    old_lineno: line.old_lineno(),
+                    new_lineno: line.new_lineno(),
+                    content,
+                });
+            }
+            true
+        }),
+    )?;
+
+    Ok(out.into_inner())
+}

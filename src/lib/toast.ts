@@ -1,0 +1,86 @@
+/**
+ * Centralized toast helpers. Wraps `sonner` with i18n-friendly defaults
+ * so callers don't need to remember the library's surface.
+ */
+import { toast } from "sonner";
+import { humanize as humanizeErr } from "@/lib/humanize";
+
+export const notify = {
+  success: (msg: string, opts?: { description?: string }) =>
+    toast.success(msg, opts),
+  error: (msg: string, opts?: { description?: string }) =>
+    toast.error(msg, opts),
+  info: (msg: string, opts?: { description?: string }) =>
+    toast.info(msg, opts),
+  warning: (msg: string, opts?: { description?: string }) =>
+    toast.warning(msg, opts),
+
+  /**
+   * Promise wrapper that surfaces the actual error message on failure.
+   *
+   * Why custom: sonner's `toast.promise` only accepts a string return from
+   * the error handler, so users only see the static "Push failed" title and
+   * never the real reason (e.g. "Authentication failed", "Could not resolve
+   * host", "No upstream configured"). We build the toast manually so we can
+   * pass the exception's text as the *description*, which is the
+   * second-line field beneath the title.
+   *
+   * - `success` / `error` may be plain strings or `(value) => string` /
+   *   `(error) => string` functions.
+   * - On failure, the toast shows `<title>: <reason>` as the title and
+   *   the full error text as the description, so the user knows exactly
+   *   what went wrong.
+   */
+  promise: <T,>(
+    p: Promise<T>,
+    msgs: {
+      loading: string;
+      success: string | ((value: T) => string);
+      error: string | ((error: unknown) => string);
+    },
+  ) => {
+    const id = toast.loading(msgs.loading);
+    return p
+      .then((value) => {
+        const title =
+          typeof msgs.success === "function" ? msgs.success(value) : msgs.success;
+        toast.success(title, { id });
+        return value;
+      })
+      .catch((err) => {
+        const reason = notify.fromError(err);
+        const title =
+          typeof msgs.error === "function" ? msgs.error(err) : msgs.error;
+        toast.error(`${title}: ${reason}`, {
+          id,
+          description: reason,
+        });
+        throw err;
+      });
+  },
+
+  /** Best-effort: turn an unknown thrown value into a short user message. */
+  fromError: (e: unknown): string => {
+    if (typeof e === "string") return e;
+    if (e instanceof Error) return e.message;
+    // Tauri command errors often come through as plain objects with a
+    // `message` field — try that first.
+    if (e && typeof e === "object" && "message" in e) {
+      const m = (e as { message: unknown }).message;
+      if (typeof m === "string") return m;
+    }
+    try {
+      return JSON.stringify(e);
+    } catch {
+      return String(e);
+    }
+  },
+
+  /**
+   * Translate raw backend errors into user-friendly messages before
+   * surfacing them in a toast. Delegates to the shared `humanize`
+   * helper so `RepoToolbar` and the rest of the app see identical
+   * output for the same error string.
+   */
+  humanize: (raw: string): string => humanizeErr(raw),
+};

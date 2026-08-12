@@ -1,0 +1,596 @@
+import { useState, useEffect, useCallback } from "react";
+import {
+  Upload,
+  Download,
+  GitBranch,
+  ChevronDown,
+  Loader2,
+  Plus,
+  Trash2,
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  GitMerge,
+  Github,
+  Share2,
+} from "lucide-react";
+import * as ipc from "@/lib/ipc";
+import { useRepoStore } from "@/features/repos/store";
+import { useBranch } from "@/features/repos/useBranch";
+import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
+import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
+import { ShareDialog } from "@/features/repos/ShareDialog";
+import { notify } from "@/lib/toast";
+import { humanize as humanizeError } from "@/lib/humanize";
+import { t as tr } from "i18next";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  refreshKey: number;
+  onRefresh?: () => void;
+  isRepoReady?: boolean;
+}
+
+export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
+  // Always call all hooks first (Rules of Hooks)
+  const repos = useRepoStore((s) => s.repos);
+  const activeRepoId = useRepoStore((s) => s.activeRepoId);
+  const repo = repos.find((r) => r.id === activeRepoId) ?? null;
+  // Account handling:
+  //  - `globalAccount` for the global default (header switcher)
+  //  - `accountForRepo` for *this* repo's pinned account, falling back to
+  //    the global default when no pin exists yet. This is what we hand to
+  //    git for push/pull/fetch so picking an account for one repo never
+  //    leaks into another.
+  const globalAccount = useAccountStore((s) => s.globalCurrent);
+  const accountForRepo = useAccountForRepo(repo?.id ?? null);
+  const currentAccount = accountForRepo ?? globalAccount;
+  const setSwitcherOpen = useAccountStore((s) => s.setSwitcherOpen);
+
+  const branch = useBranch(repo?.id ?? null, refreshKey);
+  const [branchList, setBranchList] = useState<ipc.BranchSummary[]>([]);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [opBusy, setOpBusy] = useState<string | null>(null);
+  const [stashMenuOpen, setStashMenuOpen] = useState(false);
+  const [stashList, setStashList] = useState<ipc.StashEntry[]>([]);
+  const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  // Derived values from hooks
+  const repoPath = repo?.path ?? "";
+  const hasRepo = repo !== null;
+
+  /**
+   * Verify the user has linked an account before any remote operation.
+   * Returns the account (so callers can pass `provider` to the backend if
+   * they want explicit auth), or `null` after showing a hint toast.
+   */
+  const requireAccount = useCallback((): ipc.AccountView | null => {
+    if (currentAccount) return currentAccount;
+    notify.warning(
+      tr(
+        "toolbar.noAccount.title",
+        "No Git account linked",
+      ),
+      {
+        description: tr(
+          "toolbar.noAccount.desc",
+          "Pick an account for this repository from the Accounts picker.",
+        ),
+      },
+    );
+    setSwitcherOpen(true);
+    return null;
+  }, [currentAccount, setSwitcherOpen]);
+
+  // Error messages are translated in one place — see @/lib/humanize.
+  const humanizeRemoteError = humanizeError;
+
+  useEffect(() => {
+    if (!hasRepo || !isRepoReady) return;
+    ipc.branches
+      .list(repoPath)
+      .then(setBranchList)
+      .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+  }, [hasRepo, repoPath, refreshKey, isRepoReady]);
+
+  useEffect(() => {
+    if (!hasRepo || !isRepoReady) {
+      setRemotes([]);
+      return;
+    }
+    ipc.git.remotes(repoPath).then(setRemotes).catch(() => setRemotes([]));
+  }, [hasRepo, repoPath, refreshKey, isRepoReady]);
+
+  useEffect(() => {
+    if (!hasRepo || !isRepoReady || !stashMenuOpen) return;
+    ipc.stash
+      .list(repoPath)
+      .then(setStashList)
+      .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+  }, [hasRepo, repoPath, stashMenuOpen, refreshKey, isRepoReady]);
+
+  // Close menus on outside click
+  useEffect(() => {
+    if (!branchMenuOpen && !stashMenuOpen) return;
+    const close = () => {
+      setBranchMenuOpen(false);
+      setStashMenuOpen(false);
+    };
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [branchMenuOpen, stashMenuOpen]);
+
+  const getDefaultRemote = useCallback(() => remotes[0]?.name ?? "origin", [remotes]);
+
+  // Early return AFTER all hooks
+  if (!hasRepo) return null;
+
+  async function doPush(force = false) {
+    if (!requireAccount()) return;
+    if (!branch.name) {
+      notify.error(tr("toolbar.noBranch", "No branch to push"));
+      return;
+    }
+    const remote = getDefaultRemote();
+    setOpBusy("push");
+    try {
+      await notify.promise(
+        ipc.remote.push({
+          repo_path: repoPath,
+          remote,
+          branch: branch.name,
+          force,
+          account_id: currentAccount?.id ?? null,
+        }),
+        {
+          loading: tr("toolbar.pushing", "Pushing…"),
+          success: tr("toolbar.pushed", "Pushed to {{remote}}", { remote }),
+          error: (err) =>
+            `${tr("toolbar.pushFailed", "Push failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+        }
+      );
+      onRefresh?.();
+    } catch {
+      // already toasted
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
+  async function doFetch() {
+    if (!requireAccount()) return;
+    const remote = getDefaultRemote();
+    setOpBusy("fetch");
+    try {
+      await notify.promise(
+        ipc.remote.fetch({
+          repo_path: repoPath,
+          remote,
+          prune: true,
+          account_id: currentAccount?.id ?? null,
+        }),
+        {
+          loading: tr("toolbar.fetching", "Fetching…"),
+          success: tr("toolbar.fetched", "Fetched refs"),
+          error: (err) =>
+            `${tr("toolbar.fetchFailed", "Fetch failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+        }
+      );
+      onRefresh?.();
+    } catch {
+      // handled
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
+  async function doPull() {
+    if (!requireAccount()) return;
+    if (!branch.name) {
+      notify.error(tr("toolbar.noBranch", "No branch to pull"));
+      return;
+    }
+    const remote = getDefaultRemote();
+    setOpBusy("pull");
+    try {
+      await notify.promise(
+        ipc.remote.pull({
+          repo_path: repoPath,
+          remote,
+          branch: branch.name,
+          account_id: currentAccount?.id ?? null,
+        }),
+        {
+          loading: tr("toolbar.pulling", "Pulling…"),
+          success: tr("toolbar.pulled", "Pulled"),
+          error: (err) =>
+            `${tr("toolbar.pullFailed", "Pull failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+        }
+      );
+      onRefresh?.();
+    } catch {
+      // handled
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
+  async function doSwitchBranch(target: string) {
+    setBranchMenuOpen(false);
+    setOpBusy("switch");
+    try {
+      await notify.promise(
+        ipc.branches.switch(repoPath, { target }),
+        {
+          loading: tr("toolbar.switching", "Switching…"),
+          success: tr("toolbar.switched", "Switched to {{name}}", { name: target }),
+          error: tr("toolbar.switchFailed", "Switch failed"),
+        }
+      );
+      onRefresh?.();
+    } catch {
+      // handled
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
+  async function doCreateBranch() {
+    const name = window.prompt(tr("toolbar.newBranchName", "New branch name:"));
+    if (!name?.trim()) return;
+    setBranchMenuOpen(false);
+    setOpBusy("create");
+    try {
+      await notify.promise(
+        ipc.branches.create(repoPath, {
+          name: name.trim(),
+          start_point: branch.name ?? undefined,
+        }),
+        {
+          loading: tr("toolbar.creating", "Creating…"),
+          success: tr("toolbar.created", "Created branch {{name}}", { name }),
+          error: tr("toolbar.createFailed", "Create branch failed"),
+        }
+      );
+      onRefresh?.();
+    } catch {
+      // handled
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
+  const busy = opBusy !== null;
+
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b bg-card/30 px-2 text-xs">
+      {/* Branch selector */}
+      <div className="relative">
+        <button
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+            "hover:bg-muted",
+            branchMenuOpen && "bg-muted"
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            setBranchMenuOpen((v) => !v);
+          }}
+          disabled={busy}
+        >
+          <GitBranch className="size-3.5" />
+          <span className="max-w-[120px] truncate font-mono">
+            {branch.name ?? <span className="text-muted-foreground">—</span>}
+          </span>
+          {branch.ahead > 0 && (
+            <span className="text-emerald-600 dark:text-emerald-400" title="ahead">
+              ↑{branch.ahead}
+            </span>
+          )}
+          {branch.behind > 0 && (
+            <span className="text-amber-600 dark:text-amber-400" title="behind">
+              ↓{branch.behind}
+            </span>
+          )}
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </button>
+
+        {branchMenuOpen && (
+          <div
+            className="absolute left-0 top-full z-50 mt-1 w-64 overflow-y-auto rounded-md border bg-popover p-1 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {tr("toolbar.local", "Local")}
+            </div>
+            {branchList
+              .filter((b) => b.is_local)
+              .map((b) => (
+                <button
+                  key={b.name}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors",
+                    "hover:bg-accent",
+                    b.is_current && "bg-accent font-medium text-accent-foreground"
+                  )}
+                  onClick={() => doSwitchBranch(b.name)}
+                >
+                  <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="flex-1 truncate font-mono">{b.name}</span>
+                  {b.is_current && (
+                    <span className="text-[10px] text-muted-foreground">✓</span>
+                  )}
+                </button>
+              ))}
+            <div className="my-1 border-t" />
+            <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              {tr("toolbar.remote", "Remote")}
+            </div>
+            {branchList
+              .filter((b) => !b.is_local)
+              .map((b) => (
+                <div
+                  key={b.name}
+                  className="flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground"
+                >
+                  <span className="flex-1 truncate font-mono">{b.name}</span>
+                </div>
+              ))}
+            <div className="mt-1 border-t pt-1">
+              <button
+                className="flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                onClick={doCreateBranch}
+              >
+                <Plus className="size-3" />
+                {tr("toolbar.newBranch", "New branch…")}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="mx-1 h-4 w-px bg-border" />
+
+      {/* Push */}
+      <button
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+          "hover:bg-muted",
+          busy && "opacity-50"
+        )}
+        onClick={() => doPush()}
+        disabled={busy}
+        title={tr("toolbar.push", "Push")}
+      >
+        {opBusy === "push" ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Upload className="size-3.5" />
+        )}
+        <span className="hidden sm:inline">{tr("toolbar.push", "Push")}</span>
+        {branch.ahead > 0 && (
+          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+            {branch.ahead}
+          </span>
+        )}
+      </button>
+
+      {/* Pull */}
+      <button
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+          "hover:bg-muted",
+          busy && "opacity-50"
+        )}
+        onClick={() => doPull()}
+        disabled={busy}
+        title={tr("toolbar.pull", "Pull")}
+      >
+        {opBusy === "pull" ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Download className="size-3.5" />
+        )}
+        <span className="hidden sm:inline">{tr("toolbar.pull", "Pull")}</span>
+        {branch.behind > 0 && (
+          <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+            {branch.behind}
+          </span>
+        )}
+      </button>
+
+      {/* Fetch */}
+      <button
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+          "hover:bg-muted",
+          busy && "opacity-50"
+        )}
+        onClick={doFetch}
+        disabled={busy || remotes.length === 0}
+        title={tr("toolbar.fetch", "Fetch")}
+      >
+        {opBusy === "fetch" ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Download className="size-3.5" />
+        )}
+        <span className="hidden sm:inline">{tr("toolbar.fetch", "Fetch")}</span>
+      </button>
+
+      {/* Share to remote */}
+      <button
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+          "hover:bg-muted",
+          busy && "opacity-50"
+        )}
+        onClick={() => setShareOpen(true)}
+        disabled={busy}
+        title={tr("toolbar.share", "Share to Remote")}
+      >
+        <Share2 className="size-3.5" />
+        <span className="hidden sm:inline">{tr("toolbar.share", "Share")}</span>
+      </button>
+
+      {/* Account indicator. Click to pin a different account to *this*
+           repo only — does not affect other repos or the global default. */}
+      {hasRepo && (
+        <button
+          className={cn(
+            "inline-flex max-w-[14rem] items-center gap-1 truncate rounded px-1.5 py-0.5 transition-colors",
+            "hover:bg-muted",
+            currentAccount
+              ? "text-foreground"
+              : "text-amber-600 dark:text-amber-400",
+          )}
+          onClick={() => setSwitcherOpen(true)}
+          title={tr(
+            currentAccount
+              ? "toolbar.accountForRepo"
+              : "toolbar.noAccount.title",
+            currentAccount
+              ? `Signed in as ${currentAccount.display_name} for this repo`
+              : "No Git account linked",
+          )}
+        >
+          <Github className="size-3.5 shrink-0" />
+          <span className="truncate text-xs">
+            {currentAccount
+              ? currentAccount.username
+              : tr("toolbar.noAccount.short", "No account")}
+          </span>
+        </button>
+      )}
+
+      <div className="mx-1 h-4 w-px bg-border" />
+
+      {/* Stash */}
+      <div className="relative">
+        <button
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+            "hover:bg-muted",
+            (busy || stashMenuOpen) && "opacity-50"
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            setStashMenuOpen((v) => !v);
+          }}
+          disabled={busy}
+          title={tr("toolbar.stash", "Stash")}
+        >
+          <GitMerge className="size-3.5" />
+          <span className="hidden sm:inline">{tr("toolbar.stash", "Stash")}</span>
+          {stashList.length > 0 && (
+            <span className="rounded bg-muted px-1 text-[10px] font-bold">
+              {stashList.length}
+            </span>
+          )}
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </button>
+
+        {stashMenuOpen && (
+          <div
+            className="absolute left-0 top-full z-50 mt-1 w-64 overflow-y-auto rounded-md border bg-popover p-1 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              onClick={async () => {
+                setStashMenuOpen(false);
+                setOpBusy("stash");
+                try {
+                  await notify.promise(
+                    ipc.stash.save(repoPath, {}),
+                    {
+                      loading: tr("toolbar.stashing", "Stashing…"),
+                      success: tr("toolbar.stashed", "Stashed changes"),
+                      error: tr("toolbar.stashFailed", "Stash failed"),
+                    }
+                  );
+                  onRefresh?.();
+                } finally {
+                  setOpBusy(null);
+                }
+              }}
+            >
+              <ArrowLeftToLine className="size-3" />
+              {tr("toolbar.stashSave", "Save stash")}
+            </button>
+
+            {stashList.length > 0 ? (
+              <div className="my-1 border-t pt-1">
+                <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {tr("toolbar.stashList", "Saved stashes")}
+                </div>
+                {stashList.map((entry) => (
+                  <div
+                    key={entry.index}
+                    className="flex items-center gap-1 rounded px-2 py-1 text-xs"
+                  >
+                    <span className="flex-1 truncate font-mono text-muted-foreground">
+                      {entry.message ?? tr("toolbar.stashEntry", "Stash #{{n}}", { n: entry.index })}
+                    </span>
+                    <button
+                      className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      onClick={async () => {
+                        setStashMenuOpen(false);
+                        setOpBusy("stash");
+                        try {
+                          await notify.promise(
+                            ipc.stash.pop(repoPath, entry.index),
+                            {
+                              loading: tr("toolbar.popping", "Popping stash…"),
+                              success: tr("toolbar.popped", "Stash restored"),
+                              error: tr("toolbar.popFailed", "Restore stash failed"),
+                            }
+                          );
+                          onRefresh?.();
+                        } finally {
+                          setOpBusy(null);
+                        }
+                      }}
+                      title={tr("toolbar.stashPop", "Restore")}
+                    >
+                      <ArrowRightToLine className="size-3" />
+                    </button>
+                    <button
+                      className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive"
+                      onClick={() => {
+                        setStashMenuOpen(false);
+                        ipc.stash.drop(repoPath, entry.index)
+                          .then(() => {
+                            setStashList((l) => l.filter((e) => e.index !== entry.index));
+                            onRefresh?.();
+                          })
+                          .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+                      }}
+                      title={tr("toolbar.stashDrop", "Delete")}
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-1 px-2 py-1 text-xs text-muted-foreground">
+                {tr("toolbar.noStash", "No stashes")}
+              </div>
+            )}
+          </div>
+        )}
+        {/* Per-repo account switcher: pin an account to *this* repo
+             without affecting any other repo. The global account switcher
+             (in the header) still uses the unscoped default. */}
+        {repo && <AccountSwitcher scopeRepoId={repo.id} />}
+      </div>
+
+      <ShareDialog
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        repoPath={repoPath}
+      />
+    </div>
+  );
+}

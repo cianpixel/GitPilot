@@ -1,0 +1,110 @@
+//! GitPilot — Tauri application entry point.
+//!
+//! Responsibilities of this file:
+//!   * Configure logging (file + stderr).
+//!   * Resolve the application data directory for SQLite.
+//!   * Build the `tauri::Builder` and register all commands.
+//!
+//! Command implementations live in `commands.rs`; one file per feature area
+//! to keep this entry point small.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod state;
+
+use state::AppState;
+use tauri::Manager;
+
+fn main() {
+    // Logging: human-readable for stderr, JSON only when explicitly asked.
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,gitpilot=debug"));
+    tracing_subscriber::fmt()
+        .with_env_filter(env_filter)
+        .with_target(true)
+        .init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            // Tauri v2: `path()` returns a `PathResolver`.
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("app data dir should resolve");
+            std::fs::create_dir_all(&data_dir).ok();
+            let db_path = data_dir.join("gitpilot.sqlite3");
+            let state = AppState::initialize(data_dir, db_path)?;
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::health::ping,
+            commands::accounts::list_accounts,
+            commands::accounts::add_account,
+            commands::accounts::remove_account,
+            commands::accounts::current_account,
+            commands::accounts::touch_account,
+            commands::repos::list_repos,
+            commands::repos::add_repo,
+            commands::repos::remove_repo,
+            commands::repos::scan_status,
+            commands::repos::commit_log,
+            commands::repos::diff,
+            commands::repos::stage,
+            commands::repos::unstage,
+            commands::repos::commit,
+            commands::repos::clone,
+            commands::repos::branch_info,
+            commands::repos::git_identity,
+            commands::repos::git_global_identity,
+            commands::repos::git_set_identity,
+            commands::repos::git_remotes,
+            commands::repos::git_add_remote,
+            commands::repos::git_remove_remote,
+            commands::repos::git_set_remote_url,
+            commands::repos::push,
+            commands::repos::fetch,
+            commands::repos::pull,
+            commands::repos::reset,
+            commands::repos::clean,
+            commands::repos::stash_save,
+            commands::repos::stash_list,
+            commands::repos::stash_drop,
+            commands::repos::stash_pop,
+            commands::repos::branch_list,
+            commands::repos::branch_create,
+            commands::repos::branch_delete,
+            commands::repos::branch_rename,
+            commands::repos::branch_switch,
+            commands::repos::set_repo_preferred_account,
+            commands::repos::git_init,
+            commands::repos::is_git_repo,
+            commands::history::git_show,
+            commands::history::git_checkout_file,
+            commands::history::git_cherry_pick,
+            commands::history::git_revert,
+            commands::history::git_reset_to,
+            commands::git_identities::list_git_identities,
+            commands::git_identities::upsert_git_identity,
+            commands::git_identities::delete_git_identity,
+            commands::git_identities::touch_git_identity,
+            commands::ai::ai_settings_list,
+            commands::ai::ai_settings_set,
+            commands::ai::ai_settings_set_active,
+            commands::ai::ai_settings_delete,
+            commands::ai::ai_has_api_key,
+            commands::ai::generate_commit_message,
+            commands::share::list_remote_repos,
+            commands::share::create_remote_repo,
+            commands::share::share_repo,
+        ])
+        .run(tauri::generate_context!("../../tauri.conf.json"))
+        .expect("error while running tauri application");
+}

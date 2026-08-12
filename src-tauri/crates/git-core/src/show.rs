@@ -1,0 +1,119 @@
+//! Single-commit inspector: stats + the diff this commit introduces.
+//!
+//! Mirrors what `git show <oid>` returns but exposes a typed payload so
+//! the UI can render the diff via the same `FileDiff` component used
+//! elsewhere in the app.
+
+use crate::{diff, GitResult, RepoHandle};
+use git2::ObjectType;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitDetail {
+    /// Full 40-char SHA.
+    pub id: String,
+    /// 7-char short SHA.
+    pub short_id: String,
+    pub author_name: String,
+    pub author_email: String,
+    /// Committer (may differ from author for cherry-picks / rebase).
+    pub committer_name: String,
+    pub committer_email: String,
+    pub timestamp: i64,
+    pub summary: String,
+    pub body: Option<String>,
+    pub parent_ids: Vec<String>,
+    /// Branch / tag names that point to this commit (best effort).
+    pub refs: Vec<String>,
+    /// Diff that this commit introduces vs its first parent.
+    pub files: Vec<diff::FileDiff>,
+}
+
+pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
+    repo.with(|r| {
+        let object = r
+            .revparse_single(oid_str)
+            .map_err(|e| crate::GitError::Invalid(format!("rev-parse {oid_str}: {e}")))?;
+        let commit = object
+            .peel(ObjectType::Commit)
+            .map_err(|e| crate::GitError::Invalid(format!("not a commit: {e}")))?;
+
+        let commit = r.find_commit(commit.id())?;
+        let author = commit.author();
+        let committer = commit.committer();
+        let ts = commit.time();
+        let dt: chrono::DateTime<chrono::Utc> = chrono::TimeZone::timestamp_opt(
+            &chrono::Utc,
+            ts.seconds(),
+            0,
+        )
+        .single()
+        .unwrap_or_else(chrono::Utc::now);
+
+        // Body: full message minus the summary, trimmed.
+        let body = commit.message().and_then(|m| {
+            let trimmed = m
+                .trim_start_matches(commit.summary().unwrap_or(""))
+                .trim_start();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
+
+        // Resolve refs pointing to this commit (local + remote branches, tags).
+        let mut refs: Vec<String> = Vec::new();
+        if let Ok(branches) = r.branches(Some(git2::BranchType::Local)) {
+            for b in branches.flatten() {
+                let name = b.0.name().ok().flatten().map(str::to_string);
+                if let (Some(name), Some(target)) = (name, b.0.get().target()) {
+                    if target == commit.id() {
+                        refs.push(name);
+                    }
+                }
+            }
+        }
+        if let Ok(branches) = r.branches(Some(git2::BranchType::Remote)) {
+            for b in branches.flatten() {
+                let name = b.0.name().ok().flatten().map(str::to_string);
+                if let (Some(name), Some(target)) = (name, b.0.get().target()) {
+                    if target == commit.id() {
+                        refs.push(name);
+                    }
+                }
+            }
+        }
+        if let Ok(tag_names) = r.tag_names(Some("*")) {
+            for name in tag_names.iter().flatten() {
+                if let Ok(reference) = r.resolve_reference_from_short_name(name) {
+                    if let Ok(tag_commit) = reference.peel_to_commit() {
+                        if tag_commit.id() == commit.id() {
+                            refs.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        refs.sort();
+        refs.dedup();
+
+        // Diff this commit introduces (vs first parent, or empty tree for root).
+        let files = diff::diff_commit(r, &commit)?;
+
+        Ok(CommitDetail {
+            id: commit.id().to_string(),
+            short_id: commit.id().to_string().chars().take(7).collect(),
+            author_name: author.name().unwrap_or("").to_string(),
+            author_email: author.email().unwrap_or("").to_string(),
+            committer_name: committer.name().unwrap_or("").to_string(),
+            committer_email: committer.email().unwrap_or("").to_string(),
+            timestamp: dt.timestamp(),
+            summary: commit.summary().unwrap_or("").to_string(),
+            body,
+            parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
+            refs,
+            files,
+        })
+    })
+}

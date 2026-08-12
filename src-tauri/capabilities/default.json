@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/acl/1",
+  "identifier": "default",
+  "description": "Default capability set",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "shell:default",
+    "dialog:default",
+    "dialog:allow-open",
+    "fs:default",
+    "store:default",
+    "os:default"
+  ]
+}

@@ -1,0 +1,47 @@
+[package]
+name = "gitpilot-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tauri application shell — wires commands to the inner crates"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bin]]
+name = "gitpilot"
+path = "src/main.rs"
+
+[dependencies]
+gitpilot-git-core = { workspace = true }
+gitpilot-git-providers = { workspace = true }
+gitpilot-ai-engine = { workspace = true }
+gitpilot-accounts = { workspace = true }
+gitpilot-db = { workspace = true }
+
+tauri = { workspace = true }
+tauri-plugin-shell = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-fs = { workspace = true }
+tauri-plugin-store = { workspace = true }
+tauri-plugin-os = { workspace = true }
+tauri-plugin-updater = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+secrecy = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2.0", features = [] }

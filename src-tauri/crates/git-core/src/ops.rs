@@ -1,0 +1,687 @@
+//! Higher-level mutating operations: stage/unstage, commit, push, fetch,
+//! pull, reset, clean, stash.
+
+use crate::{GitError, GitResult, RepoHandle};
+use git2::{
+    build::{CheckoutBuilder, RepoBuilder},
+    Cred, CredentialType, FetchOptions, PushOptions as GitPushOpts, RemoteCallbacks, ResetType,
+};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitOptions {
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    #[serde(default)]
+    pub amend: bool,
+    #[serde(default)]
+    pub stage_all: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushOpts {
+    pub remote: String,
+    pub branch: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FetchOpts {
+    pub remote: String,
+    pub refspec: Option<String>,
+    #[serde(default = "default_true")]
+    pub prune: bool,
+    #[serde(default = "default_tag_mode")]
+    pub tags: String,
+}
+
+fn default_true() -> bool { true }
+fn default_tag_mode() -> String { "auto".to_string() }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullOptions {
+    pub remote: String,
+    pub branch: String,
+    #[serde(default = "default_true")]
+    pub fast_forward: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResetOptions {
+    pub target: String,
+    #[serde(default)]
+    pub kind: ResetKind,
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResetKind {
+    #[default]
+    Soft,
+    Mixed,
+    Hard,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanOptions {
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub dirs: bool,
+    #[serde(default)]
+    pub ignored: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StashSaveOptions {
+    pub message: Option<String>,
+    #[serde(default)]
+    pub include_tracked: bool,
+    #[serde(default)]
+    pub keep_index: bool,
+}
+
+// ----- Credentials -----
+
+#[derive(Debug, Clone, Default)]
+pub struct Credentials {
+    pub ssh_agent: bool,
+    pub ssh_username: Option<String>,
+    pub https_username: Option<String>,
+    pub https_password: Option<String>,
+}
+
+impl Credentials {
+    pub fn into_callbacks(self) -> Option<RemoteCallbacks<'static>> {
+        let has_https = self.https_username.is_some() && self.https_password.is_some();
+        if !self.ssh_agent && !has_https && self.ssh_username.is_none() {
+            return None;
+        }
+        let https_u = self.https_username.clone();
+        let https_p = self.https_password.clone();
+        let ssh_u = self.ssh_username.clone();
+        let ssh_agent = self.ssh_agent;
+
+        let mut cb = RemoteCallbacks::new();
+        cb.credentials(move |_url, username_from_url, cred_type| {
+            if cred_type.intersects(CredentialType::SSH_KEY) && ssh_agent {
+                if let Ok(cred) = Cred::ssh_key_from_agent(username_from_url.unwrap_or("git")) {
+                    return Ok(cred);
+                }
+            }
+            if cred_type.intersects(CredentialType::USER_PASS_PLAINTEXT)
+                || cred_type.intersects(CredentialType::SSH_KEY)
+            {
+                let u = https_u.as_deref().or(ssh_u.as_deref());
+                let p = https_p.as_deref();
+                if let (Some(u), Some(p)) = (u, p) {
+                    let cred = Cred::userpass_plaintext(u, p)?;
+                    return Ok(cred);
+                }
+            }
+            Err(git2::Error::new(
+                git2::ErrorCode::Auth,
+                git2::ErrorClass::Callback,
+                "authentication required",
+            ))
+        });
+        Some(cb)
+    }
+}
+
+// ----- Stage / Unstage -----
+
+pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
+    repo.with(|r| {
+        let mut index = r.index()?;
+        for p in paths {
+            index.add_path(std::path::Path::new(p))?;
+        }
+        index.write()?;
+        Ok(())
+    })
+}
+
+pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
+    repo.with(|r| {
+        let head_commit = r.head()?.peel_to_commit()?;
+        let head_obj = head_commit.into_object();
+        for p in paths {
+            let path = std::path::Path::new(p);
+            r.reset_default(Some(&head_obj), [path])?;
+        }
+        Ok(())
+    })
+}
+
+// ----- Commit -----
+
+pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {
+    repo.with(|r| {
+        let sig = git2::Signature::now(&opts.author_name, &opts.author_email)
+            .map_err(|e| GitError::Invalid(format!("signature: {e}")))?;
+
+        let mut index = r.index()?;
+        if opts.stage_all {
+            index.add_all(["*"], git2::IndexAddOption::DEFAULT, None)?;
+            index.write()?;
+        }
+
+        let tree_oid = index.write_tree()?;
+        let tree = r.find_tree(tree_oid)?;
+
+        let parents: Vec<git2::Commit<'_>> = if opts.amend {
+            r.head()
+                .ok()
+                .and_then(|h| h.peel_to_commit().ok())
+                .map(|c| vec![c])
+                .unwrap_or_default()
+        } else {
+            r.head()
+                .ok()
+                .and_then(|h| h.peel_to_commit().ok())
+                .map(|c| vec![c])
+                .unwrap_or_default()
+        };
+
+        let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
+
+        let oid = r.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            &opts.message,
+            &tree,
+            &parent_refs,
+        )?;
+        Ok(oid.to_string())
+    })
+}
+
+// ----- Push -----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PushResult {
+    pub updated_refs: Vec<UpdatedRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdatedRef {
+    pub ref_name: String,
+    pub local_oid: Option<String>,
+    pub remote_oid: Option<String>,
+}
+
+/// Note: `push_update_reference` callback receives `(refname, rejection_msg)`.
+/// rejection_msg is `Some(&str)` when the update was rejected by the server.
+pub fn push(
+    repo: &RepoHandle,
+    opts: PushOpts,
+    creds: &Credentials,
+) -> GitResult<PushResult> {
+    repo.with(|r| {
+        let mut remote = r
+            .find_remote(&opts.remote)
+            .map_err(|_| GitError::Invalid(format!("remote '{}' not found", opts.remote)))?;
+
+        let refspec = if opts.force {
+            format!("+refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+        } else {
+            format!("refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+        };
+
+        let ref_updates: Arc<Mutex<Vec<UpdatedRef>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let mut remote_cb = RemoteCallbacks::new();
+        if let Some(cb) = creds.clone().into_callbacks() {
+            remote_cb = cb;
+        }
+        let ref_updates_cb = Arc::clone(&ref_updates);
+        remote_cb.push_update_reference(move |refname, rejection: Option<&str>| -> Result<(), git2::Error> {
+            if let Some(rej) = rejection {
+                ref_updates_cb.lock().unwrap().push(UpdatedRef {
+                    ref_name: refname.to_string(),
+                    local_oid: None,
+                    remote_oid: Some(rej.to_string()),
+                });
+            }
+            Ok(())
+        });
+
+        let mut push_opts = GitPushOpts::default();
+        push_opts.remote_callbacks(remote_cb);
+
+        remote.push(&[&refspec], Some(&mut push_opts))?;
+
+        let ref_updates_collected: Vec<UpdatedRef> = ref_updates.lock().unwrap().drain(..).collect();
+        Ok(PushResult {
+            updated_refs: ref_updates_collected,
+        })
+    })
+}
+
+// ----- Fetch -----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FetchResult {
+    pub ref_updates: Vec<RefUpdate>,
+    pub progress: FetchProgress,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FetchProgress {
+    pub total_objects: Option<usize>,
+    pub indexed_objects: usize,
+    pub received_objects: usize,
+    pub total_deltas: Option<usize>,
+    pub messages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RefUpdate {
+    pub name: String,
+    pub old_oid: Option<String>,
+    pub new_oid: Option<String>,
+    pub read_only: bool,
+}
+
+pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResult<FetchResult> {
+    repo.with(|r| {
+        let mut remote = r
+            .find_remote(&opts.remote)
+            .map_err(|_| GitError::Invalid(format!("remote '{}' not found", opts.remote)))?;
+
+        let refspec_owned: String;
+        let refspec: &str = if let Some(r) = opts.refspec.as_deref() {
+            r
+        } else {
+            let arr = remote
+                .fetch_refspecs()
+                .map_err(|e| GitError::Git2(e))?;
+            refspec_owned = arr
+                .get(0)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "+refs/heads/*:refs/remotes/*".to_string());
+            refspec_owned.as_str()
+        };
+
+        let ref_updates: Arc<Mutex<Vec<RefUpdate>>> = Arc::new(Mutex::new(Vec::new()));
+        let progress: Arc<Mutex<FetchProgress>> = Arc::new(Mutex::new(FetchProgress::default()));
+
+        let mut remote_cb = RemoteCallbacks::new();
+        if let Some(cb) = creds.clone().into_callbacks() {
+            remote_cb = cb;
+        }
+        let progress_cb = Arc::clone(&progress);
+        remote_cb.sideband_progress(move |msg| {
+            if let Ok(s) = std::str::from_utf8(msg) {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    progress_cb.lock().unwrap().messages.push(trimmed.to_string());
+                }
+            }
+            true
+        });
+        let progress_tp = Arc::clone(&progress);
+        remote_cb.transfer_progress(move |p| {
+            let mut g = progress_tp.lock().unwrap();
+            g.total_objects = Some(p.total_objects());
+            g.indexed_objects = p.indexed_objects();
+            g.received_objects = p.received_objects();
+            g.total_deltas = Some(p.total_deltas());
+            true
+        });
+        let ref_updates_cb = Arc::clone(&ref_updates);
+        remote_cb.update_tips(move |refname, old, new| {
+            ref_updates_cb.lock().unwrap().push(RefUpdate {
+                name: refname.to_string(),
+                old_oid: Some(old.to_string()),
+                new_oid: Some(new.to_string()),
+                read_only: refname.starts_with("refs/tags/"),
+            });
+            true
+        });
+
+        let mut fetch_opts = FetchOptions::default();
+        fetch_opts.remote_callbacks(remote_cb);
+        fetch_opts.prune(if opts.prune {
+            git2::FetchPrune::On
+        } else {
+            git2::FetchPrune::Off
+        });
+        fetch_opts.update_fetchhead(true);
+        match opts.tags.as_str() {
+            "all" => {
+                fetch_opts.download_tags(git2::AutotagOption::All);
+            }
+            "none" => {
+                fetch_opts.download_tags(git2::AutotagOption::None);
+            }
+            _ => {
+                fetch_opts.download_tags(git2::AutotagOption::Auto);
+            }
+        }
+
+        let specs: Vec<&str> = vec![refspec];
+        remote.fetch(&specs, Some(&mut fetch_opts), None)
+            .map_err(GitError::Git2)?;
+
+        let collected_updates: Vec<RefUpdate> = ref_updates.lock().unwrap().drain(..).collect();
+        let collected_progress: FetchProgress = {
+            let p = progress.lock().unwrap();
+            FetchProgress {
+                total_objects: p.total_objects,
+                indexed_objects: p.indexed_objects,
+                received_objects: p.received_objects,
+                total_deltas: p.total_deltas,
+                messages: p.messages.clone(),
+            }
+        };
+        Ok(FetchResult {
+            ref_updates: collected_updates,
+            progress: collected_progress,
+        })
+    })
+}
+
+// ----- Pull -----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullResult {
+    pub summary: String,
+    pub ff: bool,
+}
+
+pub fn pull(
+    repo: &RepoHandle,
+    opts: PullOptions,
+    creds: &Credentials,
+) -> GitResult<PullResult> {
+    repo.with(|r| {
+        let mut remote = r.find_remote(&opts.remote)?;
+
+        let refspec_owned: String;
+        let refspec: &str = {
+            let arr = remote
+                .fetch_refspecs()
+                .map_err(|e| GitError::Git2(e))?;
+            refspec_owned = arr
+                .get(0)
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "+refs/heads/*:refs/remotes/*".to_string());
+            refspec_owned.as_str()
+        };
+
+        let mut remote_cb = RemoteCallbacks::new();
+        if let Some(cb) = creds.clone().into_callbacks() {
+            remote_cb = cb;
+        }
+
+        let mut fetch_opts = FetchOptions::default();
+        fetch_opts.remote_callbacks(remote_cb);
+        fetch_opts.update_fetchhead(true);
+        fetch_opts.download_tags(git2::AutotagOption::Auto);
+
+        let specs: Vec<&str> = vec![refspec];
+        remote.fetch(&specs, Some(&mut fetch_opts), None)
+            .map_err(GitError::Git2)?;
+
+        let tracking_ref = format!("refs/remotes/{}/{}", opts.remote, opts.branch);
+        let fetch_head = r.revparse_single(&tracking_ref)?.peel_to_commit()?;
+        let head = r.head()?.peel_to_commit()?;
+        let analysis = r.merge_analysis(&[])?;
+
+        let short = |oid: git2::Oid| oid.to_string().chars().take(7).collect::<String>();
+
+        // Fast-forward: move branch tip forward.
+        if analysis.0.is_fast_forward() && opts.fast_forward {
+            let ref_update = r.find_reference(&tracking_ref)?;
+            let target_oid = ref_update.target().ok_or_else(|| {
+                GitError::Invalid("tracking branch has no target Oid".into())
+            })?;
+            let target_commit = r.find_commit(target_oid)?;
+            r.checkout_tree(target_commit.as_object(), Some(&mut CheckoutBuilder::new().force()))?;
+            let refname = format!("refs/heads/{}", opts.branch);
+            r.set_head(&refname)?;
+            return Ok(PullResult {
+                ff: true,
+                summary: format!(
+                    "Fast-forward: {} → {}",
+                    short(head.id()),
+                    short(target_oid),
+                ),
+            });
+        }
+
+        // Normal merge: create a merge commit.
+        if analysis.0.is_normal() {
+            let ancestor_oid = r.merge_base(head.id(), fetch_head.id())?;
+            let ancestor_tree = r.find_commit(ancestor_oid)?.tree()?;
+            let our_tree = head.tree()?;
+            let their_tree = fetch_head.tree()?;
+
+            let mut merge_index =
+                r.merge_trees(&ancestor_tree, &our_tree, &their_tree, None)?;
+            merge_index.write()?;
+            let merge_tree_oid = merge_index.write_tree_to(&r)?;
+            let merge_tree = r.find_tree(merge_tree_oid)?;
+
+            let sig = r.signature()?;
+            let branch_label: String = r
+                .head()
+                .ok()
+                .and_then(|h| h.shorthand().map(|s| s.to_string()))
+                .unwrap_or_else(|| "HEAD".to_string());
+            let msg = format!(
+                "Merge remote-tracking branch '{}' into {}",
+                tracking_ref, branch_label,
+            );
+            let merge_oid = r.commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                &msg,
+                &merge_tree,
+                &[&head, &fetch_head],
+            )?;
+
+            r.checkout_head(Some(&mut CheckoutBuilder::new().force()))?;
+
+            return Ok(PullResult {
+                ff: false,
+                summary: format!(
+                    "Merged '{}' into {} (commit: {})",
+                    opts.branch, branch_label, short(merge_oid),
+                ),
+            });
+        }
+
+        Err(GitError::Invalid("Cannot pull: nothing to merge.".into()))
+    })
+}
+
+// ----- Reset -----
+
+pub fn reset(repo: &RepoHandle, opts: ResetOptions) -> GitResult<()> {
+    repo.with(|r| {
+        let target = r.revparse_single(&opts.target)?;
+        let target_commit = target
+            .peel_to_commit()
+            .map_err(|_| GitError::Invalid(format!("'{0}' is not a commit", opts.target)))?;
+
+        if opts.paths.is_empty() {
+            let mode = match opts.kind {
+                ResetKind::Soft => ResetType::Soft,
+                ResetKind::Mixed => ResetType::Mixed,
+                ResetKind::Hard => ResetType::Hard,
+            };
+            let mut cb = CheckoutBuilder::new();
+            if opts.kind == ResetKind::Hard {
+                cb.force();
+            }
+            r.reset(&target, mode, Some(&mut cb))?;
+        } else {
+            let head = r.head()?.peel_to_commit()?;
+            let head_tree = head.tree()?;
+            let target_tree = target_commit.tree()?;
+
+            let mut index = r.index()?;
+            for path in &opts.paths {
+                let p = std::path::Path::new(path);
+                let _ = index.remove(p, 0);
+                // Look up the entry from the target tree's OID and re-add.
+                if let Ok(te) = target_tree.get_path(p) {
+                    index.add_path(p).ok();
+                    let _ = te;
+                }
+            }
+            index.write()?;
+
+            if opts.kind == ResetKind::Hard {
+                r.checkout_tree(
+                    target_commit.as_object(),
+                    Some(&mut CheckoutBuilder::new().force()),
+                )?;
+                _ = (head_tree,);
+            }
+        }
+        Ok(())
+    })
+}
+
+// ----- Clean -----
+
+pub fn clean(repo: &RepoHandle, opts: CleanOptions) -> GitResult<usize> {
+    repo.with(|r| {
+        let mut status_opts = git2::StatusOptions::new();
+        status_opts.include_untracked(true).recurse_untracked_dirs(true);
+        if opts.ignored {
+            status_opts.include_ignored(true);
+        }
+
+        let statuses = r.statuses(Some(&mut status_opts))?;
+        let mut count = 0;
+
+        for entry in statuses.iter() {
+            let s = entry.status();
+            let is_wt_new = s.contains(git2::Status::WT_NEW);
+            if !is_wt_new {
+                continue;
+            }
+            let path = entry.path().unwrap_or("");
+            if !opts.paths.is_empty()
+                && !opts.paths.iter().any(|p| path == p || path.starts_with(&format!("{p}/")))
+            {
+                continue;
+            }
+            let p = std::path::Path::new(path);
+            if p.is_dir() && opts.dirs {
+                std::fs::remove_dir_all(p).ok();
+            } else {
+                std::fs::remove_file(p).ok();
+            }
+            count += 1;
+        }
+        Ok(count)
+    })
+}
+
+// ----- Stash -----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StashEntry {
+    pub index: usize,
+    pub message: Option<String>,
+    pub parent_oid: Option<String>,
+    pub oid: String,
+}
+
+pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option<StashEntry>> {
+    repo.with_mut(|r| {
+        let sig = r
+            .signature()
+            .or_else(|_| git2::Signature::now("user", "user@example.com"))
+            .map_err(|e| GitError::Invalid(format!("signature for stash: {e}")))?;
+
+        let mut flags = git2::StashFlags::DEFAULT;
+        if opts.include_tracked {
+            flags |= git2::StashFlags::INCLUDE_UNTRACKED;
+        }
+        if opts.keep_index {
+            flags |= git2::StashFlags::KEEP_INDEX;
+        }
+
+        let oid = r
+            .stash_save2(&sig, opts.message.as_deref(), Some(flags))
+            .map_err(GitError::Git2)?;
+
+        // A return of `Oid::zero()` (all zeros) signals "nothing to stash".
+        if oid.is_zero() {
+            return Ok(None);
+        }
+        let commit = r.find_commit(oid)?;
+        Ok(Some(StashEntry {
+            index: 0,
+            message: commit.message().map(|m| m.to_string()),
+            parent_oid: commit.parent_id(0).ok().map(|p| p.to_string()),
+            oid: oid.to_string(),
+        }))
+    })
+}
+
+pub fn stash_list(repo: &RepoHandle) -> GitResult<Vec<StashEntry>> {
+    // Collect stash commit OIDs first, then build entries from the
+    // immutable view (find_commit takes &self).
+    let oids: Vec<(usize, git2::Oid)> = repo.with_mut(|r| {
+        let mut oids = Vec::new();
+        r.stash_foreach(|idx, _msg, oid| {
+            oids.push((idx, *oid));
+            true
+        })?;
+        Ok(oids)
+    })?;
+
+    repo.with(|r| {
+        let mut entries = Vec::new();
+        for (idx, oid) in oids {
+            if let Ok(commit) = r.find_commit(oid) {
+                entries.push(StashEntry {
+                    index: idx,
+                    message: commit.message().map(|m| m.trim().to_string()),
+                    parent_oid: commit.parent_id(0).ok().map(|p| p.to_string()),
+                    oid: oid.to_string(),
+                });
+            }
+        }
+        Ok(entries)
+    })
+}
+
+pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
+    repo.with_mut(|r| r.stash_drop(index).map_err(GitError::Git2))
+}
+
+pub fn stash_pop(repo: &RepoHandle, index: usize) -> GitResult<()> {
+    repo.with_mut(|r| {
+        r.stash_pop(index, None)
+            .map_err(GitError::Git2)
+    })
+}
+
+// ----- Clone -----
+
+pub fn clone(url: &str, dest: &std::path::Path, creds: &Credentials) -> GitResult<()> {
+    let mut builder = RepoBuilder::new();
+    if let Some(remote_cb) = creds.clone().into_callbacks() {
+        let mut fetch_opts = FetchOptions::default();
+        fetch_opts.remote_callbacks(remote_cb);
+        builder.fetch_options(fetch_opts);
+    }
+    builder.clone(url, dest)?;
+    Ok(())
+}

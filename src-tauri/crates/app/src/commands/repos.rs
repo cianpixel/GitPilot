@@ -1,0 +1,552 @@
+//! Repository commands: list/add/remove repos; scan status/log/diff; stage,
+//! unstage, commit, clone.
+
+use crate::commands::{CommandError, CommandResult};
+use crate::state::AppState;
+use gitpilot_accounts::{KeyringStore, Provider};
+use gitpilot_db as db;
+use gitpilot_git_core as gc;
+use secrecy::ExposeSecret;
+use serde::Deserialize;
+use std::path::PathBuf;
+use tauri::State;
+use uuid::Uuid;
+
+/// Resolve HTTPS credentials for a remote operation by loading the user's
+/// access token from the OS keyring.
+///
+/// GitHub and GitLab both accept a personal access token (PAT) sent as the
+/// HTTP basic-auth password with an arbitrary username — the convention is
+/// `x-access-token` for GitHub and `oauth2` for GitLab, but in practice any
+/// non-empty username works. We pick provider-specific values so server
+/// logs make the auth origin obvious.
+///
+/// If `account_id` is `None`, or the account/token can't be loaded, this
+/// returns `Credentials::default()` so the caller can fall back to SSH-agent
+/// or local-only git config.
+fn resolve_credentials(
+    state: &AppState,
+    account_id: Option<&str>,
+) -> gc::Credentials {
+    let Some(id_str) = account_id else {
+        tracing::debug!("resolve_credentials: no account_id supplied");
+        return gc::Credentials::default();
+    };
+    let Ok(id) = Uuid::parse_str(id_str) else {
+        tracing::warn!("resolve_credentials: invalid uuid {id_str}");
+        return gc::Credentials::default();
+    };
+    let acct = match db::accounts::get(&state.db, id) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            tracing::warn!("resolve_credentials: account {id} not found in db");
+            return gc::Credentials::default();
+        }
+        Err(e) => {
+            tracing::error!("resolve_credentials: db error: {e}");
+            return gc::Credentials::default();
+        }
+    };
+    let store = KeyringStore::new();
+    let secret = match store.get(&acct.keyring_key) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!(
+                "resolve_credentials: keyring lookup failed for key={} (provider={:?}): {e:?}",
+                acct.keyring_key,
+                acct.provider
+            );
+            return gc::Credentials::default();
+        }
+    };
+    let username = match acct.provider {
+        Provider::Github => "x-access-token",
+        Provider::Gitlab => "oauth2",
+    };
+    tracing::debug!(
+        "resolve_credentials: using {username} for provider {:?}",
+        acct.provider
+    );
+    gc::Credentials {
+        ssh_agent: false,
+        ssh_username: None,
+        https_username: Some(username.to_string()),
+        https_password: Some(secret.expose_secret().to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddRepoInput {
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StageInput {
+    pub repo_path: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CommitInput {
+    pub repo_path: String,
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    #[serde(default)]
+    pub amend: bool,
+    #[serde(default)]
+    pub stage_all: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CloneInput {
+    pub url: String,
+    pub dest: String,
+}
+
+#[tauri::command]
+pub async fn list_repos(state: State<'_, AppState>) -> CommandResult<Vec<db::RepoRecord>> {
+    Ok(db::repos::list(&state.db)?)
+}
+
+#[tauri::command]
+pub async fn add_repo(
+    state: State<'_, AppState>,
+    input: AddRepoInput,
+) -> CommandResult<db::RepoRecord> {
+    // Support both existing git repos and regular directories
+    let name = std::path::Path::new(&input.path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("repo")
+        .to_string();
+    Ok(db::repos::add(&state.db, &input.path, &name)?)
+}
+
+#[tauri::command]
+pub async fn remove_repo(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
+    db::repos::remove(&state.db, id)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_init(repo_path: String) -> CommandResult<()> {
+    gc::RepoHandle::init(&repo_path)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn is_git_repo(path: String) -> CommandResult<bool> {
+    Ok(gc::RepoHandle::is_repo(&path))
+}
+
+#[tauri::command]
+pub async fn scan_status(repo_path: String) -> CommandResult<gc::WorkingTreeStatus> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::status::scan(&handle)?)
+}
+
+#[tauri::command]
+pub async fn commit_log(
+    repo_path: String,
+    limit: Option<usize>,
+    branch: Option<String>,
+    all_refs: Option<bool>,
+) -> CommandResult<gc::CommitLog> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::log::log(
+        &handle,
+        gc::log::LogOptions {
+            limit: limit.unwrap_or(100),
+            skip: 0,
+            branch,
+            all_refs: all_refs.unwrap_or(false),
+        },
+    )?)
+}
+
+#[tauri::command]
+pub async fn diff(
+    repo_path: String,
+    target: Option<String>,
+) -> CommandResult<Vec<gc::FileDiff>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    let target = match target.as_deref() {
+        Some("index_vs_head") => gc::diff::DiffTarget::IndexVsHead,
+        Some("working_tree_vs_head") => gc::diff::DiffTarget::WorkingTreeVsHead,
+        _ => gc::diff::DiffTarget::WorkingTreeVsIndex,
+    };
+    Ok(gc::diff::diff(&handle, target)?)
+}
+
+#[tauri::command]
+pub async fn stage(input: StageInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::ops::stage(&handle, &input.paths)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn unstage(input: StageInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::ops::unstage(&handle, &input.paths)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn commit(input: CommitInput) -> CommandResult<String> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(gc::ops::commit(
+        &handle,
+        gc::ops::CommitOptions {
+            message: input.message,
+            author_name: input.author_name,
+            author_email: input.author_email,
+            amend: input.amend,
+            stage_all: input.stage_all,
+        },
+    )?)
+}
+
+#[tauri::command]
+pub async fn clone(input: CloneInput) -> CommandResult<()> {
+    gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &gc::Credentials::default())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn branch_info(repo_path: String) -> CommandResult<gc::BranchInfo> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::branch::current(&handle)?)
+}
+
+// ----- Per-repo git config (user.name / user.email) + remotes -----
+
+#[derive(Debug, Deserialize)]
+pub struct SetIdentityInput {
+    pub repo_path: String,
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RemoteMutationInput {
+    pub repo_path: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub push_url: Option<String>,
+}
+
+#[tauri::command]
+pub async fn git_identity(repo_path: String) -> CommandResult<gc::GitIdentity> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::identity(&handle)?)
+}
+
+/// Read `user.name` / `user.email` from the *global* git config (i.e.
+/// `git config --global ...`). Used as a fallback when the active repo
+/// has no per-repo identity set. Always succeeds — an unset key is
+/// reported as `None`.
+///
+/// Note: `git_identity` above already traverses repo → global → system
+/// via libgit2's snapshot, but the result is repo-scoped. This command
+/// is repo-independent so the UI can probe the global config without
+/// having to open a specific repo (and can distinguish "repo has no
+/// override" from "no config at all").
+#[tauri::command]
+pub async fn git_global_identity() -> CommandResult<gc::GitIdentity> {
+    let name = read_global("user.name").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let email = read_global("user.email").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    Ok(gc::GitIdentity { name, email })
+}
+
+fn read_global(key: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["config", "--global", "--get", key])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(output.stdout).ok()?;
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn git_set_identity(input: SetIdentityInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::set_identity(
+        &handle,
+        input.name.as_deref(),
+        input.email.as_deref(),
+    )?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_remotes(repo_path: String) -> CommandResult<Vec<gc::RemoteInfo>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::list_remotes(&handle)?)
+}
+
+#[tauri::command]
+pub async fn git_add_remote(input: RemoteMutationInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::add_remote(&handle, &input.name, &input.url)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_remove_remote(input: RemoteMutationInput) -> CommandResult<()> {
+    let _ = input.url; // ignored on delete
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::remove_remote(&handle, &input.name)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_set_remote_url(input: RemoteMutationInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::set_remote_url(
+        &handle,
+        &input.name,
+        &input.url,
+        input.push_url.as_deref(),
+    )?;
+    Ok(())
+}
+
+// ----- Push / Fetch / Pull -----
+
+#[derive(Debug, Deserialize)]
+pub struct RemoteBranchInput {
+    pub repo_path: String,
+    pub remote: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PushInput {
+    pub repo_path: String,
+    pub remote: String,
+    pub branch: String,
+    #[serde(default)]
+    pub force: bool,
+    /// Optional account id to authenticate with. When omitted, the call
+    /// falls back to the system git credential helpers / SSH agent.
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+#[tauri::command]
+pub async fn push(
+    state: State<'_, AppState>,
+    input: PushInput,
+) -> CommandResult<gc::PushResult> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
+    let opts = gc::PushOpts {
+        remote: input.remote,
+        branch: input.branch,
+        force: input.force,
+    };
+    Ok(tokio::task::spawn_blocking(move || {
+        gc::ops::push(&handle, opts, &creds)
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FetchInput {
+    pub repo_path: String,
+    pub remote: String,
+    pub refspec: Option<String>,
+    #[serde(default = "default_true")]
+    pub prune: bool,
+    #[serde(default = "default_tag_mode")]
+    pub tags: String,
+    /// Optional account id to authenticate with.
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+fn default_true() -> bool { true }
+fn default_tag_mode() -> String { "auto".to_string() }
+
+#[tauri::command]
+pub async fn fetch(
+    state: State<'_, AppState>,
+    input: FetchInput,
+) -> CommandResult<gc::FetchResult> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
+    let opts = gc::FetchOpts {
+        remote: input.remote,
+        refspec: input.refspec,
+        prune: input.prune,
+        tags: input.tags,
+    };
+    Ok(tokio::task::spawn_blocking(move || {
+        gc::ops::fetch(&handle, opts, &creds)
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PullInput {
+    pub repo_path: String,
+    pub remote: String,
+    pub branch: String,
+    #[serde(default = "default_true")]
+    pub fast_forward: bool,
+    /// Optional account id to authenticate with.
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+#[tauri::command]
+pub async fn pull(
+    state: State<'_, AppState>,
+    input: PullInput,
+) -> CommandResult<gc::PullResult> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
+    let opts = gc::PullOptions {
+        remote: input.remote,
+        branch: input.branch,
+        fast_forward: input.fast_forward,
+    };
+    Ok(tokio::task::spawn_blocking(move || {
+        gc::ops::pull(&handle, opts, &creds)
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+// ----- Reset / Clean -----
+
+#[tauri::command]
+pub async fn reset(input: gc::ResetOptions, repo_path: String) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::reset(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn clean(input: gc::CleanOptions, repo_path: String) -> CommandResult<usize> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::clean(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+// ----- Stash -----
+
+#[tauri::command]
+pub async fn stash_save(
+    input: gc::StashSaveOptions,
+    repo_path: String,
+) -> CommandResult<Option<gc::StashEntry>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_save(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn stash_list(repo_path: String) -> CommandResult<Vec<gc::StashEntry>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_list(&handle))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StashIndexInput {
+    pub repo_path: String,
+    pub index: usize,
+}
+
+#[tauri::command]
+pub async fn stash_drop(input: StashIndexInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_drop(&handle, input.index))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::ops::stash_pop(&handle, input.index))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+// ----- Branch operations -----
+
+#[tauri::command]
+pub async fn branch_list(repo_path: String) -> CommandResult<Vec<gc::BranchSummary>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::branch::list(&handle))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn branch_create(
+    input: gc::CreateBranchInput,
+    repo_path: String,
+) -> CommandResult<gc::BranchMutationResult> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::branch::create(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn branch_delete(input: gc::DeleteBranchInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::branch::delete_branch(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn branch_rename(input: gc::RenameBranchInput) -> CommandResult<String> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::branch::rename_branch(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}
+
+#[tauri::command]
+pub async fn set_repo_preferred_account(
+    state: State<'_, AppState>,
+    repo_id: Uuid,
+    account_id: Option<Uuid>,
+) -> CommandResult<()> {
+    // Load the repo, merge the preferred_account_id into settings, save back.
+    let mut repo = db::repos::get(&state.db, repo_id)?
+        .ok_or_else(|| CommandError::NotFound)?;
+    repo.settings.preferred_account_id = account_id;
+    db::repos::update_settings(&state.db, repo_id, &repo.settings)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(tokio::task::spawn_blocking(move || gc::branch::switch_branch(&handle, input))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
+}

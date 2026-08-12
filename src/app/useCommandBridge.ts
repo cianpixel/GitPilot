@@ -1,0 +1,200 @@
+import { useEffect } from "react";
+import { usePaletteStore } from "@/app/palette";
+import { useSettingsStore } from "@/app/settings";
+import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
+import { useRepoStore } from "@/features/repos/store";
+import { useThemeStore } from "@/app/theme";
+import * as ipc from "@/lib/ipc";
+import { notify } from "@/lib/toast";
+import { t as tr } from "i18next";
+
+/**
+ * Bridges app-wide actions into the command palette. Mount once at the App
+ * root. Each command is registered/unregistered as the relevant state appears,
+ * so the palette always reflects current capabilities.
+ */
+export function useCommandBridge() {
+  const register = usePaletteStore((s) => s.register);
+  const setPaletteOpen = usePaletteStore((s) => s.setOpen);
+  const setSettingsOpen = useSettingsStore((s) => s.setOpen);
+  const setSwitcherOpen = useAccountStore((s) => s.setSwitcherOpen);
+  const setTheme = useThemeStore((s) => s.set);
+  const repos = useRepoStore((s) => s.repos);
+  const activeRepoId = useRepoStore((s) => s.activeRepoId);
+  const selectRepo = useRepoStore((s) => s.selectRepo);
+  const refreshRepos = useRepoStore((s) => s.loadRepos);
+  // Palette git ops follow the *per-repo* account first, then fall back
+  // to the global default — same priority as the toolbar.
+  const current = useAccountForRepo(activeRepoId);
+
+  const activeRepo = repos.find((r) => r.id === activeRepoId);
+
+  // Stable commands.
+  useEffect(() => {
+    const unregisters: Array<() => void> = [];
+
+    unregisters.push(
+      register({
+        id: "palette.toggle",
+        label: tr("palette.title", "Open command palette"),
+        group: "Palette",
+        shortcut: "⌘K",
+        perform: () => setPaletteOpen(true),
+      }),
+      register({
+        id: "settings.open",
+        label: tr("settings.title", "Settings"),
+        group: "General",
+        shortcut: "⌘,",
+        perform: () => setSettingsOpen(true),
+      }),
+      register({
+        id: "accounts.switch",
+        label: tr("accounts.title", "Switch account"),
+        group: "Accounts",
+        shortcut: "⌘⇧A",
+        perform: () => setSwitcherOpen(true),
+      }),
+      register({
+        id: "theme.cycle",
+        label: tr("cmd.cycleTheme", "Cycle theme"),
+        group: "View",
+        perform: () => {
+          const m = useThemeStore.getState().mode;
+          const next =
+            m === "light" ? "dark" : m === "dark" ? "system" : "light";
+          setTheme(next);
+          notify.info(`Theme: ${next}`);
+        },
+      }),
+      register({
+        id: "repos.refresh",
+        label: tr("cmd.refreshRepos", "Refresh repository list"),
+        group: "Repository",
+        perform: async () => {
+          try {
+            await notify.promise(refreshRepos(), {
+              loading: tr("cmd.refreshing", "Refreshing…"),
+              success: tr("cmd.refreshed", "Repositories refreshed"),
+              error: tr("cmd.refreshFailed", "Refresh failed"),
+            });
+          } catch (e) {
+            notify.error(notify.fromError(e));
+          }
+        },
+      }),
+      register({
+        id: "ping.health",
+        label: tr("cmd.ping", "Health check"),
+        group: "System",
+        perform: async () => {
+          try {
+            const r = await ipc.ping();
+            notify.success(`ping → ${r}`);
+          } catch (e) {
+            notify.error(notify.fromError(e));
+          }
+        },
+      }),
+    );
+
+    // Git operations — only if a repo is active.
+    if (activeRepo) {
+      unregisters.push(
+        register({
+          id: "git.fetch",
+          label: tr("cmd.fetch", "Fetch from remote"),
+          group: "Git",
+          perform: async () => {
+            try {
+              await notify.promise(ipc.remote.fetch({ repo_path: activeRepo.path, remote: "origin", prune: true, account_id: current?.id ?? null }), {
+                loading: tr("cmd.fetching", "Fetching…"),
+                success: tr("cmd.fetched", "Fetched"),
+                error: tr("cmd.fetchFailed", "Fetch failed"),
+              });
+            } catch (e) {
+              // already toasted
+            }
+          },
+        }),
+        register({
+          id: "git.pull",
+          label: tr("cmd.pull", "Pull from remote"),
+          group: "Git",
+          perform: async () => {
+            try {
+              const branch = await ipc.repos.branchInfo(activeRepo.path);
+              if (!branch?.name) {
+                notify.error(tr("cmd.noBranch", "No branch to pull"));
+                return;
+              }
+              await notify.promise(ipc.remote.pull({ repo_path: activeRepo.path, remote: "origin", branch: branch.name, fast_forward: false, account_id: current?.id ?? null }), {
+                loading: tr("cmd.pulling", "Pulling…"),
+                success: tr("cmd.pulled", "Pulled"),
+                error: tr("cmd.pullFailed", "Pull failed"),
+              });
+            } catch (e) {
+              // already toasted
+            }
+          },
+        }),
+        register({
+          id: "git.push",
+          label: tr("cmd.push", "Push to remote"),
+          group: "Git",
+          perform: async () => {
+            try {
+              const branch = await ipc.repos.branchInfo(activeRepo.path);
+              if (!branch?.name) {
+                notify.error(tr("cmd.noBranch", "No branch to push"));
+                return;
+              }
+              await notify.promise(ipc.remote.push({ repo_path: activeRepo.path, remote: "origin", branch: branch.name, force: false, account_id: current?.id ?? null }), {
+                loading: tr("cmd.pushing", "Pushing…"),
+                success: tr("cmd.pushed", "Pushed"),
+                error: tr("cmd.pushFailed", "Push failed"),
+              });
+            } catch (e) {
+              // already toasted
+            }
+          },
+        }),
+        register({
+          id: "git.stash",
+          label: tr("cmd.stash", "Stash changes"),
+          group: "Git",
+          perform: async () => {
+            try {
+              await notify.promise(ipc.stash.save(activeRepo.path, {}), {
+                loading: tr("cmd.stashing", "Stashing…"),
+                success: tr("cmd.stashed", "Stashed"),
+                error: tr("cmd.stashFailed", "Stash failed"),
+              });
+            } catch (e) {
+              // already toasted
+            }
+          },
+        }),
+      );
+    }
+
+    // Repo switcher commands — one per repo, regenerated on change.
+    let repoUnregisters: Array<() => void> = [];
+    for (const r of repos) {
+      repoUnregisters.push(
+        register({
+          id: `repo.select.${r.id}`,
+          label: tr("cmd.openRepo", "Open: {{name}}", { name: r.name }),
+          hint: r.path,
+          group: "Repository",
+          perform: () => selectRepo(r.id),
+        }),
+      );
+    }
+
+    return () => {
+      for (const u of unregisters) u();
+      for (const u of repoUnregisters) u();
+    };
+  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos]);
+}

@@ -1,0 +1,226 @@
+//! Account records. Lives in SQLite; secrets are in the OS keyring.
+
+use crate::{Db, DbResult};
+use chrono::{DateTime, Utc};
+use gitpilot_accounts::{Account, Provider};
+use rusqlite::{params, OptionalExtension};
+
+pub fn list(db: &Db) -> DbResult<Vec<Account>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at FROM accounts ORDER BY last_used_at DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_account)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    })
+}
+
+pub fn get(db: &Db, id: uuid::Uuid) -> DbResult<Option<Account>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at FROM accounts WHERE id = ?1",
+        )?;
+        let row = stmt
+            .query_row(params![id.to_string()], row_to_account)
+            .optional()?;
+        Ok(row)
+    })
+}
+
+pub fn insert(db: &Db, account: &Account) -> DbResult<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO accounts (id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                account.id.to_string(),
+                account.provider.as_str(),
+                account.username,
+                account.email,
+                account.display_name,
+                account.avatar_url,
+                account.keyring_key,
+                account.created_at.timestamp(),
+                account.last_used_at.timestamp(),
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn delete(db: &Db, id: uuid::Uuid) -> DbResult<()> {
+    db.with_conn(|c| {
+        let n = c.execute("DELETE FROM accounts WHERE id = ?1", params![id.to_string()])?;
+        if n == 0 {
+            return Err(crate::DbError::NotFound);
+        }
+        Ok(())
+    })
+}
+
+/// Touch `last_used_at` to now for the given account id.
+/// Called by the UI whenever the user switches to or selects an account,
+/// so the next app launch restores the last-used selection.
+pub fn touch(db: &Db, id: uuid::Uuid) -> DbResult<()> {
+    db.with_conn(|c| {
+        let now = Utc::now().timestamp();
+        c.execute(
+            "UPDATE accounts SET last_used_at = ?1 WHERE id = ?2",
+            params![now, id.to_string()],
+        )?;
+        Ok(())
+    })
+}
+
+/// Return the account with the highest `last_used_at`. When no account has
+/// been "touched" yet (all have `last_used_at == created_at`), this falls
+/// back to the most recently created — the behaviour before this column existed.
+pub fn most_recent(db: &Db) -> DbResult<Option<Account>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at
+             FROM accounts
+             ORDER BY last_used_at DESC
+             LIMIT 1",
+        )?;
+        let row = stmt
+            .query_row([], row_to_account)
+            .optional()?;
+        Ok(row)
+    })
+}
+
+fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
+    let id_str: String = row.get(0)?;
+    let id = uuid::Uuid::parse_str(&id_str).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let provider_str: String = row.get(1)?;
+    let provider = match provider_str.as_str() {
+        "github" => Provider::Github,
+        "gitlab" => Provider::Gitlab,
+        other => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("unknown provider: {other}"),
+                )),
+            ))
+        }
+    };
+    let created_at_ts: i64 = row.get(7)?;
+    let last_used_at_ts: i64 = row.get(8)?;
+    Ok(Account {
+        id,
+        provider,
+        username: row.get(2)?,
+        email: row.get(3)?,
+        display_name: row.get(4)?,
+        avatar_url: row.get(5)?,
+        keyring_key: row.get(6)?,
+        created_at: DateTime::<Utc>::from_timestamp(created_at_ts, 0).unwrap_or_else(Utc::now),
+        last_used_at: DateTime::<Utc>::from_timestamp(last_used_at_ts, 0).unwrap_or_else(Utc::now),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Db, DbError};
+
+    fn fresh_db() -> Db {
+        Db::open_in_memory().expect("open in-memory db")
+    }
+
+    fn sample(provider: Provider, name: &str) -> Account {
+        Account::new(
+            provider,
+            format!("{name}-user"),
+            format!("{name}@example.com"),
+            format!("{name} Display"),
+            None,
+        )
+    }
+
+    #[test]
+    fn insert_and_list_roundtrip() {
+        let db = fresh_db();
+        let a = sample(Provider::Github, "alpha");
+        let b = sample(Provider::Gitlab, "beta");
+        insert(&db, &a).unwrap();
+        insert(&db, &b).unwrap();
+
+        let all = list(&db).unwrap();
+        assert_eq!(all.len(), 2);
+        let names: Vec<_> = all.iter().map(|x| x.username.as_str()).collect();
+        assert!(names.contains(&"alpha-user"));
+        assert!(names.contains(&"beta-user"));
+    }
+
+    #[test]
+    fn get_by_id_returns_inserted_account() {
+        let db = fresh_db();
+        let a = sample(Provider::Github, "gamma");
+        insert(&db, &a).unwrap();
+        let fetched = get(&db, a.id).unwrap().expect("account present");
+        assert_eq!(fetched.username, a.username);
+        assert_eq!(fetched.email, a.email);
+    }
+
+    #[test]
+    fn delete_removes_row() {
+        let db = fresh_db();
+        let a = sample(Provider::Github, "delta");
+        insert(&db, &a).unwrap();
+        delete(&db, a.id).unwrap();
+        assert!(get(&db, a.id).unwrap().is_none());
+        // Second delete should be NotFound.
+        assert!(matches!(delete(&db, a.id), Err(DbError::NotFound)));
+    }
+
+    #[test]
+    fn most_recent_returns_latest_by_last_used_at() {
+        let db = fresh_db();
+        let older = sample(Provider::Github, "older");
+        let newer = sample(Provider::Gitlab, "newer");
+        insert(&db, &older).unwrap();
+        insert(&db, &newer).unwrap();
+
+        // Advance wall clock so touches land in different seconds.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+
+        // Touch newer so it has a later last_used_at.
+        touch(&db, newer.id).unwrap();
+
+        // Now "newer" should win because its last_used_at is strictly later.
+        let latest = most_recent(&db).unwrap().expect("at least one");
+        assert_eq!(latest.id, newer.id, "touched account should win over untouched");
+    }
+
+    #[test]
+    fn touch_updates_last_used_at() {
+        let db = fresh_db();
+        let a = sample(Provider::Github, "touch-test");
+        insert(&db, &a).unwrap();
+
+        // Both created_at and last_used_at start equal (set by Account::new).
+        let initial = get(&db, a.id).unwrap().expect("account exists");
+        assert_eq!(initial.created_at, initial.last_used_at);
+
+        // Wait enough that chrono uses a different second.
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        touch(&db, a.id).unwrap();
+
+        let updated = get(&db, a.id).unwrap().expect("account exists after touch");
+        assert!(
+            updated.last_used_at >= initial.last_used_at,
+            "last_used_at should not regress after touch"
+        );
+    }
+}

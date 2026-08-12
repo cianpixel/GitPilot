@@ -1,0 +1,23 @@
+[package]
+name = "gitpilot-git-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure git operations for GitPilot using libgit2"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[dependencies]
+git2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3.10"

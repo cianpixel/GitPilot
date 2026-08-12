@@ -1,0 +1,608 @@
+/**
+ * Type-safe wrapper over Tauri's `invoke` and event listeners.
+ *
+ * We deliberately do NOT auto-generate types from Rust: keeping this file
+ * hand-written keeps the dependency surface small and lets us evolve the
+ * commands without rebuilding the TypeScript types on every change.
+ */
+
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+// ----- Health -----
+
+export function ping(): Promise<string> {
+  return tauriInvoke<string>("ping");
+}
+
+// ----- Accounts -----
+
+export type Provider = "github" | "gitlab";
+
+export interface AccountView {
+  id: string;
+  provider: Provider;
+  username: string;
+  email: string;
+  display_name: string;
+  avatar_url: string | null;
+  created_at: string;
+  is_current: boolean;
+}
+
+export interface AddAccountInput {
+  provider: Provider;
+  username: string;
+  email: string;
+  display_name: string;
+  avatar_url: string | null;
+  token: string;
+}
+
+export const accounts = {
+  list: () => tauriInvoke<AccountView[]>("list_accounts"),
+  add: (input: AddAccountInput) =>
+    tauriInvoke<AccountView>("add_account", { input }),
+  remove: (id: string) => tauriInvoke<void>("remove_account", { id }),
+  current: () => tauriInvoke<AccountView | null>("current_account"),
+  /** Touch last_used_at so the next app launch restores this account. */
+  touch: (id: string) => tauriInvoke<void>("touch_account", { id }),
+};
+
+// ----- Repos -----
+
+export interface RepoRecord {
+  id: string;
+  path: string;
+  name: string;
+  settings: {
+    default_branch: string | null;
+    preferred_account_id: string | null;
+    push_mode: string;
+  };
+  added_at: string;
+  last_scanned_at: string | null;
+}
+
+export type FileStatus = "staged" | "unstaged" | "untracked" | "conflicted";
+export type DiffTarget =
+  | "working_tree_vs_index"
+  | "index_vs_head"
+  | "working_tree_vs_head";
+
+export interface StatusEntry {
+  path: string;
+  status: FileStatus;
+}
+
+export interface WorkingTreeStatus {
+  entries: StatusEntry[];
+  staged_count: number;
+  unstaged_count: number;
+  untracked_count: number;
+}
+
+export interface CommitInfo {
+  id: string;
+  short_id: string;
+  author_name: string;
+  author_email: string;
+  timestamp: number;
+  summary: string;
+  body: string | null;
+  parent_ids: string[];
+  /** Names of branches / tags pointing at this commit (only populated
+   *  when the backend was asked to walk all refs). */
+  refs: string[];
+}
+
+export interface CommitLog {
+  commits: CommitInfo[];
+  total: number;
+  has_more: boolean;
+}
+
+export interface CommitDetail {
+  id: string;
+  short_id: string;
+  author_name: string;
+  author_email: string;
+  committer_name: string;
+  committer_email: string;
+  timestamp: number;
+  summary: string;
+  body: string | null;
+  parent_ids: string[];
+  /** Branch / tag names that point at this commit (best effort). */
+  refs: string[];
+  /** File-level diff this commit introduces vs its first parent. */
+  files: FileDiff[];
+}
+
+export interface FileDiff {
+  path: string;
+  old_path: string | null;
+  status:
+    | "modified"
+    | "added"
+    | "deleted"
+    | "renamed"
+    | "copied"
+    | "untracked";
+  hunks: Array<{
+    old_start: number;
+    old_lines: number;
+    new_start: number;
+    new_lines: number;
+    lines: Array<{
+      kind: "context" | "add" | "delete";
+      old_lineno: number | null;
+      new_lineno: number | null;
+      content: string;
+    }>;
+  }>;
+}
+
+export const repos = {
+  list: () => tauriInvoke<RepoRecord[]>("list_repos"),
+  add: (path: string) =>
+    tauriInvoke<RepoRecord>("add_repo", { input: { path } }),
+  remove: (id: string) => tauriInvoke<void>("remove_repo", { id }),
+  init: (path: string) => tauriInvoke<void>("git_init", { repoPath: path }),
+  isRepo: (path: string) => tauriInvoke<boolean>("is_git_repo", { path }),
+  scanStatus: (repoPath: string) =>
+    tauriInvoke<WorkingTreeStatus>("scan_status", { repoPath }),
+  commitLog: (
+    repoPath: string,
+    limit = 100,
+    branch: string | null = null,
+    allRefs = false,
+  ) =>
+    tauriInvoke<CommitLog>("commit_log", {
+      repoPath,
+      limit,
+      branch,
+      allRefs,
+    }),
+  diff: (repoPath: string, target?: DiffTarget) =>
+    tauriInvoke<FileDiff[]>("diff", { repoPath, target: target ?? null }),
+  stage: (repoPath: string, paths: string[]) =>
+    tauriInvoke<void>("stage", { input: { repo_path: repoPath, paths } }),
+  unstage: (repoPath: string, paths: string[]) =>
+    tauriInvoke<void>("unstage", { input: { repo_path: repoPath, paths } }),
+  commit: (input: {
+    repo_path: string;
+    message: string;
+    author_name: string;
+    author_email: string;
+    amend?: boolean;
+    stage_all?: boolean;
+  }) => tauriInvoke<string>("commit", { input }),
+  clone: (url: string, dest: string) =>
+    tauriInvoke<void>("clone", { input: { url, dest } }),
+  branchInfo: (repoPath: string) =>
+    tauriInvoke<BranchInfo>("branch_info", { repoPath }),
+  /** Persist which account is preferred for a specific repo. */
+  setPreferredAccount: (repoId: string, accountId: string | null) =>
+    tauriInvoke<void>("set_repo_preferred_account", { repoId, accountId }),
+};
+
+export interface BranchInfo {
+  name: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+}
+
+// ----- Per-repo git config + remotes -----
+
+export interface GitIdentity {
+  name: string | null;
+  email: string | null;
+}
+
+export interface RemoteInfo {
+  name: string;
+  url: string;
+  push_url: string | null;
+}
+
+export const git = {
+  identity: (repoPath: string) =>
+    tauriInvoke<GitIdentity>("git_identity", { repoPath }),
+  globalIdentity: () =>
+    tauriInvoke<GitIdentity>("git_global_identity"),
+  setIdentity: (
+    repoPath: string,
+    name: string | null,
+    email: string | null,
+  ) =>
+    tauriInvoke<void>("git_set_identity", {
+      input: { repo_path: repoPath, name, email },
+    }),
+  remotes: (repoPath: string) =>
+    tauriInvoke<RemoteInfo[]>("git_remotes", { repoPath }),
+  addRemote: (repoPath: string, name: string, url: string) =>
+    tauriInvoke<void>("git_add_remote", {
+      input: { repo_path: repoPath, name, url, push_url: null },
+    }),
+  removeRemote: (repoPath: string, name: string) =>
+    tauriInvoke<void>("git_remove_remote", {
+      input: { repo_path: repoPath, name, url: "", push_url: null },
+    }),
+  setRemoteUrl: (
+    repoPath: string,
+    name: string,
+    url: string,
+    pushUrl: string | null,
+  ) =>
+    tauriInvoke<void>("git_set_remote_url", {
+      input: {
+        repo_path: repoPath,
+        name,
+        url,
+        push_url: pushUrl,
+      },
+    }),
+};
+
+// ----- Push / Fetch / Pull -----
+
+export interface PushResult {
+  updated_refs: UpdatedRef[];
+}
+
+export interface UpdatedRef {
+  ref_name: string;
+  local_oid: string | null;
+  remote_oid: string | null;
+}
+
+export interface FetchProgress {
+  total_objects: number | null;
+  indexed_objects: number;
+  received_objects: number;
+  total_deltas: number | null;
+  messages: string[];
+}
+
+export interface FetchResult {
+  ref_updates: RefUpdate[];
+  progress: FetchProgress;
+}
+
+export interface RefUpdate {
+  name: string;
+  old_oid: string | null;
+  new_oid: string | null;
+  read_only: boolean;
+}
+
+export interface PullResult {
+  summary: string;
+  ff: boolean;
+}
+
+export const remote = {
+  push: (input: {
+    repo_path: string;
+    remote: string;
+    branch: string;
+    force?: boolean;
+    /** Account id to use for HTTPS auth (e.g. GitHub PAT). */
+    account_id?: string | null;
+  }) => tauriInvoke<PushResult>("push", { input }),
+  fetch: (input: {
+    repo_path: string;
+    remote: string;
+    refspec?: string | null;
+    prune?: boolean;
+    tags?: "auto" | "all" | "none";
+    /** Account id to use for HTTPS auth. */
+    account_id?: string | null;
+  }) => tauriInvoke<FetchResult>("fetch", { input }),
+  pull: (input: {
+    repo_path: string;
+    remote: string;
+    branch: string;
+    fast_forward?: boolean;
+    /** Account id to use for HTTPS auth. */
+    account_id?: string | null;
+  }) => tauriInvoke<PullResult>("pull", { input }),
+};
+
+// ----- Reset / Clean -----
+
+export type ResetKind = "soft" | "mixed" | "hard";
+
+export interface ResetOptions {
+  target: string;
+  kind?: ResetKind;
+  paths?: string[];
+}
+
+export interface CleanOptions {
+  paths?: string[];
+  dirs?: boolean;
+  ignored?: boolean;
+}
+
+export const reset = (repoPath: string, input: ResetOptions) =>
+  tauriInvoke<void>("reset", { repoPath, input });
+export const clean = (repoPath: string, input: CleanOptions) =>
+  tauriInvoke<number>("clean", { repoPath, input });
+
+// ----- Stash -----
+
+export interface StashEntry {
+  index: number;
+  message: string | null;
+  parent_oid: string | null;
+  oid: string;
+}
+
+export interface StashSaveOptions {
+  message?: string | null;
+  include_tracked?: boolean;
+  keep_index?: boolean;
+}
+
+export const stash = {
+  save: (repoPath: string, input: StashSaveOptions) =>
+    tauriInvoke<StashEntry | null>("stash_save", { repoPath, input }),
+  list: (repoPath: string) =>
+    tauriInvoke<StashEntry[]>("stash_list", { repoPath }),
+  drop: (repoPath: string, index: number) =>
+    tauriInvoke<void>("stash_drop", {
+      input: { repo_path: repoPath, index },
+    }),
+  pop: (repoPath: string, index: number) =>
+    tauriInvoke<void>("stash_pop", {
+      input: { repo_path: repoPath, index },
+    }),
+};
+
+// ----- History: show + per-commit ops -----
+
+export interface CherryPickResult {
+  new_oid: string | null;
+  conflicts: string[];
+}
+
+export interface RevertResult {
+  new_oid: string | null;
+  conflicts: string[];
+}
+
+export const history = {
+  show: (repoPath: string, oid: string) =>
+    tauriInvoke<CommitDetail>("git_show", { repoPath, oid }),
+  /** Restore a single file in the working tree to its state at `oid`. */
+  checkoutFile: (repoPath: string, oid: string, path: string) =>
+    tauriInvoke<void>("git_checkout_file", {
+      input: { repo_path: repoPath, commit_oid: oid, path },
+    }),
+  cherryPick: (repoPath: string, oid: string) =>
+    tauriInvoke<CherryPickResult>("git_cherry_pick", {
+      input: { repo_path: repoPath, commit_oid: oid },
+    }),
+  revert: (repoPath: string, oid: string) =>
+    tauriInvoke<RevertResult>("git_revert", {
+      input: { repo_path: repoPath, commit_oid: oid },
+    }),
+  /** Reset current branch to `oid`. `kind` is "soft" | "mixed" | "hard". */
+  resetTo: (
+    repoPath: string,
+    oid: string,
+    kind: "soft" | "mixed" | "hard",
+  ) =>
+    tauriInvoke<void>("git_reset_to", {
+      input: { repo_path: repoPath, commit_oid: oid, kind },
+    }),
+};
+
+// ----- Branch operations -----
+
+export interface BranchSummary {
+  name: string;
+  is_local: boolean;
+  is_current: boolean;
+  oid: string | null;
+  upstream: string | null;
+}
+
+export interface BranchMutationResult {
+  name: string;
+  oid: string;
+}
+
+export const branches = {
+  current: (repoPath: string) =>
+    tauriInvoke<{ name: string | null; upstream: string | null; ahead: number; behind: number } | null>("branch_current", { repoPath }),
+  list: (repoPath: string) =>
+    tauriInvoke<BranchSummary[]>("branch_list", { repoPath }),
+  create: (
+    repoPath: string,
+    input: { name: string; start_point?: string | null; set_upstream?: string | null },
+  ) =>
+    tauriInvoke<BranchMutationResult>("branch_create", {
+      repoPath,
+      input: { repo_path: repoPath, ...input },
+    }),
+  delete: (repoPath: string, name: string) =>
+    tauriInvoke<void>("branch_delete", {
+      input: { repo_path: repoPath, name },
+    }),
+  rename: (repoPath: string, from: string, to: string) =>
+    tauriInvoke<string>("branch_rename", {
+      input: { repo_path: repoPath, from, to },
+    }),
+  switch: (
+    repoPath: string,
+    input: { target: string; create?: boolean; force?: boolean },
+  ) =>
+    tauriInvoke<void>("branch_switch", {
+      input: { repo_path: repoPath, ...input },
+    }),
+};
+
+// ----- Curated git identities (per-user quick-switch catalog) -----
+
+export interface GitIdentityView {
+  id: string;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+  provider: string | null;
+  linked_account_id: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface UpsertGitIdentityInput {
+  id: string | null;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+  provider: string | null;
+  linked_account_id: string | null;
+}
+
+export const gitIdentities = {
+  list: () => tauriInvoke<GitIdentityView[]>("list_git_identities"),
+  upsert: (input: UpsertGitIdentityInput) =>
+    tauriInvoke<GitIdentityView>("upsert_git_identity", { input }),
+  delete: (id: string) =>
+    tauriInvoke<void>("delete_git_identity", { id }),
+  touch: (id: string) => tauriInvoke<void>("touch_git_identity", { id }),
+};
+
+// ----- AI -----
+
+export interface AiSettingsView {
+  provider: string;
+  model: string;
+  base_url: string | null;
+  style_learning_enabled: boolean;
+  max_diff_chars: number;
+  has_api_key: boolean;
+}
+
+/**
+ * Aggregate view returned by `ai_settings_list`. Every persisted
+ * provider row plus the active provider id. The frontend uses this on
+ * dialog open to seed its per-tab cache so switching tabs preserves
+ * saved values across sessions.
+ */
+export interface AiSettingsBundleView {
+  active_provider: string | null;
+  providers: AiSettingsView[];
+}
+
+export const ai = {
+  /**
+   * List every persisted AI provider row and the active provider id.
+   * Hydrates the Settings dialog on open.
+   */
+  listSettings: () =>
+    tauriInvoke<AiSettingsBundleView>("ai_settings_list"),
+  /**
+   * Probe the keyring slot for one provider id. Used when the user
+   * visits a tab that wasn't in the cached list (e.g. a brand-new
+   * provider the dialog hasn't loaded yet).
+   */
+  hasApiKey: (provider: string) =>
+    tauriInvoke<boolean>("ai_has_api_key", { provider }),
+  /**
+   * Upsert a per-provider row. Pass `make_active: true` when the user
+   * hits Save on the AI section (i.e. the configuration the user just
+   * edited is the one they want to use for generation). Pass
+   * `make_active: false` for background writes that shouldn't
+   * disturb the runtime client.
+   */
+  setSettings: (input: {
+    provider: string;
+    model: string;
+    base_url: string | null;
+    api_key: string | null;
+    style_learning_enabled: boolean;
+    max_diff_chars: number;
+    make_active?: boolean;
+  }) => tauriInvoke<void>("ai_settings_set", { input }),
+  /**
+   * Switch which provider is the active generation client without
+   * editing any configuration. The provider must already have a saved
+   * row, otherwise the backend returns an error.
+   */
+  setActiveProvider: (provider: string) =>
+    tauriInvoke<void>("ai_settings_set_active", { provider }),
+  /**
+   * Forget a provider — delete its row and drop the keyring entry.
+   * Safe to call on a provider the user never configured.
+   */
+  deleteSettings: (provider: string) =>
+    tauriInvoke<void>("ai_settings_delete", { provider }),
+  generateCommitMessage: (input: {
+    diff: string;
+    branch: string | null;
+    recent_commits: string[];
+    locale: string | null;
+    correlation_id: string;
+  }) => tauriInvoke<{ subject: string; body: string | null; raw: string }>(
+    "generate_commit_message",
+    { input },
+  ),
+};
+
+// ----- AI streaming events -----
+
+export type CommitMessageChunk =
+  | { kind: "delta"; text: string }
+  | { kind: "done"; full_text: string }
+  | { kind: "warning"; message: string }
+  | { kind: "error"; message: string };
+
+export interface AiCommitEvent {
+  correlation_id: string;
+  chunk: CommitMessageChunk;
+}
+
+export async function onAiCommit(
+  handler: (event: AiCommitEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<AiCommitEvent>("ai://commit-message", (e) => handler(e.payload));
+}
+
+// ----- Share (push to remote) -----
+
+export interface RemoteRepoView {
+  id: string;
+  name: string;
+  full_name: string;
+  description: string | null;
+  is_private: boolean;
+  default_branch: string;
+  html_url: string;
+}
+
+export const share = {
+  /** List repos from the provider account. */
+  listRemoteRepos: (accountId: string) =>
+    tauriInvoke<RemoteRepoView[]>("list_remote_repos", { input: { account_id: accountId } }),
+  /** Create a new repo on the provider. */
+  createRemoteRepo: (input: {
+    account_id: string;
+    name: string;
+    description?: string | null;
+    private?: boolean;
+  }) => tauriInvoke<RemoteRepoView>("create_remote_repo", { input }),
+  /** Share a local repo: create remote if needed, add remote, push. */
+  shareRepo: (input: {
+    repo_path: string;
+    account_id: string;
+    remote_name?: string;
+    new_repo_name?: string;
+    new_repo_description?: string | null;
+    new_repo_private?: boolean;
+  }) => tauriInvoke<PushResult>("share_repo", { input }),
+};

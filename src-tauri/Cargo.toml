@@ -1,0 +1,102 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app",
+    "crates/git-core",
+    "crates/git-providers",
+    "crates/ai-engine",
+    "crates/accounts",
+    "crates/db",
+]
+
+# `tauri` CLI requires a `[package]` section when parsing the root
+# manifest. We satisfy that by putting a *minimal* virtual package at the
+# root with the metadata the CLI needs; the real Tauri binary is built
+# from the `gitpilot-app` crate listed in `members`. No targets are
+# declared here so cargo will not try to compile anything for the root.
+[package]
+name = "gitpilot-workspace"
+version.workspace = true
+edition.workspace = true
+description = "GitPilot — virtual workspace package (the real binary is gitpilot-app)"
+publish = false
+# An empty target list — cargo is fine with this as long as something
+# else under `members` actually provides the binary.
+[lib]
+name = "gitpilot_workspace"
+path = "lib.rs"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+repository = "https://github.com/gitpilot/gitpilot"
+authors = ["GitPilot Contributors"]
+
+[workspace.dependencies]
+# Core async
+tokio = { version = "1.40", features = ["full"] }
+async-trait = "0.1"
+futures = "0.3"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Errors & logging
+thiserror = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Time & IDs
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.10", features = ["v4", "serde"] }
+
+# HTTP
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false }
+
+# Security / secrets
+keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
+secrecy = { version = "0.10", features = ["serde"] }
+zeroize = "1.8"
+
+# Git
+git2 = "0.19"
+
+# GitHub / GitLab APIs
+octocrab = "0.38"
+gitlab = "0.1809"
+
+# Database
+rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
+refinery = { version = "0.8", features = ["rusqlite"] }
+
+# Tauri (only used by app crate; declared here for version consistency)
+tauri = { version = "2.1", features = [] }
+tauri-plugin-shell = "2.0"
+tauri-plugin-dialog = "2.0"
+tauri-plugin-fs = "2.0"
+tauri-plugin-store = "2.0"
+tauri-plugin-os = "2.0"
+tauri-plugin-updater = "2.0"
+
+# Internal crates
+gitpilot-git-core = { path = "crates/git-core" }
+gitpilot-git-providers = { path = "crates/git-providers" }
+gitpilot-ai-engine = { path = "crates/ai-engine" }
+gitpilot-accounts = { path = "crates/accounts" }
+gitpilot-db = { path = "crates/db" }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = 1
+incremental = true

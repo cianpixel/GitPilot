@@ -1,0 +1,38 @@
+# --- Build ---
+dist/
+target/
+*.local
+
+# --- Dependencies ---
+node_modules/
+.pnp
+.pnp.js
+
+# --- Logs ---
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Editor ---
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+.DS_Store
+
+# --- Tauri ---
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# --- Env ---
+.env
+.env.local
+.env.*.local
+
+# --- Test ---
+coverage/
+*.lcov

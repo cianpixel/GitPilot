@@ -1,0 +1,322 @@
+//! Branch operations: query, create, delete, rename, switch.
+
+use crate::{GitError, GitResult, RepoHandle};
+use git2::{build::CheckoutBuilder, BranchType};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct BranchInfo {
+    pub name: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchSummary {
+    pub name: String,
+    pub is_local: bool,
+    pub is_current: bool,
+    pub oid: Option<String>,
+    pub upstream: Option<String>,
+}
+
+pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
+    repo.with(|r| {
+        let head = match r.head() {
+            Ok(h) => h,
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
+                return Ok(BranchInfo::default());
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        let name = if head.is_branch() {
+            head.shorthand().map(|s| s.to_string())
+        } else {
+            None
+        };
+
+        let upstream = name
+            .as_deref()
+            .and_then(|n| {
+                r.branch_upstream_name(&format!("refs/remotes/{n}_UPSTREAM", n = n))
+                    .ok()
+            })
+            .or_else(|| {
+                name.as_deref().and_then(|n| {
+                    r.branch_upstream_name(&format!("refs/remotes/{n}")).ok()
+                })
+            })
+            .map(|buf| String::from_utf8_lossy(&buf).into_owned())
+            .or_else(|| {
+                name.as_deref().and_then(|n| {
+                    let cfg = r.config().ok()?;
+                    let merge = cfg.get_string(&format!("branch.{n}.merge")).ok()?;
+                    let remote = cfg.get_string(&format!("branch.{n}.remote")).ok()?;
+                    let short = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
+                    Some(format!("refs/remotes/{remote}/{short}"))
+                })
+            });
+
+        let (ahead, behind) = match (head.target(), upstream.as_deref()) {
+            (Some(local), Some(upstream_ref)) => {
+                let upstream_oid = r
+                    .revparse_single(upstream_ref)
+                    .ok()
+                    .and_then(|o| o.peel(git2::ObjectType::Commit).ok())
+                    .map(|o| o.id());
+                match upstream_oid {
+                    Some(upstream_oid) => r
+                        .graph_ahead_behind(local, upstream_oid)
+                        .map(|(a, b)| (a as u32, b as u32))
+                        .unwrap_or((0, 0)),
+                    None => (0, 0),
+                }
+            }
+            _ => (0, 0),
+        };
+
+        Ok(BranchInfo {
+            name,
+            upstream,
+            ahead,
+            behind,
+        })
+    })
+}
+
+pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
+    repo.with(|r| {
+        let head_name: Option<String> =
+            r.head().ok().and_then(|h| h.shorthand().map(|s| s.to_string()));
+
+        let mut out = Vec::new();
+
+        let iter = r.branches(Some(BranchType::Local))?;
+        for item in iter {
+            let (branch, _flag) = item?;
+            let name = branch
+                .name()
+                .ok()
+                .flatten()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let oid = branch.get().target().map(|o| o.to_string());
+            let is_current = head_name.as_deref() == Some(&name);
+
+            let upstream = resolve_upstream(r, &name);
+
+            out.push(BranchSummary {
+                name,
+                is_local: true,
+                is_current,
+                oid,
+                upstream,
+            });
+        }
+
+        let iter = r.branches(Some(BranchType::Remote))?;
+        let seen_local: std::collections::HashSet<_> =
+            out.iter().map(|b| b.name.clone()).collect();
+        for item in iter {
+            let (branch, _flag) = item?;
+            let full = branch.name()?.unwrap_or_default();
+            if full.ends_with("/HEAD") {
+                continue;
+            }
+            let name = full
+                .strip_prefix("origin/")
+                .or_else(|| full.strip_prefix("remotes/"))
+                .unwrap_or(&full)
+                .to_string();
+            if seen_local.contains(&name) {
+                continue;
+            }
+            let oid = branch.get().target().map(|o| o.to_string());
+            let upstream = resolve_upstream(r, &name);
+            out.push(BranchSummary {
+                name,
+                is_local: false,
+                is_current: false,
+                oid,
+                upstream,
+            });
+        }
+
+        Ok(out)
+    })
+}
+
+fn resolve_upstream(r: &git2::Repository, branch_name: &str) -> Option<String> {
+    r.branch_upstream_name(&format!("refs/heads/{branch_name}"))
+        .ok()
+        .map(|buf| String::from_utf8_lossy(&buf).into_owned())
+        .or_else(|| {
+            let cfg = r.config().ok()?;
+            let merge = cfg
+                .get_string(&format!("branch.{branch_name}.merge"))
+                .ok()?;
+            let remote = cfg
+                .get_string(&format!("branch.{branch_name}.remote"))
+                .ok()?;
+            let short = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
+            Some(format!("refs/remotes/{remote}/{short}"))
+        })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBranchInput {
+    pub repo_path: String,
+    pub name: String,
+    pub start_point: Option<String>,
+    pub set_upstream: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BranchMutationResult {
+    pub name: String,
+    pub oid: String,
+}
+
+pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMutationResult> {
+    repo.with_mut(|r| {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err(GitError::Invalid("branch name cannot be empty".into()));
+        }
+        if name.contains(' ')
+            || name.contains('~')
+            || name.contains('^')
+            || name.starts_with('/')
+            || name.ends_with('/')
+            || name.contains("..")
+        {
+            return Err(GitError::Invalid(format!(
+                "invalid branch name: '{name}'"
+            )));
+        }
+
+        let commit = if let Some(ref sp) = input.start_point {
+            r.revparse_single(sp)?.peel_to_commit()?
+        } else {
+            r.head()?.peel_to_commit()?
+        };
+
+        let mut branch = r.branch(name, &commit, false)?;
+        let oid = branch.get().target().unwrap().to_string();
+
+        if let Some(upstream) = input.set_upstream {
+            branch.set_upstream(Some(&upstream))?;
+        }
+
+        Ok(BranchMutationResult {
+            name: name.to_string(),
+            oid,
+        })
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteBranchInput {
+    pub repo_path: String,
+    pub name: String,
+}
+
+pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<()> {
+    repo.with_mut(|r| {
+        let name = input.name.trim();
+        if name.is_empty() {
+            return Err(GitError::Invalid("branch name required".into()));
+        }
+
+        let head_name: Option<String> = r
+            .head()
+            .ok()
+            .and_then(|h| h.shorthand().map(|s| s.to_string()));
+        if head_name.as_deref() == Some(name) {
+            return Err(GitError::Invalid(
+                "cannot delete the currently checked-out branch".into(),
+            ));
+        }
+
+        let mut branch = r.find_branch(name, BranchType::Local)?;
+        branch.delete()?;
+        Ok(())
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameBranchInput {
+    pub repo_path: String,
+    pub from: String,
+    pub to: String,
+}
+
+pub fn rename_branch(repo: &RepoHandle, input: RenameBranchInput) -> GitResult<String> {
+    repo.with_mut(|r| {
+        let from = input.from.trim();
+        let to = input.to.trim();
+        if to.is_empty() {
+            return Err(GitError::Invalid("new branch name cannot be empty".into()));
+        }
+
+        let mut branch = r.find_branch(from, BranchType::Local)?;
+        let new_branch = branch.rename(to, false)?;
+        let name_str = new_branch.name()?.unwrap_or(to);
+        Ok(name_str.to_string())
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SwitchBranchInput {
+    pub repo_path: String,
+    pub target: String,
+    #[serde(default)]
+    pub create: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub fn switch_branch(repo: &RepoHandle, input: SwitchBranchInput) -> GitResult<()> {
+    repo.with_mut(|r| {
+        let target = input.target.trim();
+        if target.is_empty() {
+            return Err(GitError::Invalid("branch name cannot be empty".into()));
+        }
+
+        let is_branch = r.find_branch(target, BranchType::Local).is_ok();
+
+        if !is_branch && !input.create {
+            return Err(GitError::Invalid(format!(
+                "branch '{target}' does not exist",
+            )));
+        }
+
+        let mut checkout = CheckoutBuilder::new();
+        if input.force {
+            checkout.force();
+        }
+
+        if input.create && !is_branch {
+            let commit = if let Ok(rev) = r.revparse_single(target) {
+                rev.peel_to_commit().ok()
+            } else {
+                r.head().ok().and_then(|h| h.peel_to_commit().ok())
+            }
+            .ok_or_else(|| GitError::Invalid(format!("cannot resolve '{target}'")))?;
+
+            let branch = r.branch(target, &commit, false)?;
+            let refname = format!("refs/heads/{target}");
+            r.set_head(&refname)?;
+            r.checkout_head(Some(&mut checkout))?;
+            branch.get();
+        } else if is_branch {
+            let refname = format!("refs/heads/{target}");
+            r.set_head(&refname)?;
+            r.checkout_head(Some(&mut checkout))?;
+        }
+
+        Ok(())
+    })
+}
