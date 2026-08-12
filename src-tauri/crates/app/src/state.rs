@@ -80,6 +80,7 @@ pub enum ProviderKind {
 
 impl ProviderKind {
     /// The stable string id the frontend uses in its provider config.
+    #[allow(dead_code)]
     pub fn as_id(&self) -> &'static str {
         match self {
             ProviderKind::OpenAi => "openai",

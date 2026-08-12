@@ -62,14 +62,14 @@ pub fn set_identity(repo: &RepoHandle, name: Option<&str>, email: Option<&str>) 
         cfg = cfg.open_level(git2::ConfigLevel::Local)?;
 
         match name_clean {
-            Some(v) => cfg.set_str("user.name", &v)?,
+            Some(v) => cfg.set_str("user.name", v)?,
             None => {
                 // Removing a non-existent key is fine.
                 let _ = cfg.remove("user.name");
             }
         }
         match email_clean {
-            Some(v) => cfg.set_str("user.email", &v)?,
+            Some(v) => cfg.set_str("user.email", v)?,
             None => {
                 let _ = cfg.remove("user.email");
             }
@@ -93,7 +93,7 @@ pub fn list_remotes(repo: &RepoHandle) -> GitResult<Vec<RemoteInfo>> {
         let names = r.remotes()?;
         let mut out = Vec::with_capacity(names.len());
         for name in names.iter().flatten() {
-            if let Some(remote) = r.find_remote(name).ok() {
+            if let Ok(remote) = r.find_remote(name) {
                 let url = remote.url().unwrap_or("").to_string();
                 let push = remote.pushurl().map(|s| s.to_string());
                 out.push(RemoteInfo {

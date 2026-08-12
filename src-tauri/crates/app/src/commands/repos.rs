@@ -318,6 +318,7 @@ pub async fn git_set_remote_url(input: RemoteMutationInput) -> CommandResult<()>
 // ----- Push / Fetch / Pull -----
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 pub struct RemoteBranchInput {
     pub repo_path: String,
     pub remote: String,
@@ -548,7 +549,7 @@ pub async fn set_repo_preferred_account(
     account_id: Option<Uuid>,
 ) -> CommandResult<()> {
     // Load the repo, merge the preferred_account_id into settings, save back.
-    let mut repo = db::repos::get(&state.db, repo_id)?.ok_or_else(|| CommandError::NotFound)?;
+    let mut repo = db::repos::get(&state.db, repo_id)?.ok_or(CommandError::NotFound)?;
     repo.settings.preferred_account_id = account_id;
     db::repos::update_settings(&state.db, repo_id, &repo.settings)?;
     Ok(())

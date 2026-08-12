@@ -20,7 +20,6 @@ const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const USER_URL: &str = "https://api.github.com/user";
 const EMAILS_URL: &str = "https://api.github.com/user/emails";
-const PR_URL_FMT: &str = "https://api.github.com/repos/%s/%s/pulls";
 
 pub struct GitHubProvider {
     http: reqwest::Client,
@@ -51,6 +50,7 @@ struct DeviceCodeReq<'a> {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct DeviceCodeResp {
     device_code: String,
     user_code: String,
@@ -67,6 +67,7 @@ struct AccessTokenReq<'a> {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct AccessTokenResp {
     #[serde(default)]
     access_token: Option<String>,
@@ -124,7 +125,7 @@ impl Provider for GitHubProvider {
             .await?;
         Ok(DeviceFlowStart {
             user_code: resp.user_code,
-            verification_url: format!("{}", resp.verification_uri),
+            verification_url: resp.verification_uri,
             poll_interval: resp.interval,
             device_code: resp.device_code,
         })

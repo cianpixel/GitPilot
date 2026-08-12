@@ -52,6 +52,7 @@ impl Default for LogOptions {
 /// Decorate each commit with the list of refs that point to it. Called once
 /// after walking so we only inspect refs for commits that survived the
 /// skip/limit window.
+#[allow(clippy::ptr_arg)]
 fn decorate_refs(r: &git2::Repository, commits: &mut Vec<CommitInfo>) -> GitResult<()> {
     if commits.is_empty() {
         return Ok(());
@@ -179,6 +180,7 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
         let mut total = 0;
         let mut idx = 0;
 
+        #[allow(clippy::while_let_on_iterator)]
         while let Some(oid_res) = walker.next() {
             let oid = oid_res?;
             if idx < opts.skip {

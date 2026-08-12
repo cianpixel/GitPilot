@@ -18,7 +18,7 @@ fn resolve_token(
 ) -> CommandResult<(gitpilot_accounts::Account, String)> {
     let id = Uuid::parse_str(account_id)
         .map_err(|_| CommandError::Invalid("invalid account id".into()))?;
-    let acct = db::accounts::get(&state.db, id)?.ok_or_else(|| CommandError::NotFound)?;
+    let acct = db::accounts::get(&state.db, id)?.ok_or(CommandError::NotFound)?;
     let store = KeyringStore::new();
     let secret = store
         .get(&acct.keyring_key)
@@ -102,6 +102,7 @@ pub struct ShareRepoInput {
     pub new_repo_private: bool,
 }
 
+#[allow(dead_code)]
 fn default_true_share() -> bool {
     true
 }
@@ -112,7 +113,7 @@ pub async fn share_repo(
     input: ShareRepoInput,
 ) -> CommandResult<gc::PushResult> {
     let (acct, token) = resolve_token(&state, &input.account_id)?;
-    let secret = secrecy::SecretString::from(token.clone());
+    let _secret = secrecy::SecretString::from(token.clone());
 
     // Get current branch
     let handle = gc::RepoHandle::open(&input.repo_path)?;

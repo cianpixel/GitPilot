@@ -269,9 +269,8 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
         let branch_name = &opts.branch;
         let local_oid = r
             .refname_to_id(&format!("refs/heads/{}", branch_name))
-            .map(|oid| {
+            .inspect(|&oid| {
                 tracing::info!("Local branch {} OID: {}", branch_name, oid);
-                oid
             })
             .ok();
 
@@ -478,7 +477,7 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
         let refspec: &str = if let Some(r) = opts.refspec.as_deref() {
             r
         } else {
-            let arr = remote.fetch_refspecs().map_err(|e| GitError::Git2(e))?;
+            let arr = remote.fetch_refspecs().map_err(GitError::Git2)?;
             refspec_owned = arr
                 .get(0)
                 .map(|s| s.to_string())
@@ -584,7 +583,7 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
 
         let refspec_owned: String;
         let refspec: &str = {
-            let arr = remote.fetch_refspecs().map_err(|e| GitError::Git2(e))?;
+            let arr = remote.fetch_refspecs().map_err(GitError::Git2)?;
             refspec_owned = arr
                 .get(0)
                 .map(|s| s.to_string())
@@ -642,7 +641,7 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
 
             let mut merge_index = r.merge_trees(&ancestor_tree, &our_tree, &their_tree, None)?;
             merge_index.write()?;
-            let merge_tree_oid = merge_index.write_tree_to(&r)?;
+            let merge_tree_oid = merge_index.write_tree_to(r)?;
             let merge_tree = r.find_tree(merge_tree_oid)?;
 
             let sig = r.signature()?;

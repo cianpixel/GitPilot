@@ -43,6 +43,7 @@ impl Default for GitLabProvider {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct UserResp {
     id: u64,
     username: String,

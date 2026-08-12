@@ -10,9 +10,17 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext .ts,.tsx",
+    "lint:fix": "eslint . --ext .ts,.tsx --fix",
     "typecheck": "tsc -b --noEmit",
     "tauri": "tauri",
-    "tauri:dev": "tauri dev --no-watch -- --manifest-path crates/app/Cargo.toml --bin gitpilot"
+    "tauri:dev": "cd src-tauri/crates/app && tauri dev --no-watch",
+    "tauri:build": "cd src-tauri/crates/app && tauri build",
+    "tauri:build:debug": "cd src-tauri/crates/app && tauri build --debug",
+    "tauri:build:nsis": "cd src-tauri/crates/app && tauri build --bundles nsis",
+    "tauri:build:msi": "cd src-tauri/crates/app && tauri build --bundles msi",
+    "rust:fix": "cd src-tauri && cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings && cargo fmt --all",
+    "rust:check": "cd src-tauri && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
+    "ci": "npm run typecheck && npm run lint && npm run rust:check"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.59.0",

@@ -12,16 +12,20 @@ members = [
 # `tauri` CLI requires a `[package]` section when parsing the root
 # manifest. We satisfy that by putting a *minimal* virtual package at the
 # root with the metadata the CLI needs; the real Tauri binary is built
-# from the `gitpilot-app` crate listed in `members`. No targets are
-# declared here so cargo will not try to compile anything for the root.
+# from the `gitpilot-app` crate listed in `members`.
+#
+# `tauri build` must be invoked from `crates/app/` so the CLI finds a
+# binary that actually pulls in `tauri/custom-protocol`. The `tauri:build*`
+# npm scripts `cd src-tauri/crates/app` before invoking the CLI. Plain
+# `cargo build --workspace` still works from the root because each member
+# crate carries its own binary/[[bin]] declarations.
 [package]
 name = "gitpilot-workspace"
 version.workspace = true
 edition.workspace = true
 description = "GitPilot — virtual workspace package (the real binary is gitpilot-app)"
 publish = false
-# An empty target list — cargo is fine with this as long as something
-# else under `members` actually provides the binary.
+
 [lib]
 name = "gitpilot_workspace"
 path = "lib.rs"

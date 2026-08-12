@@ -160,7 +160,7 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
             let name = full
                 .strip_prefix("origin/")
                 .or_else(|| full.strip_prefix("remotes/"))
-                .unwrap_or(&full)
+                .unwrap_or(full)
                 .to_string();
             if seen_local.contains(&name) {
                 continue;

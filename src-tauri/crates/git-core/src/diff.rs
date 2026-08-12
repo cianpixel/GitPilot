@@ -132,7 +132,7 @@ fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
                 .path()
                 .map(|p| p.to_string_lossy().into_owned());
 
-            let mut fd = FileDiff {
+            let fd = FileDiff {
                 path: new_path.clone(),
                 old_path: if old_path.as_deref() != Some(&new_path) {
                     old_path
