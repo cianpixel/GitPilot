@@ -20,6 +20,16 @@ jobs:
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - name: Build frontend assets
+        # `gitpilot-app` embeds `dist/` via `tauri::generate_context!` at
+        # compile time, so the assets must exist before cargo touches the
+        # crate. We build them once and `cargo test`/`cargo clippy` then
+        # include the app crate without extra frontend work.
+        run: npm ci && npm run build
       - name: Format check
         working-directory: src-tauri
         run: cargo fmt --all -- --check
@@ -71,7 +81,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Build Tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
