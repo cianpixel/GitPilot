@@ -20,6 +20,8 @@
     "tauri:build:msi": "cd src-tauri/crates/app && tauri build --bundles msi",
     "rust:fix": "cd src-tauri && cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings && cargo fmt --all",
     "rust:check": "cd src-tauri && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
+    "clean": "node scripts/clean.mjs",
+    "clean:all": "node scripts/clean.mjs --all",
     "ci": "npm run typecheck && npm run lint && npm run rust:check"
   },
   "dependencies": {

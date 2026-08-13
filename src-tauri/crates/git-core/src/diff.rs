@@ -122,20 +122,28 @@ fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
     diff.foreach(
         &mut |delta, _progress| {
             let status = DiffStatus::from(delta.status());
-            let new_path = delta
+            let new_path_opt = delta
                 .new_file()
                 .path()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let old_path = delta
+                .map(|p| p.to_string_lossy().into_owned());
+            let old_path_opt = delta
                 .old_file()
                 .path()
                 .map(|p| p.to_string_lossy().into_owned());
 
+            let path = new_path_opt
+                .clone()
+                .filter(|p| !p.is_empty())
+                .or_else(|| old_path_opt.clone())
+                .unwrap_or_default();
+
             let fd = FileDiff {
-                path: new_path.clone(),
-                old_path: if old_path.as_deref() != Some(&new_path) {
-                    old_path
+                path: path.clone(),
+                old_path: if old_path_opt != new_path_opt
+                    && old_path_opt.is_some()
+                    && new_path_opt.filter(|p| !p.is_empty()).is_some()
+                {
+                    old_path_opt
                 } else {
                     None
                 },

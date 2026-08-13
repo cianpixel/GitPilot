@@ -145,8 +145,22 @@ impl Credentials {
 pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
     repo.with(|r| {
         let mut index = r.index()?;
+        let workdir = r.workdir();
         for p in paths {
-            index.add_path(std::path::Path::new(p))?;
+            let rel_path = std::path::Path::new(p);
+            let exists = workdir.map_or(false, |w| {
+                let full = w.join(rel_path);
+                full.exists() || full.symlink_metadata().is_ok()
+            });
+            if exists {
+                index.add_path(rel_path)?;
+            } else {
+                match index.remove_path(rel_path) {
+                    Ok(_) => {}
+                    Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         index.write()?;
         Ok(())
@@ -155,11 +169,15 @@ pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
 
 pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
     repo.with(|r| {
-        let head_commit = r.head()?.peel_to_commit()?;
-        let head_obj = head_commit.into_object();
+        let head_commit = match r.head() {
+            Ok(h) => Some(h.peel_to_commit()?),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+            Err(e) => return Err(e.into()),
+        };
+        let head_obj = head_commit.as_ref().map(|c| c.as_object());
         for p in paths {
             let path = std::path::Path::new(p);
-            r.reset_default(Some(&head_obj), [path])?;
+            r.reset_default(head_obj, [path])?;
         }
         Ok(())
     })
@@ -861,4 +879,48 @@ pub fn clone(url: &str, dest: &std::path::Path, creds: &Credentials) -> GitResul
     }
     builder.clone(url, dest)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::{diff, DiffStatus, DiffTarget};
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_stage_deleted_file() {
+        let dir = TempDir::new().unwrap();
+        let repo_path = dir.path();
+        let _git_repo = git2::Repository::init(repo_path).unwrap();
+
+        // 1. Create a file and commit it
+        let file_path = repo_path.join("to_delete.txt");
+        std::fs::write(&file_path, "hello world").unwrap();
+
+        let handle = RepoHandle::open(repo_path).unwrap();
+        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
+        commit(
+            &handle,
+            CommitOptions {
+                message: "initial commit".into(),
+                author_name: "Test".into(),
+                author_email: "test@example.com".into(),
+                amend: false,
+                stage_all: false,
+            },
+        )
+        .unwrap();
+
+        // 2. Delete the file from working tree
+        std::fs::remove_file(&file_path).unwrap();
+
+        // 3. Stage the deleted file
+        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
+
+        // 4. Verify staged changes show deleted status
+        let diffs = diff(&handle, DiffTarget::IndexVsHead).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].path, "to_delete.txt");
+        assert_eq!(diffs[0].status, DiffStatus::Deleted);
+    }
 }
