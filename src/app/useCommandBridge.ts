@@ -107,9 +107,14 @@ export function useCommandBridge() {
           group: "Git",
           perform: async () => {
             try {
+              const isRepo = await ipc.repos.isRepo(activeRepo.path);
+              if (!isRepo) {
+                notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+                return;
+              }
               await notify.promise(ipc.remote.fetch({ repo_path: activeRepo.path, remote: "origin", prune: true, account_id: current?.id ?? null }), {
                 loading: tr("cmd.fetching", "Fetching…"),
-                success: tr("cmd.fetched", "Fetched"),
+                success: tr("toolbar.fetched", "Fetched remote changes"),
                 error: tr("cmd.fetchFailed", "Fetch failed"),
               });
             } catch (_e) {
@@ -123,6 +128,11 @@ export function useCommandBridge() {
           group: "Git",
           perform: async () => {
             try {
+              const isRepo = await ipc.repos.isRepo(activeRepo.path);
+              if (!isRepo) {
+                notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+                return;
+              }
               const branch = await ipc.repos.branchInfo(activeRepo.path);
               if (!branch?.name) {
                 notify.error(tr("cmd.noBranch", "No branch to pull"));
@@ -144,9 +154,25 @@ export function useCommandBridge() {
           group: "Git",
           perform: async () => {
             try {
+              const isRepo = await ipc.repos.isRepo(activeRepo.path);
+              if (!isRepo) {
+                notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+                return;
+              }
               const branch = await ipc.repos.branchInfo(activeRepo.path);
               if (!branch?.name) {
                 notify.error(tr("cmd.noBranch", "No branch to push"));
+                return;
+              }
+              const hasUpstream = Boolean(branch.upstream);
+              const hasUnpushedCommits = (branch.ahead ?? 0) > 0 || (branch.unpushed ?? 0) > 0;
+              if (hasUpstream && !hasUnpushedCommits) {
+                notify.info(
+                  tr(
+                    "toolbar.alreadyUpToDate",
+                    "Everything up-to-date. No new commits to push.",
+                  ),
+                );
                 return;
               }
               await notify.promise(

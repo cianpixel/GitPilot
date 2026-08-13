@@ -136,8 +136,23 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
   async function doPush(force = false) {
     if (!requireAccount()) return;
+    if (!isRepoReady) {
+      notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+      return;
+    }
     if (!branch.name) {
       notify.error(tr("toolbar.noBranch", "No branch to push"));
+      return;
+    }
+    const hasUpstream = Boolean(branch.upstream || remotes.length > 0);
+    const hasUnpushedCommits = branch.ahead > 0 || branch.unpushed > 0;
+    if (hasUpstream && !hasUnpushedCommits && !force) {
+      notify.info(
+        tr(
+          "toolbar.alreadyUpToDate",
+          "Everything up-to-date. No new commits to push.",
+        ),
+      );
       return;
     }
     const remote = getDefaultRemote();
@@ -182,6 +197,16 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
   async function doFetch() {
     if (!requireAccount()) return;
+    if (!isRepoReady) {
+      notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+      return;
+    }
+    if (remotes.length === 0) {
+      notify.warning(
+        tr("toolbar.noRemotes", "No remotes configured for this repository"),
+      );
+      return;
+    }
     const remote = getDefaultRemote();
     setOpBusy("fetch");
     try {
@@ -194,7 +219,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         }),
         {
           loading: tr("toolbar.fetching", "Fetching…"),
-          success: tr("toolbar.fetched", "Fetched refs"),
+          success: tr("toolbar.fetched", "Fetched remote changes"),
           error: (err) =>
             `${tr("toolbar.fetchFailed", "Fetch failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
         }
@@ -209,6 +234,10 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
   async function doPull() {
     if (!requireAccount()) return;
+    if (!isRepoReady) {
+      notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+      return;
+    }
     if (!branch.name) {
       notify.error(tr("toolbar.noBranch", "No branch to pull"));
       return;
@@ -434,7 +463,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           busy && "opacity-50"
         )}
         onClick={doFetch}
-        disabled={busy || remotes.length === 0}
+        disabled={busy}
         title={tr("toolbar.fetch", "Fetch")}
       >
         {opBusy === "fetch" ? (

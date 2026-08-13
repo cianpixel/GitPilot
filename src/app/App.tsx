@@ -49,6 +49,11 @@ export default function App() {
   const settingsOpen = useSettingsStore((s) => s.open);
   const setSettingsOpen = useSettingsStore((s) => s.setOpen);
   const themeMode = useThemeStore((s) => s.mode);
+  const isDark =
+    themeMode === "dark" ||
+    (themeMode === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
   const setTheme = useThemeStore((s) => s.set);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -316,7 +321,7 @@ export default function App() {
       <CommandPalette />
       <Toaster
         position="bottom-right"
-        theme={themeMode === "dark" ? "dark" : "light"}
+        theme={isDark ? "dark" : "light"}
         richColors
         closeButton
         duration={5000}

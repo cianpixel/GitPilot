@@ -76,3 +76,46 @@
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
   }
 }
+
+/* Custom Sonner Toast styling for dark & light modes */
+[data-sonner-toaster] {
+  font-family: inherit;
+}
+[data-sonner-toast] {
+  border-radius: 0.5rem !important;
+  padding: 0.75rem 1rem !important;
+  font-size: 0.8125rem !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;
+}
+
+.dark [data-sonner-toast] {
+  background-color: #18181b !important;
+  border-color: #27272a !important;
+  color: #f4f4f5 !important;
+}
+.dark [data-sonner-toast] [data-title] {
+  color: #f4f4f5 !important;
+  font-weight: 500 !important;
+}
+.dark [data-sonner-toast] [data-description] {
+  color: #a1a1aa !important;
+}
+.dark [data-sonner-toast][data-type="loading"] [data-icon] {
+  color: #38bdf8 !important;
+}
+
+:root:not(.dark) [data-sonner-toast] {
+  background-color: #ffffff !important;
+  border-color: #e4e4e7 !important;
+  color: #09090b !important;
+}
+:root:not(.dark) [data-sonner-toast] [data-title] {
+  color: #09090b !important;
+  font-weight: 500 !important;
+}
+:root:not(.dark) [data-sonner-toast] [data-description] {
+  color: #71717a !important;
+}
+:root:not(.dark) [data-sonner-toast][data-type="loading"] [data-icon] {
+  color: #0284c7 !important;
+}
