@@ -181,10 +181,15 @@ export function ChangesPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo?.path, refreshKey]);
 
-  // Reset identity dirty flag when switching repos.
+  // Reset identity dirty flag & selection state when switching repos.
   useEffect(() => {
     setIdentityDirty(false);
     setSelectedIdentityId(null);
+    setChecked(new Set());
+    setSelectedFile(null);
+    setSubject("");
+    setBody("");
+    setShowBody(false);
   }, [repo?.path]);
 
   /**
@@ -243,9 +248,14 @@ export function ChangesPane({
   async function refresh() {
     if (!repo) return;
     setLoading(true);
+    // const minDelay = new Promise((resolve) => setTimeout(resolve, 400));
     try {
-      const s = await ipc.repos.scanStatus(repo.path);
+      const [s] = await Promise.all([
+        ipc.repos.scanStatus(repo.path),
+        // minDelay,
+      ]);
       setStatus(s);
+      notify.success(t("toast.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -256,6 +266,8 @@ export function ChangesPane({
   useEffect(() => {
     if (!repo) return;
     setStatus(null);
+    setChecked(new Set());
+    setSelectedFile(null);
     let cancelled = false;
     setLoading(true);
     ipc.repos
@@ -268,14 +280,27 @@ export function ChangesPane({
           return ipc.repos.scanStatus(repo.path).then((s) => {
             if (!cancelled) setStatus(s);
           });
+        } else {
+          setStatus(null);
+          setChecked(new Set());
+          setSelectedFile(null);
         }
       })
-      .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
+      .catch((e) => {
+        if (!cancelled) {
+          notify.error(notify.humanize(notify.fromError(e)));
+          setIsGitRepo(false);
+          onGitRepoStatusChange?.(false);
+          setStatus(null);
+          setChecked(new Set());
+          setSelectedFile(null);
+        }
+      })
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [repo, refreshKey]);
+  }, [repo?.path, refreshKey]);
 
   // Re-group entries by status for visual clarity.
   const grouped = useMemo(() => {
@@ -337,7 +362,7 @@ export function ChangesPane({
   void stageAll;
   void unstageAll;
 
-      const stagedCount = status?.staged_count ?? 0;
+  const stagedCount = status?.staged_count ?? 0;
   const totalChanges = status?.entries.length ?? 0;
   const checkedCount = checked.size;
   // Both checks (files + subject) are now non-blocking — `doCommit`
@@ -371,8 +396,9 @@ export function ChangesPane({
     try {
       const files = await ipc.repos.diff(repo.path, "index_vs_head");
       diff = files
+        .filter((f) => checked.has(f.path) || (!!f.old_path && checked.has(f.old_path)))
         .flatMap((f) => {
-          const head = `diff --git a/${f.path} b/${f.path}`;
+          const head = `diff --git a/${f.old_path ?? f.path} b/${f.path}`;
           const hunks = f.hunks.flatMap((h) =>
             h.lines.map(
               (l) =>
@@ -471,7 +497,7 @@ export function ChangesPane({
     function finalizeAi() {
       setAiBusy(false);
       aiCorrIdRef.current = null;
-      unlistenPromise.then((u) => u()).catch(() => {});
+      unlistenPromise.then((u) => u()).catch(() => { });
     }
   }
 
@@ -629,143 +655,143 @@ export function ChangesPane({
       {/* Inline commit panel — always visible so the user can prepare
           the next commit without re-opening a modal. */}
       <div className="border-b bg-muted/20">
-            <div className="px-3 pt-2">
-              <textarea
-                ref={subjectRef}
-                value={subject}
+        <div className="px-3 pt-2">
+          <textarea
+            ref={subjectRef}
+            value={subject}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              autoResize(e.target);
+            }}
+            onKeyDown={onCommitKeyDown}
+            placeholder={t(
+              "commit.placeholder",
+              "Commit message — summarize the change",
+            )}
+            rows={1}
+            disabled={committing}
+            className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
+            style={{ minHeight: "32px" }}
+          />
+          <AnimatePresence initial={false}>
+            {showBody && (
+              <motion.textarea
+                key="body"
+                ref={bodyRef}
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.12 }}
+                value={body}
                 onChange={(e) => {
-                  setSubject(e.target.value);
+                  setBody(e.target.value);
                   autoResize(e.target);
                 }}
-                onKeyDown={onCommitKeyDown}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void doCommit();
+                  }
+                }}
                 placeholder={t(
-                  "commit.placeholder",
-                  "Commit message — summarize the change",
+                  "commit.bodyPlaceholder",
+                  "Extended description (optional)",
                 )}
-                rows={1}
+                rows={3}
                 disabled={committing}
-                className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-                style={{ minHeight: "32px" }}
+                className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
               />
-              <AnimatePresence initial={false}>
-                {showBody && (
-                  <motion.textarea
-                    key="body"
-                    ref={bodyRef}
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.12 }}
-                    value={body}
-                    onChange={(e) => {
-                      setBody(e.target.value);
-                      autoResize(e.target);
-                    }}
-                    onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        void doCommit();
-                      }
-                    }}
-                    placeholder={t(
-                      "commit.bodyPlaceholder",
-                      "Extended description (optional)",
-                    )}
-                    rows={3}
-                    disabled={committing}
-                    className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-                  />
-                )}
-              </AnimatePresence>
-            </div>
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => {
-                    setShowBody((s) => !s);
-                    // Focus body shortly after expand.
-                    if (!showBody) {
-                      setTimeout(() => bodyRef.current?.focus(), 60);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                  title={
-                    showBody
-                      ? t("commit.hideBody", "Hide description")
-                      : t("commit.addBody", "Add description")
-                  }
-                >
-                  <ChevronDown
-                    className={cn(
-                      "size-3 transition-transform",
-                      showBody && "rotate-180",
-                    )}
-                  />
-                  {showBody
-                    ? t("commit.hideBody", "Hide description")
-                    : t("commit.addBody", "Add description")}
-                </button>
-                <button
-                  onClick={() => generateMessage()}
-                  disabled={aiBusy || committing}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                    aiBusy
-                      ? "text-primary"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                    aiBusy && "animate-pulse",
-                  )}
-                  title={
-                    checkedCount === 0
-                      ? t("commit.aiNoChanges", "Select files to summarize")
-                      : t(
-                          "commit.aiTitle",
-                          "Generate commit message from {{count}} file(s)",
-                          { count: checkedCount },
-                        )
-                  }
-                >
-                  <Sparkles
-                    className={cn(
-                      "size-3",
-                      aiBusy && "animate-pulse text-primary",
-                    )}
-                  />
-                  {aiBusy
-                    ? t("commit.aiBusy", "Generating…")
-                    : t("commit.aiButtonWithCount", "Generate ({{count}})", {
-                        count: checkedCount,
-                      })}
-                </button>
-              </div>
-              <button
-                onClick={() => doCommit()}
-                disabled={committing}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50",
-                )}
-                title={
-                  checkedCount === 0
-                    ? t("commit.noFiles", "Select files to commit first")
-                    : !subject.trim()
-                      ? t("commit.noSubject", "Write a commit message first")
-                      : t(
-                          "commit.submitShortcut",
-                          "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
-                          { count: checkedCount },
-                        )
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => {
+                setShowBody((s) => !s);
+                // Focus body shortly after expand.
+                if (!showBody) {
+                  setTimeout(() => bodyRef.current?.focus(), 60);
                 }
-              >
-                {committing ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <Send className="size-3" />
+              }}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={
+                showBody
+                  ? t("commit.hideBody", "Hide description")
+                  : t("commit.addBody", "Add description")
+              }
+            >
+              <ChevronDown
+                className={cn(
+                  "size-3 transition-transform",
+                  showBody && "rotate-180",
                 )}
-                {t("actions.commitWithCount", "Commit ({{count}})", {
+              />
+              {showBody
+                ? t("commit.hideBody", "Hide description")
+                : t("commit.addBody", "Add description")}
+            </button>
+            <button
+              onClick={() => generateMessage()}
+              disabled={aiBusy || committing}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                aiBusy
+                  ? "text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                aiBusy && "animate-pulse",
+              )}
+              title={
+                checkedCount === 0
+                  ? t("commit.aiNoChanges", "Select files to summarize")
+                  : t(
+                    "commit.aiTitle",
+                    "Generate commit message from {{count}} file(s)",
+                    { count: checkedCount },
+                  )
+              }
+            >
+              <Sparkles
+                className={cn(
+                  "size-3",
+                  aiBusy && "animate-pulse text-primary",
+                )}
+              />
+              {aiBusy
+                ? t("commit.aiBusy", "Generating…")
+                : t("commit.aiButtonWithCount", "Generate ({{count}})", {
                   count: checkedCount,
                 })}
-              </button>
-            </div>
+            </button>
+          </div>
+          <button
+            onClick={() => doCommit()}
+            disabled={committing}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50",
+            )}
+            title={
+              checkedCount === 0
+                ? t("commit.noFiles", "Select files to commit first")
+                : !subject.trim()
+                  ? t("commit.noSubject", "Write a commit message first")
+                  : t(
+                    "commit.submitShortcut",
+                    "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
+                    { count: checkedCount },
+                  )
+            }
+          >
+            {committing ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <Send className="size-3" />
+            )}
+            {t("actions.commitWithCount", "Commit ({{count}})", {
+              count: checkedCount,
+            })}
+          </button>
+        </div>
       </div>
 
       {/* Identity form dialog (for adding new curated identity). */}
@@ -775,7 +801,7 @@ export function ChangesPane({
       />
 
       {/* File list with checkbox model */}
-      <div className="flex-1 overflow-y-auto p-1 scrollbar-thin">
+      <div className="flex-1 min-h-0 flex flex-col p-1">
         {loading && totalChanges === 0 ? (
           <Skeleton />
         ) : !isGitRepo ? (
@@ -833,18 +859,18 @@ export function ChangesPane({
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col">
-          <FileList
-            grouped={grouped}
-            busyPath={busyPath}
-            checked={checked}
-            setChecked={setChecked}
-            selectedFile={selectedFile}
-            onSelectFile={(p) => {
-              setSelectedFile(p);
-              onFileSelect?.(p);
-            }}
-            t={t}
-          />
+            <FileList
+              grouped={grouped}
+              busyPath={busyPath}
+              checked={checked}
+              setChecked={setChecked}
+              selectedFile={selectedFile}
+              onSelectFile={(p) => {
+                setSelectedFile(p);
+                onFileSelect?.(p);
+              }}
+              t={t}
+            />
           </div>
         )}
       </div>
@@ -928,9 +954,9 @@ function FileList({
   };
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-1 min-h-0 flex-col gap-1">
       {/* Master header + expand controls */}
-      <div className="flex items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
+      <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between border-b border-border/40 bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-2">
           <button
             onClick={toggleAll}
@@ -953,132 +979,144 @@ function FileList({
             {checked.size} / {allPaths.length} {t("common.selected", "selected")}
           </span>
         </div>
-        <button
-          onClick={() =>
-            setCollapsed((p) =>
-              Object.fromEntries(Object.keys(p).map((k) => [k, false])) as Record<ipc.FileStatus, boolean>,
-            )
-          }
-          className="text-[10px] text-muted-foreground underline hover:text-foreground"
-        >
-          {t("common.expandAll", "Expand all")}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() =>
+              setCollapsed((p) =>
+                Object.fromEntries(Object.keys(p).map((k) => [k, false])) as Record<ipc.FileStatus, boolean>,
+              )
+            }
+            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+          >
+            {t("common.expandAll", "Expand all")}
+          </button>
+          <span className="text-[10px] text-muted-foreground/40">•</span>
+          <button
+            onClick={() =>
+              setCollapsed((p) =>
+                Object.fromEntries(Object.keys(p).map((k) => [k, true])) as Record<ipc.FileStatus, boolean>,
+              )
+            }
+            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+          >
+            {t("common.collapseAll", "Collapse all")}
+          </button>
+        </div>
       </div>
 
       {/* One flat list, grouped by status with collapsible section per group */}
       <div className="flex-1 overflow-y-auto scrollbar-thin">
-      <ul className="flex flex-col gap-0.5">
-        {order.flatMap((kind) => {
-          const items = grouped[kind];
-          if (items.length === 0) return [];
-          const allInSection = items.every((it) => checked.has(it.path));
-          const someInSection = items.some((it) => checked.has(it.path));
-          return [
-            <button
-              key={`h-${kind}`}
-              onClick={() =>
-                setCollapsed((p) => ({ ...p, [kind]: !p[kind] }))
-              }
-              className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
-            >
-              <ChevronDown
-                className={cn(
-                  "size-3 shrink-0 transition-transform",
-                  collapsed[kind] && "-rotate-90",
-                )}
-              />
-              {/* Section pick-all checkbox.
+        <ul className="flex flex-col gap-0.5">
+          {order.flatMap((kind) => {
+            const items = grouped[kind];
+            if (items.length === 0) return [];
+            const allInSection = items.every((it) => checked.has(it.path));
+            const someInSection = items.some((it) => checked.has(it.path));
+            return [
+              <button
+                key={`h-${kind}`}
+                onClick={() =>
+                  setCollapsed((p) => ({ ...p, [kind]: !p[kind] }))
+                }
+                className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+              >
+                <ChevronDown
+                  className={cn(
+                    "size-3 shrink-0 transition-transform",
+                    collapsed[kind] && "-rotate-90",
+                  )}
+                />
+                {/* Section pick-all checkbox.
                   Conflicted files are read-only — checkbox is purely a
                   visual indicator that they exist; user must resolve before
                   committing anyway. */}
-              {kind === "conflicted" ? (
-                <span
-                  className="flex size-3.5 shrink-0 items-center justify-center rounded border border-red-500/40 bg-red-500/10"
-                  aria-hidden="true"
-                >
-                  <AlertCircle className="size-2.5 text-red-500" />
-                </span>
-              ) : (
-                <div
-                  role="checkbox"
-                  aria-checked={allInSection ? true : someInSection ? "mixed" : false}
-                  aria-label={`${
-                    allInSection ? "Deselect" : "Select"
-                  } all in ${labels[kind]}`}
-                  title={
-                    allInSection
-                      ? t("actions.deselectAll", "Deselect all")
-                      : t("actions.selectAll", "Select all")
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleSection(kind);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === " " || e.key === "Enter") {
-                      e.preventDefault();
-                      toggleSection(kind);
+                {kind === "conflicted" ? (
+                  <span
+                    className="flex size-3.5 shrink-0 items-center justify-center rounded border border-red-500/40 bg-red-500/10"
+                    aria-hidden="true"
+                  >
+                    <AlertCircle className="size-2.5 text-red-500" />
+                  </span>
+                ) : (
+                  <div
+                    role="checkbox"
+                    aria-checked={allInSection ? true : someInSection ? "mixed" : false}
+                    aria-label={`${allInSection ? "Deselect" : "Select"
+                      } all in ${labels[kind]}`}
+                    title={
+                      allInSection
+                        ? t("actions.deselectAll", "Deselect all")
+                        : t("actions.selectAll", "Select all")
                     }
-                  }}
-                  tabIndex={0}
-                  className={cn(
-                    "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
-                    allInSection
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : someInSection
-                        ? "border-primary/60 bg-primary/20 text-primary"
-                        : "border-muted-foreground/40 hover:border-muted-foreground",
-                  )}
-                >
-                  {allInSection && <CheckCircle className="size-2.5" />}
-                  {!allInSection && someInSection && (
-                    <span className="size-1.5 rounded-sm bg-primary" />
-                  )}
-                </div>
-              )}
-              <span>{labels[kind]}</span>
-              <span className="rounded bg-muted px-1 text-[10px] tabular-nums">
-                {items.length}
-              </span>
-            </button>,
-            <AnimatePresence key={`content-${kind}`} initial={false}>
-              {!collapsed[kind] && (
-                <motion.div
-                  key="content"
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.18, ease: "easeInOut" }}
-                  className="overflow-hidden"
-                >
-                  {items.map((entry) => (
-                    <Row
-                      key={entry.path}
-                      entry={entry}
-                      busy={busyPath === entry.path}
-                      checked={checked.has(entry.path)}
-                      selected={selectedFile === entry.path}
-                      onToggleCheck={(v) => {
-                        setChecked((prev) => {
-                          const next = new Set(prev);
-                          if (v) next.add(entry.path);
-                          else next.delete(entry.path);
-                          return next;
-                        });
-                      }}
-                      onSelect={() =>
-                        onSelectFile(
-                          selectedFile === entry.path ? null : entry.path,
-                        )
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSection(kind);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === " " || e.key === "Enter") {
+                        e.preventDefault();
+                        toggleSection(kind);
                       }
-                    />
-                  ))}
-                </motion.div>
-              )}
-            </AnimatePresence>,
-          ];
-        })}
-      </ul>
+                    }}
+                    tabIndex={0}
+                    className={cn(
+                      "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                      allInSection
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : someInSection
+                          ? "border-primary/60 bg-primary/20 text-primary"
+                          : "border-muted-foreground/40 hover:border-muted-foreground",
+                    )}
+                  >
+                    {allInSection && <CheckCircle className="size-2.5" />}
+                    {!allInSection && someInSection && (
+                      <span className="size-1.5 rounded-sm bg-primary" />
+                    )}
+                  </div>
+                )}
+                <span>{labels[kind]}</span>
+                <span className="rounded bg-muted px-1 text-[10px] tabular-nums">
+                  {items.length}
+                </span>
+              </button>,
+              <AnimatePresence key={`content-${kind}`} initial={false}>
+                {!collapsed[kind] && (
+                  <motion.div
+                    key="content"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: "easeInOut" }}
+                    className="overflow-hidden"
+                  >
+                    {items.map((entry) => (
+                      <Row
+                        key={entry.path}
+                        entry={entry}
+                        busy={busyPath === entry.path}
+                        checked={checked.has(entry.path)}
+                        selected={selectedFile === entry.path}
+                        onToggleCheck={(v) => {
+                          setChecked((prev) => {
+                            const next = new Set(prev);
+                            if (v) next.add(entry.path);
+                            else next.delete(entry.path);
+                            return next;
+                          });
+                        }}
+                        onSelect={() =>
+                          onSelectFile(
+                            selectedFile === entry.path ? null : entry.path,
+                          )
+                        }
+                      />
+                    ))}
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+            ];
+          })}
+        </ul>
       </div>
     </div>
   );

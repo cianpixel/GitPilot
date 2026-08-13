@@ -22,7 +22,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
       - name: Install Linux deps
         if: matrix.os == 'ubuntu-latest'
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
       - run: npm ci
       - run: npm run typecheck
@@ -81,7 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
       - name: Install Linux deps
         if: matrix.os == 'ubuntu-latest'
@@ -96,10 +96,11 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Build Tauri
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          projectPath: src-tauri/crates/app
           tagName: __VERSION__
           releaseName: "GitPilot v__VERSION__"
           releaseBody: "Automated release."
@@ -109,7 +110,7 @@ jobs:
           # the action from attaching uploads to a real tag unless we set
           # `prerelease: true` or it can find a matching release.
           prerelease: true
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
 
   release-artifacts:
     # Always produce a release-mode binary on push to main so we have a
@@ -147,7 +148,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
       - name: Install Linux deps
         if: matrix.os == 'ubuntu-latest'

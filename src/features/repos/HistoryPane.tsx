@@ -58,9 +58,14 @@ export function HistoryPane({
   async function refresh() {
     if (!repo) return;
     setLoading(true);
+    // const minDelay = new Promise((resolve) => setTimeout(resolve, 400));
     try {
-      const l = await ipc.repos.commitLog(repo.path, 200, null, allRefs);
+      const [l] = await Promise.all([
+        ipc.repos.commitLog(repo.path, 200, null, allRefs),
+        // minDelay,
+      ]);
       setLog(l.commits);
+      notify.success(t("toast.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -225,7 +230,7 @@ export function HistoryPane({
                 ipc.history
                   .show(repo.path, selectedOid)
                   .then(setDetail)
-                  .catch(() => {});
+                  .catch(() => { });
               }
             }}
           />
@@ -247,9 +252,9 @@ export function HistoryPane({
                 "group cursor-pointer border-b px-4 py-3 transition-colors hover:bg-accent",
                 selectedOid === c.id && "bg-accent",
                 hashed &&
-                  highlightSha &&
-                  c.id.startsWith(highlightSha.slice(0, 7)) &&
-                  "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
+                highlightSha &&
+                c.id.startsWith(highlightSha.slice(0, 7)) &&
+                "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
               )}
             >
               <div className="flex items-baseline gap-2">
@@ -353,7 +358,7 @@ function CommitDetailPanel({
       .then((d) => {
         setLocalDetail(d);
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => setBusy(null));
   }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -693,16 +698,29 @@ function FileGroupList({ files, onCheckout, busy, t }: FileGroupListProps) {
             count: files.length,
           })}
         </span>
-        <button
-          onClick={() =>
-            setCollapsed((p) =>
-              Object.fromEntries(Object.keys(p).map((k) => [k, false])) as Record<FileStatus, boolean>,
-            )
-          }
-          className="text-[10px] text-muted-foreground underline hover:text-foreground"
-        >
-          {t("history.detail.files.expandAll", "Expand all")}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() =>
+              setCollapsed((p) =>
+                Object.fromEntries(Object.keys(p).map((k) => [k, false])) as Record<FileStatus, boolean>,
+              )
+            }
+            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+          >
+            {t("common.expandAll", "Expand all")}
+          </button>
+          <span className="text-[10px] text-muted-foreground/40">•</span>
+          <button
+            onClick={() =>
+              setCollapsed((p) =>
+                Object.fromEntries(Object.keys(p).map((k) => [k, true])) as Record<FileStatus, boolean>,
+              )
+            }
+            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+          >
+            {t("common.collapseAll", "Collapse all")}
+          </button>
+        </div>
       </div>
       <div className="flex flex-col gap-1">
         {groups.map(({ status, files: groupFiles }) => (

@@ -198,6 +198,8 @@ export default {
     cancel: "Huỷ",
     save: "Lưu",
     saving: "Đang lưu…",
+    expandAll: "Mở rộng tất cả",
+    collapseAll: "Thu gọn tất cả",
   },
   settings: {
     title: "Cài đặt",

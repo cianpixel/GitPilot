@@ -198,6 +198,8 @@ export default {
     cancel: "Cancel",
     save: "Save",
     saving: "Saving…",
+    expandAll: "Expand all",
+    collapseAll: "Collapse all",
   },
   settings: {
     title: "Settings",
