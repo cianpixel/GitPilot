@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libglib2.0-dev libgio-2.0-dev libsoup-3.0-dev \
+            libglib2.0-dev libsoup-3.0-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev libdbus-1-dev \
             libxdo-dev libsecret-1-dev libnotify-dev patchelf
@@ -154,7 +154,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libglib2.0-dev libgio-2.0-dev libsoup-3.0-dev \
+            libglib2.0-dev libsoup-3.0-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev libdbus-1-dev \
             libxdo-dev libsecret-1-dev libnotify-dev patchelf \
