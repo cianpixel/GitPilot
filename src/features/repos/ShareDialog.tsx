@@ -14,9 +14,10 @@ interface Props {
   repoPath: string;
   /** If provided, use this repo instead of active repo. */
   initialRepoPath?: string;
+  onPushed?: () => void;
 }
 
-export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props) {
+export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed }: Props) {
   const { t } = useTranslation();
   const effectiveRepoPath = initialRepoPath ?? repoPath;
   const { accounts } = useAccountStore();
@@ -120,6 +121,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
         new_repo_private: repo.is_private,
       });
       notify.success(t("share.pushed", `Pushed to ${repo.full_name}`));
+      onPushed?.();
       onClose();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -140,6 +142,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
         new_repo_private: newRepoPrivate,
       });
       notify.success(t("share.created", `Created and pushed to ${newRepoName.trim()}`));
+      onPushed?.();
       onClose();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -157,6 +160,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath }: Props)
         remote_name: "origin",
       });
       notify.success(t("share.pushed", "Pushed to remote"));
+      onPushed?.();
       onClose();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));

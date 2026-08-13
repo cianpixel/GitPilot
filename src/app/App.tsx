@@ -252,7 +252,10 @@ export default function App() {
 
       {/* Main 3-pane layout */}
       <div className="flex min-h-0 flex-1">
-        <RepoSidebar onAddRepo={() => setRefreshKey((k) => k + 1)} />
+        <RepoSidebar
+          onAddRepo={() => setRefreshKey((k) => k + 1)}
+          onRepoMutated={() => setRefreshKey((k) => k + 1)}
+        />
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Git operations toolbar */}
           <RepoToolbar
@@ -308,6 +311,7 @@ export default function App() {
         }}
         repoPath={activeRepo?.path ?? ""}
         initialRepoPath={pendingSharePath ?? undefined}
+        onPushed={() => setRefreshKey((k) => k + 1)}
       />
       <CommandPalette />
       <Toaster

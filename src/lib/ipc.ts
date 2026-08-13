@@ -587,6 +587,20 @@ export async function onAiCommit(
   return listen<AiCommitEvent>("ai://commit-message", (e) => handler(e.payload));
 }
 
+export interface PushProgressEvent {
+  repo_path: string;
+  current: number;
+  total: number;
+  bytes: number;
+  percentage: number;
+}
+
+export async function onPushProgress(
+  handler: (event: PushProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<PushProgressEvent>("repo://push-progress", (e) => handler(e.payload));
+}
+
 // ----- Share (push to remote) -----
 
 export interface RemoteRepoView {

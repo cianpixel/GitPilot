@@ -19,9 +19,10 @@ import { t as tr } from "i18next";
 
 interface Props {
   onAddRepo?: () => void;
+  onRepoMutated?: () => void;
 }
 
-export function RepoSidebar({ onAddRepo }: Props) {
+export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const { t } = useTranslation();
   const { repos, activeRepoId, selectRepo, removeRepo, loadRepos } =
     useRepoStore();
@@ -209,6 +210,7 @@ export function RepoSidebar({ onAddRepo }: Props) {
         repoId={manageFor}
         repoPath={manageRepo?.path ?? null}
         repoName={manageRepo?.name ?? null}
+        onMutated={onRepoMutated}
       />
     </aside>
   );

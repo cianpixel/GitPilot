@@ -149,11 +149,30 @@ export function useCommandBridge() {
                 notify.error(tr("cmd.noBranch", "No branch to push"));
                 return;
               }
-              await notify.promise(ipc.remote.push({ repo_path: activeRepo.path, remote: "origin", branch: branch.name, force: false, account_id: current?.id ?? null }), {
-                loading: tr("cmd.pushing", "Pushing…"),
-                success: tr("cmd.pushed", "Pushed"),
-                error: tr("cmd.pushFailed", "Push failed"),
-              });
+              await notify.promise(
+                ipc.remote.push({
+                  repo_path: activeRepo.path,
+                  remote: "origin",
+                  branch: branch.name,
+                  force: false,
+                  account_id: current?.id ?? null,
+                }),
+                {
+                  loading: tr("cmd.pushing", "Pushing…"),
+                  success: tr("cmd.pushed", "Pushed"),
+                  error: tr("cmd.pushFailed", "Push failed"),
+                },
+                (updateLoading) =>
+                  ipc.onPushProgress((evt) => {
+                    if (evt.repo_path !== activeRepo.path) return;
+                    updateLoading(
+                      `${tr("cmd.pushing", "Pushing…")} ${evt.percentage}%`,
+                      evt.total > 0
+                        ? `${evt.current}/${evt.total} objects`
+                        : undefined,
+                    );
+                  }),
+              );
             } catch (_e) {
               // already toasted
             }

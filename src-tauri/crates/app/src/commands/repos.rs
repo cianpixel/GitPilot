@@ -7,9 +7,9 @@ use gitpilot_accounts::{KeyringStore, Provider};
 use gitpilot_db as db;
 use gitpilot_git_core as gc;
 use secrecy::ExposeSecret;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
 /// Resolve HTTPS credentials for a remote operation by loading the user's
@@ -338,8 +338,21 @@ pub struct PushInput {
     pub account_id: Option<String>,
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct PushProgressPayload {
+    pub repo_path: String,
+    pub current: usize,
+    pub total: usize,
+    pub bytes: usize,
+    pub percentage: usize,
+}
+
 #[tauri::command]
-pub async fn push(state: State<'_, AppState>, input: PushInput) -> CommandResult<gc::PushResult> {
+pub async fn push(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: PushInput,
+) -> CommandResult<gc::PushResult> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
     let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
     let opts = gc::PushOpts {
@@ -348,11 +361,24 @@ pub async fn push(state: State<'_, AppState>, input: PushInput) -> CommandResult
         force: input.force,
         set_upstream: false,
     };
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    let repo_path = input.repo_path.clone();
+    Ok(tokio::task::spawn_blocking(move || {
+        gc::ops::push_with_progress(&handle, opts, &creds, move |current, total, bytes| {
+            let percentage = (current * 100).checked_div(total).unwrap_or(0);
+            let _ = app.emit(
+                "repo://push-progress",
+                PushProgressPayload {
+                    repo_path: repo_path.clone(),
+                    current,
+                    total,
+                    bytes,
+                    percentage,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
 #[derive(Debug, Deserialize)]

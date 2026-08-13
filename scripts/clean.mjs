@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, rmSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
 const dirs = ["dist", "dist-node", "node_modules/.cache", "node_modules/.vite"];
-const tsBuildInfo = "tsconfig.*.tsbuildinfo";
 
 for (const dir of dirs) {
   if (existsSync(dir)) {

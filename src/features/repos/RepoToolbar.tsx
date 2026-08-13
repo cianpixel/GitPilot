@@ -32,6 +32,13 @@ interface Props {
   isRepoReady?: boolean;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
   // Always call all hooks first (Rules of Hooks)
   const repos = useRepoStore((s) => s.repos);
@@ -149,7 +156,21 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           success: tr("toolbar.pushed", "Pushed to {{remote}}", { remote }),
           error: (err) =>
             `${tr("toolbar.pushFailed", "Push failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
-        }
+        },
+        (updateLoading) =>
+          ipc.onPushProgress((evt) => {
+            if (evt.repo_path !== repoPath) return;
+            const pctStr = `${evt.percentage}%`;
+            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
+            const detailStr =
+              evt.total > 0
+                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
+                : sizeStr;
+            updateLoading(
+              `${tr("toolbar.pushing", "Pushing…")} ${pctStr}`,
+              detailStr || undefined,
+            );
+          }),
       );
       onRefresh?.();
     } catch {
@@ -596,6 +617,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         open={shareOpen}
         onClose={() => setShareOpen(false)}
         repoPath={repoPath}
+        onPushed={() => onRefresh?.()}
       />
     </div>
   );

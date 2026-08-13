@@ -137,7 +137,7 @@ export function HistoryPane({
     return () => {
       cancelled = true;
     };
-  }, [repo, selectedOid]);
+  }, [repo, selectedOid, refreshKey]);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();

@@ -38,16 +38,32 @@ export const notify = {
       success: string | ((value: T) => string);
       error: string | ((error: unknown) => string);
     },
+    onProgressSetup?: (
+      updateLoading: (text: string, description?: string) => void,
+    ) => Promise<(() => void) | void> | (() => void) | void,
   ) => {
     const id = toast.loading(msgs.loading);
+    let unlisten: (() => void) | void | undefined;
+    if (onProgressSetup) {
+      const updateLoading = (text: string, description?: string) => {
+        toast.loading(text, { id, description });
+      };
+      Promise.resolve(onProgressSetup(updateLoading)).then((cleanup) => {
+        if (typeof cleanup === "function") {
+          unlisten = cleanup;
+        }
+      });
+    }
     return p
       .then((value) => {
+        if (typeof unlisten === "function") unlisten();
         const title =
           typeof msgs.success === "function" ? msgs.success(value) : msgs.success;
-        toast.success(title, { id });
+        toast.success(title, { id, description: undefined });
         return value;
       })
       .catch((err) => {
+        if (typeof unlisten === "function") unlisten();
         const reason = notify.fromError(err);
         const title =
           typeof msgs.error === "function" ? msgs.error(err) : msgs.error;

@@ -30,6 +30,7 @@ interface Props {
   repoId: string | null;
   repoPath: string | null;
   repoName: string | null;
+  onMutated?: () => void;
 }
 
 export function RepoManageDialog({
@@ -38,6 +39,7 @@ export function RepoManageDialog({
   repoId,
   repoPath,
   repoName,
+  onMutated,
 }: Props) {
   const { t } = useTranslation();
   const accounts = useAccountStore((s) => s.accounts);
@@ -217,6 +219,7 @@ export function RepoManageDialog({
       setNewName("");
       setNewUrl("");
       await refreshRemotes();
+      onMutated?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -243,6 +246,7 @@ export function RepoManageDialog({
       notify.success(t("repoManage.remoteUpdated", "Remote updated"));
       setEditingRemote(null);
       await refreshRemotes();
+      onMutated?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -266,6 +270,7 @@ export function RepoManageDialog({
         { description: name },
       );
       await refreshRemotes();
+      onMutated?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     }

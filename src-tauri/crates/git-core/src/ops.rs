@@ -148,7 +148,7 @@ pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
         let workdir = r.workdir();
         for p in paths {
             let rel_path = std::path::Path::new(p);
-            let exists = workdir.map_or(false, |w| {
+            let exists = workdir.is_some_and(|w| {
                 let full = w.join(rel_path);
                 full.exists() || full.symlink_metadata().is_ok()
             });
@@ -239,6 +239,18 @@ pub struct UpdatedRef {
 /// Note: `push_update_reference` callback receives `(refname, rejection_msg)`.
 /// rejection_msg is `Some(&str)` when the update was rejected by the server.
 pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult<PushResult> {
+    push_with_progress(repo, opts, creds, |_current, _total, _bytes| {})
+}
+
+pub fn push_with_progress<F>(
+    repo: &RepoHandle,
+    opts: PushOpts,
+    creds: &Credentials,
+    on_progress: F,
+) -> GitResult<PushResult>
+where
+    F: FnMut(usize, usize, usize) + Send + 'static,
+{
     repo.with(|r| {
         tracing::info!(
             "Starting push: remote={}, branch={}, force={}, set_upstream={}",
@@ -299,14 +311,7 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
         };
         tracing::info!("Refspec: {}", refspec);
 
-        // Add upstream tracking refspec if requested
-        let upstream_refspec = format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name);
-        let refspecs: Vec<&str> = if opts.set_upstream {
-            tracing::info!("set_upstream is true, adding upstream tracking refspec");
-            vec![refspec.as_str(), &upstream_refspec]
-        } else {
-            vec![refspec.as_str()]
-        };
+        let refspecs = vec![refspec.as_str()];
 
         let ref_updates: Arc<Mutex<Vec<UpdatedRef>>> = Arc::new(Mutex::new(Vec::new()));
         let push_called: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));
@@ -341,8 +346,11 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
             },
         );
 
-        remote_cb.push_transfer_progress(|_stage, _current, _total| {
-            // Do nothing on progress updates
+        let progress_cb = Arc::new(Mutex::new(on_progress));
+        remote_cb.push_transfer_progress(move |current, total, bytes| {
+            if let Ok(mut cb) = progress_cb.lock() {
+                cb(current, total, bytes);
+            }
         });
 
         let mut push_opts = GitPushOpts::default();
@@ -353,6 +361,19 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
         match remote.push(&refspecs, Some(&mut push_opts)) {
             Ok(_) => {
                 tracing::info!("remote.push() succeeded without error");
+                if opts.set_upstream {
+                    tracing::info!(
+                        "set_upstream is true, setting branch config for upstream tracking"
+                    );
+                    if let Ok(mut config) = r.config() {
+                        let _ =
+                            config.set_str(&format!("branch.{}.remote", branch_name), &opts.remote);
+                        let _ = config.set_str(
+                            &format!("branch.{}.merge", branch_name),
+                            &format!("refs/heads/{}", branch_name),
+                        );
+                    }
+                }
             }
             Err(e) => {
                 tracing::error!("remote.push() failed: {}", e);
