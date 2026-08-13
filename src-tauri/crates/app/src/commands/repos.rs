@@ -590,3 +590,185 @@ pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
             .map_err(|e| CommandError::Internal(e.to_string()))??,
     )
 }
+
+// ----- Tag & Release Commands -----
+
+#[tauri::command]
+pub async fn list_tags(repo_path: String) -> CommandResult<Vec<gc::TagInfo>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(
+        tokio::task::spawn_blocking(move || gc::list_tags(&handle))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTagInput {
+    pub repo_path: String,
+    pub name: String,
+    pub message: Option<String>,
+    pub target_oid: Option<String>,
+    pub author_name: Option<String>,
+    pub author_email: Option<String>,
+}
+
+#[tauri::command]
+pub async fn create_tag(input: CreateTagInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    Ok(
+        tokio::task::spawn_blocking(move || {
+            let author = match (input.author_name.as_deref(), input.author_email.as_deref()) {
+                (Some(n), Some(e)) if !n.is_empty() && !e.is_empty() => Some((n, e)),
+                _ => None,
+            };
+            gc::create_tag(
+                &handle,
+                &input.name,
+                input.message.as_deref(),
+                input.target_oid.as_deref(),
+                author,
+            )
+        })
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
+}
+
+#[tauri::command]
+pub async fn delete_tag(repo_path: String, name: String) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::delete_tag(&handle, &name))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
+}
+
+#[tauri::command]
+pub async fn list_remote_tags(
+    state: State<'_, AppState>,
+    repo_path: String,
+    remote: Option<String>,
+    account_id: Option<String>,
+) -> CommandResult<Vec<String>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    let rname = remote.unwrap_or_else(|| "origin".to_string());
+    let creds = resolve_credentials(&state, account_id.as_deref());
+    Ok(
+        tokio::task::spawn_blocking(move || gc::ops::list_remote_tags(&handle, &rname, &creds))
+            .await
+            .map_err(|e| CommandError::Internal(e.to_string()))??,
+    )
+}
+
+
+fn update_json_version(content: &str, new_version: &str) -> Option<String> {
+    if let Some(idx) = content.find(r#""version""#) {
+        if let Some(colon_idx) = content[idx..].find(':') {
+            let start = idx + colon_idx + 1;
+            if let Some(first_quote) = content[start..].find('"') {
+                let quote_start = start + first_quote + 1;
+                if let Some(second_quote) = content[quote_start..].find('"') {
+                    let quote_end = quote_start + second_quote;
+                    let mut result = String::with_capacity(content.len() + 10);
+                    result.push_str(&content[..quote_start]);
+                    result.push_str(new_version);
+                    result.push_str(&content[quote_end..]);
+                    return Some(result);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn update_cargo_version(content: &str, new_version: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("version") && trimmed.contains('=') {
+            if let Some(eq_idx) = line.find('=') {
+                if let Some(first_quote) = line[eq_idx..].find('"') {
+                    let q_start = eq_idx + first_quote + 1;
+                    if let Some(second_quote) = line[q_start..].find('"') {
+                        let q_end = q_start + second_quote;
+                        let mut res = String::with_capacity(content.len() + 10);
+                        let line_start = line.as_ptr() as usize - content.as_ptr() as usize;
+                        let line_q_start = line_start + q_start;
+                        let line_q_end = line_start + q_end;
+                        res.push_str(&content[..line_q_start]);
+                        res.push_str(new_version);
+                        res.push_str(&content[line_q_end..]);
+                        return Some(res);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn bump_project_version(
+    repo_path: String,
+    new_version: String,
+) -> CommandResult<Vec<String>> {
+    let repo_dir = std::path::Path::new(&repo_path);
+    let mut modified = Vec::new();
+
+    // 1. package.json
+    let pkg = repo_dir.join("package.json");
+    if pkg.exists() {
+        if let Ok(c) = std::fs::read_to_string(&pkg) {
+            if let Some(new_c) = update_json_version(&c, &new_version) {
+                if std::fs::write(&pkg, new_c).is_ok() {
+                    modified.push("package.json".to_string());
+                }
+            }
+        }
+    }
+
+    // 2. tauri.conf.json
+    let tauri_paths = [
+        repo_dir.join("tauri.conf.json"),
+        repo_dir.join("src-tauri").join("tauri.conf.json"),
+        repo_dir.join("src-tauri").join("crates").join("app").join("tauri.conf.json"),
+    ];
+    for tp in tauri_paths {
+        if tp.exists() {
+            if let Ok(c) = std::fs::read_to_string(&tp) {
+                if let Some(new_c) = update_json_version(&c, &new_version) {
+                    if std::fs::write(&tp, new_c).is_ok() {
+                        let rel = tp.strip_prefix(repo_dir).unwrap_or(&tp).display().to_string();
+                        if !modified.contains(&rel) {
+                            modified.push(rel);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Cargo.toml
+    let cargo_paths = [
+        repo_dir.join("Cargo.toml"),
+        repo_dir.join("src-tauri").join("Cargo.toml"),
+        repo_dir.join("src-tauri").join("crates").join("app").join("Cargo.toml"),
+    ];
+    for cp in cargo_paths {
+        if cp.exists() {
+            if let Ok(c) = std::fs::read_to_string(&cp) {
+                if let Some(new_c) = update_cargo_version(&c, &new_version) {
+                    if std::fs::write(&cp, new_c).is_ok() {
+                        let rel = cp.strip_prefix(repo_dir).unwrap_or(&cp).display().to_string();
+                        if !modified.contains(&rel) {
+                            modified.push(rel);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(modified)
+}

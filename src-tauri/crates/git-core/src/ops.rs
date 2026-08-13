@@ -21,6 +21,15 @@ pub struct CommitOptions {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TagInfo {
+    pub name: String,
+    pub target_oid: String,
+    pub message: Option<String>,
+    pub tagger_name: Option<String>,
+    pub tagger_email: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushOpts {
     pub remote: String,
     pub branch: String,
@@ -304,7 +313,13 @@ where
             })
             .ok();
 
-        let refspec = if opts.force {
+        let refspec = if branch_name.starts_with("refs/tags/") || branch_name.starts_with("refs/heads/") {
+            if opts.force {
+                format!("+{}", branch_name)
+            } else {
+                branch_name.to_string()
+            }
+        } else if opts.force {
             format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
         } else {
             format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
@@ -945,3 +960,99 @@ mod tests {
         assert_eq!(diffs[0].status, DiffStatus::Deleted);
     }
 }
+
+// ----- Tag Operations -----
+
+pub fn list_tags(repo: &RepoHandle) -> GitResult<Vec<TagInfo>> {
+    repo.with(|r| {
+        let mut tags = Vec::new();
+        let tag_names = match r.tag_names(None) {
+            Ok(tn) => tn,
+            Err(_) => return Ok(tags),
+        };
+        for name in tag_names.iter().flatten() {
+            let refname = format!("refs/tags/{}", name);
+            let Ok(obj) = r.revparse_single(&refname) else { continue; };
+            let target_oid = obj.id().to_string();
+            let mut message = None;
+            let mut tagger_name = None;
+            let mut tagger_email = None;
+            if let Ok(tag) = obj.peel_to_tag() {
+                message = tag.message().map(|s| s.to_string());
+                if let Some(sig) = tag.tagger() {
+                    tagger_name = sig.name().map(|s| s.to_string());
+                    tagger_email = sig.email().map(|s| s.to_string());
+                }
+            }
+            tags.push(TagInfo {
+                name: name.to_string(),
+                target_oid,
+                message,
+                tagger_name,
+                tagger_email,
+            });
+        }
+        Ok(tags)
+    })
+}
+
+pub fn create_tag(
+    repo: &RepoHandle,
+    name: &str,
+    message: Option<&str>,
+    target_oid: Option<&str>,
+    author: Option<(&str, &str)>,
+) -> GitResult<()> {
+    repo.with(|r| {
+        let target_obj = match target_oid {
+            Some(oid_str) if !oid_str.trim().is_empty() => {
+                let oid = git2::Oid::from_str(oid_str.trim())?;
+                r.find_object(oid, None)?
+            }
+            _ => {
+                let head = r.head()?;
+                head.peel(git2::ObjectType::Commit)?
+            }
+        };
+
+        if let Some(msg) = message.filter(|m| !m.trim().is_empty()) {
+            let (aname, aemail) = author.unwrap_or(("GitPilot User", "user@gitpilot.app"));
+            let sig = git2::Signature::now(aname, aemail)?;
+            r.tag(name, &target_obj, &sig, msg, true)?;
+        } else {
+            r.tag_lightweight(name, &target_obj, true)?;
+        }
+        Ok(())
+    })
+}
+
+pub fn delete_tag(repo: &RepoHandle, name: &str) -> GitResult<()> {
+    repo.with(|r| {
+        r.tag_delete(name).map_err(GitError::Git2)
+    })
+}
+
+pub fn list_remote_tags(repo: &RepoHandle, remote_name: &str, creds: &Credentials) -> GitResult<Vec<String>> {
+    repo.with(|r| {
+        let mut remote = r.find_remote(remote_name)?;
+        let mut remote_cb = RemoteCallbacks::new();
+        if let Some(cb) = creds.clone().into_callbacks() {
+            remote_cb = cb;
+        }
+        let mut connection = remote.connect_auth(git2::Direction::Fetch, Some(remote_cb), None)?;
+        let refs = connection.list()?;
+        let mut tag_names = Vec::new();
+        for head in refs {
+            let name = head.name();
+            if name.starts_with("refs/tags/") {
+                let clean = name.trim_start_matches("refs/tags/").strip_suffix("^{}").unwrap_or(name.trim_start_matches("refs/tags/"));
+                let s = clean.to_string();
+                if !tag_names.contains(&s) {
+                    tag_names.push(s);
+                }
+            }
+        }
+        Ok(tag_names)
+    })
+}
+

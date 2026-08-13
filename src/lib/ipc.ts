@@ -208,6 +208,36 @@ export interface BranchInfo {
   unpulled: number;
 }
 
+export interface TagInfo {
+  name: string;
+  target_oid: string;
+  message: string | null;
+  tagger_name: string | null;
+  tagger_email: string | null;
+}
+
+export interface CreateTagInput {
+  repo_path: string;
+  name: string;
+  message?: string | null;
+  target_oid?: string | null;
+  author_name?: string | null;
+  author_email?: string | null;
+}
+
+export const tags = {
+  list: (repoPath: string) =>
+    tauriInvoke<TagInfo[]>("list_tags", { repoPath }),
+  listRemote: (repoPath: string, remote?: string, accountId?: string | null) =>
+    tauriInvoke<string[]>("list_remote_tags", { repoPath, remote: remote ?? "origin", accountId }),
+  create: (input: CreateTagInput) =>
+    tauriInvoke<void>("create_tag", { input }),
+  delete: (repoPath: string, name: string) =>
+    tauriInvoke<void>("delete_tag", { repoPath, name }),
+  bumpVersion: (repoPath: string, newVersion: string) =>
+    tauriInvoke<string[]>("bump_project_version", { repoPath, newVersion }),
+};
+
 // ----- Per-repo git config + remotes -----
 
 export interface GitIdentity {

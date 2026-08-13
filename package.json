@@ -22,7 +22,8 @@
     "rust:check": "cd src-tauri && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "clean": "node scripts/clean.mjs",
     "clean:all": "node scripts/clean.mjs --all",
-    "ci": "npm run typecheck && npm run lint && npm run rust:check"
+    "ci": "npm run typecheck && npm run lint && npm run rust:check",
+    "release": "bumpp package.json src-tauri/crates/app/tauri.conf.json src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.69.0",
@@ -54,6 +55,7 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "bumpp": "^10.0.3",
     "eslint": "^9.22.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "eslint-plugin-react-refresh": "^0.4.19",

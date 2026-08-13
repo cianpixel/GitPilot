@@ -15,6 +15,8 @@ import {
   UserCircle2,
   RefreshCw,
   FolderPlus,
+  Plus,
+  Minus,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -369,6 +371,32 @@ export function ChangesPane({
   // will warn the user via toast if either is missing. The button stays
   // enabled so the user always has a clear affordance to commit.
   // (stagedCount is kept for any future header action — see header below.)
+
+  const handleStagePaths = async (paths: string[]) => {
+    if (!repo || paths.length === 0) return;
+    try {
+      if (paths.length === 1) setBusyPath(paths[0]);
+      await ipc.repos.stage(repo.path, paths);
+      await refresh();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusyPath(null);
+    }
+  };
+
+  const handleUnstagePaths = async (paths: string[]) => {
+    if (!repo || paths.length === 0) return;
+    try {
+      if (paths.length === 1) setBusyPath(paths[0]);
+      await ipc.repos.unstage(repo.path, paths);
+      await refresh();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusyPath(null);
+    }
+  };
 
   async function generateMessage() {
     if (!repo || aiBusy) return;
@@ -869,6 +897,8 @@ export function ChangesPane({
                 setSelectedFile(p);
                 onFileSelect?.(p);
               }}
+              onStagePaths={handleStagePaths}
+              onUnstagePaths={handleUnstagePaths}
               t={t}
             />
           </div>
@@ -885,6 +915,8 @@ function FileList({
   selectedFile,
   setChecked,
   onSelectFile,
+  onStagePaths,
+  onUnstagePaths,
   t,
 }: {
   grouped: Record<ipc.FileStatus, ipc.StatusEntry[]>;
@@ -893,6 +925,8 @@ function FileList({
   selectedFile: string | null;
   setChecked: React.Dispatch<React.SetStateAction<Set<string>>>;
   onSelectFile: (path: string | null) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
   t: ReturnType<typeof useTranslation>["t"];
 }) {
   // Render order: conflicted first (need attention), then staged (already
@@ -1074,10 +1108,36 @@ function FileList({
                     )}
                   </div>
                 )}
-                <span>{labels[kind]}</span>
+                <span className="flex-1 text-left">{labels[kind]}</span>
                 <span className="rounded bg-muted px-1 text-[10px] tabular-nums">
                   {items.length}
                 </span>
+                {kind === "staged" && onUnstagePaths && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUnstagePaths(items.map((i) => i.path));
+                    }}
+                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+                    title={t("actions.unstageAll", "Unstage all in section")}
+                  >
+                    <Minus className="size-2.5" />
+                  </button>
+                )}
+                {(kind === "unstaged" || kind === "untracked") && onStagePaths && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onStagePaths(items.map((i) => i.path));
+                    }}
+                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+                    title={t("actions.stageAll", "Stage all in section")}
+                  >
+                    <Plus className="size-2.5" />
+                  </button>
+                )}
               </button>,
               <AnimatePresence key={`content-${kind}`} initial={false}>
                 {!collapsed[kind] && (
@@ -1109,6 +1169,8 @@ function FileList({
                             selectedFile === entry.path ? null : entry.path,
                           )
                         }
+                        onStage={() => onStagePaths?.([entry.path])}
+                        onUnstage={() => onUnstagePaths?.([entry.path])}
                       />
                     ))}
                   </motion.div>
@@ -1129,6 +1191,8 @@ function Row({
   selected,
   onToggleCheck,
   onSelect,
+  onStage,
+  onUnstage,
 }: {
   entry: ipc.StatusEntry;
   busy: boolean;
@@ -1136,7 +1200,10 @@ function Row({
   selected: boolean;
   onToggleCheck: (v: boolean) => void;
   onSelect: () => void;
+  onStage?: () => void;
+  onUnstage?: () => void;
 }) {
+  const { t } = useTranslation();
   const Icon = STATUS_ICON[entry.status];
   return (
     <motion.div
@@ -1198,7 +1265,36 @@ function Row({
         {entry.path}
       </span>
 
-      {/* Subtle status badge — info only, not interactive */}
+      {/* Hover Stage (+) / Unstage (-) action button */}
+      {entry.status === "staged" && onUnstage && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onUnstage();
+          }}
+          className="opacity-0 group-hover:opacity-100 flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+          title={t("actions.unstage", "Unstage file")}
+        >
+          <Minus className="size-3" />
+        </button>
+      )}
+
+      {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStage();
+          }}
+          className="opacity-0 group-hover:opacity-100 flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+          title={t("actions.stage", "Stage file")}
+        >
+          <Plus className="size-3" />
+        </button>
+      )}
+
+      {/* Subtle status badge — info only */}
       <span
         className={cn(
           "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide",

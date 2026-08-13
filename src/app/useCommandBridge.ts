@@ -205,6 +205,16 @@ export function useCommandBridge() {
           },
         }),
         register({
+          id: "git.release",
+          label: tr("release.title", "Release & Tag Manager"),
+          group: "Git",
+          perform: async () => {
+            // Trigger toolbar release button click
+            const btn = document.querySelector<HTMLButtonElement>("button[title*='Release']");
+            if (btn) btn.click();
+          },
+        }),
+        register({
           id: "git.stash",
           label: tr("cmd.stash", "Stash changes"),
           group: "Git",

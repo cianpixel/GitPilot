@@ -28,9 +28,9 @@ pub use history_ops::{
 };
 pub use log::{CommitInfo, CommitLog};
 pub use ops::{
-    CleanOptions, CommitOptions, Credentials, FetchOpts, FetchProgress, FetchResult, PullOptions,
-    PullResult, PushOpts, PushResult, RefUpdate, ResetKind, ResetOptions, StashEntry,
-    StashSaveOptions, UpdatedRef,
+    create_tag, list_tags, CleanOptions, CommitOptions, Credentials, FetchOpts, FetchProgress,
+    FetchResult, PullOptions, PullResult, PushOpts, PushResult, RefUpdate, ResetKind, ResetOptions,
+    StashEntry, StashSaveOptions, TagInfo, UpdatedRef,
 };
 pub use show::{show as show_commit, CommitDetail};
 pub use status::{FileStatus, StatusEntry, WorkingTreeStatus};

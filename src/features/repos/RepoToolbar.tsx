@@ -14,6 +14,7 @@ import {
   Share2,
   ArrowUp,
   ArrowDown,
+  Rocket,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
@@ -21,6 +22,7 @@ import { useBranch } from "@/features/repos/useBranch";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { ShareDialog } from "@/features/repos/ShareDialog";
+import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
 import { notify } from "@/lib/toast";
 import { humanize as humanizeError } from "@/lib/humanize";
 import { t as tr } from "i18next";
@@ -63,6 +65,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [stashList, setStashList] = useState<ipc.StashEntry[]>([]);
   const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [releaseOpen, setReleaseOpen] = useState(false);
 
   // Derived values from hooks
   const repoPath = repo?.path ?? "";
@@ -481,12 +484,38 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           "hover:bg-muted",
           busy && "opacity-50"
         )}
-        onClick={() => setShareOpen(true)}
+        onClick={() => {
+          if (!isRepoReady) {
+            notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+            return;
+          }
+          setShareOpen(true);
+        }}
         disabled={busy}
         title={tr("toolbar.share", "Share to Remote")}
       >
         <Share2 className="size-3.5" />
         <span className="hidden sm:inline">{tr("toolbar.share", "Share")}</span>
+      </button>
+
+      {/* Release & Tag */}
+      <button
+        className={cn(
+          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary transition-colors hover:bg-primary/10",
+          busy && "opacity-50"
+        )}
+        onClick={() => {
+          if (!isRepoReady) {
+            notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+            return;
+          }
+          setReleaseOpen(true);
+        }}
+        disabled={busy}
+        title={tr("release.title", "Release & Tag Manager")}
+      >
+        <Rocket className="size-3.5" />
+        <span className="hidden sm:inline">{tr("release.submitBtn", "Release", { tag: "" }).replace(/\s+$/, "")}</span>
       </button>
 
       {/* Account indicator. Click to pin a different account to *this*
@@ -647,6 +676,12 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         onClose={() => setShareOpen(false)}
         repoPath={repoPath}
         onPushed={() => onRefresh?.()}
+      />
+      <ReleaseDialog
+        open={releaseOpen}
+        onClose={() => setReleaseOpen(false)}
+        repoPath={repoPath}
+        onReleased={() => onRefresh?.()}
       />
     </div>
   );
