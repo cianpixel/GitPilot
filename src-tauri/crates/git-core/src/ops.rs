@@ -161,18 +161,21 @@ pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
-            if let Ok(out) = std::process::Command::new("git")
+            if let Ok(out) = crate::silent_command("git")
                 .args(["add", "."])
                 .current_dir(&workdir)
                 .output()
             {
                 if out.status.success() {
-                    tracing::info!("[GitPilot BE] ✅ Stage completed via Native Git CLI (git add .) in {:?}", start_time.elapsed());
+                    tracing::info!(
+                        "[GitPilot BE] ✅ Stage completed via Native Git CLI (git add .) in {:?}",
+                        start_time.elapsed()
+                    );
                     return Ok(());
                 }
             }
         } else if !paths.is_empty() {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = crate::silent_command("git");
             cmd.arg("add").arg("--").current_dir(&workdir);
             for p in paths {
                 cmd.arg(p);
@@ -202,7 +205,10 @@ pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
     });
 
     if res.is_ok() {
-        tracing::info!("[GitPilot BE] ✅ Stage completed via Libgit2 fallback in {:?}", start_time.elapsed());
+        tracing::info!(
+            "[GitPilot BE] ✅ Stage completed via Libgit2 fallback in {:?}",
+            start_time.elapsed()
+        );
     }
     res
 }
@@ -217,7 +223,7 @@ pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
-            if let Ok(out) = std::process::Command::new("git")
+            if let Ok(out) = crate::silent_command("git")
                 .args(["restore", "--staged", "."])
                 .current_dir(&workdir)
                 .output()
@@ -228,8 +234,9 @@ pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
                 }
             }
         } else if !paths.is_empty() {
-            let mut cmd = std::process::Command::new("git");
-            cmd.args(["restore", "--staged", "--"]).current_dir(&workdir);
+            let mut cmd = crate::silent_command("git");
+            cmd.args(["restore", "--staged", "--"])
+                .current_dir(&workdir);
             for p in paths {
                 cmd.arg(p);
             }
@@ -273,7 +280,10 @@ pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
     });
 
     if res.is_ok() {
-        tracing::info!("[GitPilot BE] ✅ Unstage completed via Libgit2 fallback in {:?}", start_time.elapsed());
+        tracing::info!(
+            "[GitPilot BE] ✅ Unstage completed via Libgit2 fallback in {:?}",
+            start_time.elapsed()
+        );
     }
     res
 }
@@ -294,7 +304,7 @@ pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         let author_str = format!("{} <{}>", opts.author_name, opts.author_email);
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.arg("commit")
             .arg("-m")
             .arg(&opts.message)
@@ -384,16 +394,19 @@ static ACTIVE_PUSH_PID: AtomicU32 = AtomicU32::new(0);
 pub fn cancel_active_push() -> bool {
     let pid = ACTIVE_PUSH_PID.swap(0, Ordering::SeqCst);
     if pid != 0 {
-        tracing::info!("[GitPilot BE] 🛑 Cancelling active push process PID: {}", pid);
+        tracing::info!(
+            "[GitPilot BE] 🛑 Cancelling active push process PID: {}",
+            pid
+        );
         #[cfg(target_os = "windows")]
         {
-            let _ = std::process::Command::new("taskkill")
+            let _ = crate::silent_command("taskkill")
                 .args(["/F", "/T", "/PID", &pid.to_string()])
                 .output();
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = std::process::Command::new("kill")
+            let _ = crate::silent_command("kill")
                 .args(["-9", &pid.to_string()])
                 .output();
         }
@@ -414,20 +427,26 @@ where
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.env("GIT_TERMINAL_PROMPT", "0");
 
         if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
-            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
-                if url.starts_with("https://") {
-                    let base_domain = &url["https://".len()..];
+            if let Ok(Some(url)) = repo.with(|r| {
+                Ok(r.find_remote(&opts.remote)
+                    .ok()
+                    .and_then(|rem| rem.url().map(|s| s.to_string())))
+            }) {
+                if let Some(base_domain) = url.strip_prefix("https://") {
                     let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
                     let clean_domain = if let Some(idx) = domain_only.find('@') {
                         &domain_only[idx + 1..]
                     } else {
                         domain_only
                     };
-                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    let instead_of = format!(
+                        "url.https://{}:{}@{}/.insteadOf=https://{}/",
+                        u, p, clean_domain, clean_domain
+                    );
                     cmd.arg("-c").arg(instead_of);
                 }
             }
@@ -445,7 +464,14 @@ where
         cmd.arg(&refspec);
         cmd.arg("--progress");
 
-        let has_upstream = repo.with(|r| Ok(r.find_branch(&opts.branch, git2::BranchType::Local).ok().and_then(|b| b.upstream().ok()).is_some())).unwrap_or(false);
+        let has_upstream = repo
+            .with(|r| {
+                Ok(r.find_branch(&opts.branch, git2::BranchType::Local)
+                    .ok()
+                    .and_then(|b| b.upstream().ok())
+                    .is_some())
+            })
+            .unwrap_or(false);
         if opts.set_upstream || !has_upstream {
             cmd.arg("-u");
         }
@@ -481,7 +507,9 @@ where
                             if let Some(close) = line[open + slash..].find(')') {
                                 let curr_str = line[open + 1..open + slash].trim();
                                 let tot_str = line[open + slash + 1..open + slash + close].trim();
-                                if let (Ok(c), Ok(t)) = (curr_str.parse::<usize>(), tot_str.parse::<usize>()) {
+                                if let (Ok(c), Ok(t)) =
+                                    (curr_str.parse::<usize>(), tot_str.parse::<usize>())
+                                {
                                     if t > 0 {
                                         on_progress(c, t, 0, stage);
                                     }
@@ -498,7 +526,13 @@ where
 
             if let Ok(out) = out {
                 if out.status.success() {
-                    let local_oid = repo.with(|r| Ok(r.refname_to_id(&format!("refs/heads/{}", opts.branch)).ok().map(|o| o.to_string()))).unwrap_or(None);
+                    let local_oid = repo
+                        .with(|r| {
+                            Ok(r.refname_to_id(&format!("refs/heads/{}", opts.branch))
+                                .ok()
+                                .map(|o| o.to_string()))
+                        })
+                        .unwrap_or(None);
                     tracing::info!(
                         "[GitPilot BE] ✅ Push completed via Native Git CLI (git push {} {}) in {:?}",
                         opts.remote,
@@ -515,8 +549,13 @@ where
                     });
                 } else {
                     let stderr = String::from_utf8_lossy(&out.stderr);
-                    if stderr.contains("killed") || stderr.contains("terminated") || !out.status.success() {
-                        tracing::warn!("[GitPilot BE] 🛑 Push process was cancelled or failed: {stderr}");
+                    if stderr.contains("killed")
+                        || stderr.contains("terminated")
+                        || !out.status.success()
+                    {
+                        tracing::warn!(
+                            "[GitPilot BE] 🛑 Push process was cancelled or failed: {stderr}"
+                        );
                     }
                 }
             }
@@ -536,7 +575,7 @@ where
         let shallow_path = r.path().join("shallow");
         if shallow_path.exists() {
             tracing::info!("Repository is shallow, attempting to unshallow...");
-            let status = std::process::Command::new("git")
+            let status = crate::silent_command("git")
                 .args(["fetch", "--unshallow"])
                 .current_dir(r.path())
                 .output();
@@ -576,22 +615,21 @@ where
             })
             .ok();
 
-        let refspec =
-            if branch_name.starts_with("refs/tags/")
-                || branch_name.starts_with("refs/heads/")
-                || branch_name.starts_with(':')
-                || branch_name.starts_with('+')
-            {
-                if opts.force && !branch_name.starts_with('+') && !branch_name.starts_with(':') {
-                    format!("+{}", branch_name)
-                } else {
-                    branch_name.to_string()
-                }
-            } else if opts.force {
-                format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
+        let refspec = if branch_name.starts_with("refs/tags/")
+            || branch_name.starts_with("refs/heads/")
+            || branch_name.starts_with(':')
+            || branch_name.starts_with('+')
+        {
+            if opts.force && !branch_name.starts_with('+') && !branch_name.starts_with(':') {
+                format!("+{}", branch_name)
             } else {
-                format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
-            };
+                branch_name.to_string()
+            }
+        } else if opts.force {
+            format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
+        } else {
+            format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
+        };
         tracing::info!("Refspec: {}", refspec);
 
         let refspecs = vec![refspec.as_str()];
@@ -793,20 +831,26 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.env("GIT_TERMINAL_PROMPT", "0");
 
         if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
-            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
-                if url.starts_with("https://") {
-                    let base_domain = &url["https://".len()..];
+            if let Ok(Some(url)) = repo.with(|r| {
+                Ok(r.find_remote(&opts.remote)
+                    .ok()
+                    .and_then(|rem| rem.url().map(|s| s.to_string())))
+            }) {
+                if let Some(base_domain) = url.strip_prefix("https://") {
                     let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
                     let clean_domain = if let Some(idx) = domain_only.find('@') {
                         &domain_only[idx + 1..]
                     } else {
                         domain_only
                     };
-                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    let instead_of = format!(
+                        "url.https://{}:{}@{}/.insteadOf=https://{}/",
+                        u, p, clean_domain, clean_domain
+                    );
                     cmd.arg("-c").arg(instead_of);
                 }
             }
@@ -963,20 +1007,26 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.env("GIT_TERMINAL_PROMPT", "0");
 
         if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
-            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
-                if url.starts_with("https://") {
-                    let base_domain = &url["https://".len()..];
+            if let Ok(Some(url)) = repo.with(|r| {
+                Ok(r.find_remote(&opts.remote)
+                    .ok()
+                    .and_then(|rem| rem.url().map(|s| s.to_string())))
+            }) {
+                if let Some(base_domain) = url.strip_prefix("https://") {
                     let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
                     let clean_domain = if let Some(idx) = domain_only.find('@') {
                         &domain_only[idx + 1..]
                     } else {
                         domain_only
                     };
-                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    let instead_of = format!(
+                        "url.https://{}:{}@{}/.insteadOf=https://{}/",
+                        u, p, clean_domain, clean_domain
+                    );
                     cmd.arg("-c").arg(instead_of);
                 }
             }
@@ -991,7 +1041,11 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
         if let Ok(out) = cmd.output() {
             if out.status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
-                let summary = stdout.lines().next().unwrap_or("Pull completed").to_string();
+                let summary = stdout
+                    .lines()
+                    .next()
+                    .unwrap_or("Pull completed")
+                    .to_string();
 
                 tracing::info!(
                     "[GitPilot BE] ✅ Pull completed via Native Git CLI (git pull {} {}) in {:?}",
@@ -1213,7 +1267,7 @@ pub struct StashEntry {
 
 pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option<StashEntry>> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.args(["stash", "push"]);
         if let Some(ref m) = opts.message {
             cmd.args(["-m", m]);
@@ -1296,7 +1350,7 @@ pub fn stash_list(repo: &RepoHandle) -> GitResult<Vec<StashEntry>> {
 pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         let stash_ref = format!("stash@{{{index}}}");
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["stash", "drop", &stash_ref])
             .current_dir(&workdir)
             .output();
@@ -1314,7 +1368,7 @@ pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
 pub fn stash_pop(repo: &RepoHandle, index: usize) -> GitResult<()> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         let stash_ref = format!("stash@{{{index}}}");
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["stash", "pop", &stash_ref])
             .current_dir(&workdir)
             .output();

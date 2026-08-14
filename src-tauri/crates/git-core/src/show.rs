@@ -31,11 +31,20 @@ pub struct CommitDetail {
 
 pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
     let start_time = std::time::Instant::now();
-    tracing::info!("[GitPilot BE] 🚀 History show requested for OID: {}", oid_str);
+    tracing::info!(
+        "[GitPilot BE] 🚀 History show requested for OID: {}",
+        oid_str
+    );
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let output = std::process::Command::new("git")
-            .args(["diff-tree", "--no-commit-id", "--name-status", "-r", oid_str])
+        let output = crate::silent_command("git")
+            .args([
+                "diff-tree",
+                "--no-commit-id",
+                "--name-status",
+                "-r",
+                oid_str,
+            ])
             .current_dir(&workdir)
             .output();
 
@@ -60,11 +69,12 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
                             _ => diff::DiffStatus::Modified,
                         };
 
-                        let (path, old_path) = if status == diff::DiffStatus::Renamed && parts.len() >= 3 {
-                            (parts[2].to_string(), Some(parts[1].to_string()))
-                        } else {
-                            (parts[1].to_string(), None)
-                        };
+                        let (path, old_path) =
+                            if status == diff::DiffStatus::Renamed && parts.len() >= 3 {
+                                (parts[2].to_string(), Some(parts[1].to_string()))
+                            } else {
+                                (parts[1].to_string(), None)
+                            };
 
                         files.push(diff::FileDiff {
                             path,
@@ -76,9 +86,9 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
                 }
 
                 if let Ok(detail) = repo.with(|r| {
-                    let object = r
-                        .revparse_single(oid_str)
-                        .map_err(|e| crate::GitError::Invalid(format!("rev-parse {oid_str}: {e}")))?;
+                    let object = r.revparse_single(oid_str).map_err(|e| {
+                        crate::GitError::Invalid(format!("rev-parse {oid_str}: {e}"))
+                    })?;
                     let commit = object
                         .peel(ObjectType::Commit)
                         .map_err(|e| crate::GitError::Invalid(format!("not a commit: {e}")))?;

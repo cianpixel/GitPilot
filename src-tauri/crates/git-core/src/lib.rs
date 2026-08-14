@@ -35,6 +35,17 @@ pub use ops::{
 pub use show::{show as show_commit, CommitDetail};
 pub use status::{FileStatus, StatusEntry, WorkingTreeStatus};
 
+/// Create a std::process::Command with CREATE_NO_WINDOW on Windows OS so background operations never pop up console windows.
+pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 

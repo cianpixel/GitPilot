@@ -378,6 +378,7 @@ export function ChangesPane({
     return () => {
       cancelled = true;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo?.path, refreshKey]);
 
   // Re-group entries by status for visual clarity.
@@ -1172,6 +1173,8 @@ function TreeRow({
   otherSectionsEntries?: ipc.StatusEntry[];
   t: ReturnType<typeof useTranslation>["t"];
 }) {
+  const [childLimit, setChildLimit] = useState<number>(50);
+
   if (!node.isFolder && node.entry) {
     return (
       <Row
@@ -1190,7 +1193,6 @@ function TreeRow({
     );
   }
 
-  const [childLimit, setChildLimit] = useState<number>(50);
   const isCollapsed = Boolean(collapsedFolders[node.path]);
   const allChecked = node.allPaths.length > 0 && node.allPaths.every((p) => checked.has(p));
   const someChecked = node.allPaths.some((p) => checked.has(p));
@@ -1417,7 +1419,7 @@ function FileList({
 
   const allPaths = useMemo(
     () => order.flatMap((k) => grouped[k].map((e) => e.path)),
-    [grouped],
+    [grouped, order],
   );
 
   const allChecked =

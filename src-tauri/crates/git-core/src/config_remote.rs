@@ -57,23 +57,23 @@ pub fn set_identity(repo: &RepoHandle, name: Option<&str>, email: Option<&str>) 
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         if let Some(v) = name_clean {
-            let _ = std::process::Command::new("git")
+            let _ = crate::silent_command("git")
                 .args(["config", "--local", "user.name", v])
                 .current_dir(&workdir)
                 .output();
         } else {
-            let _ = std::process::Command::new("git")
+            let _ = crate::silent_command("git")
                 .args(["config", "--local", "--unset", "user.name"])
                 .current_dir(&workdir)
                 .output();
         }
         if let Some(v) = email_clean {
-            let _ = std::process::Command::new("git")
+            let _ = crate::silent_command("git")
                 .args(["config", "--local", "user.email", v])
                 .current_dir(&workdir)
                 .output();
         } else {
-            let _ = std::process::Command::new("git")
+            let _ = crate::silent_command("git")
                 .args(["config", "--local", "--unset", "user.email"])
                 .current_dir(&workdir)
                 .output();
@@ -142,7 +142,7 @@ pub fn add_remote(repo: &RepoHandle, name: &str, url: &str) -> GitResult<()> {
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["remote", "add", name, url])
             .current_dir(&workdir)
             .output();
@@ -167,7 +167,7 @@ pub fn remove_remote(repo: &RepoHandle, name: &str) -> GitResult<()> {
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["remote", "remove", name])
             .current_dir(&workdir)
             .output();
@@ -202,19 +202,21 @@ pub fn set_remote_url(
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["remote", "set-url", name, url])
             .current_dir(&workdir)
             .output();
         if let Ok(out) = out {
             if out.status.success() {
                 if let Some(p) = push_url.map(str::trim).filter(|s| !s.is_empty()) {
-                    let _ = std::process::Command::new("git")
+                    let _ = crate::silent_command("git")
                         .args(["remote", "set-url", "--push", name, p])
                         .current_dir(&workdir)
                         .output();
                 }
-                tracing::info!("[GitPilot BE] ✅ Remote URL set via Native Git CLI: {name} -> {url}");
+                tracing::info!(
+                    "[GitPilot BE] ✅ Remote URL set via Native Git CLI: {name} -> {url}"
+                );
                 return Ok(());
             }
         }

@@ -69,7 +69,7 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let output = std::process::Command::new("git")
+        let output = crate::silent_command("git")
             .args(["status", "--porcelain=v1", "-uall"])
             .current_dir(&workdir)
             .output();

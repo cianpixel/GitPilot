@@ -174,50 +174,52 @@ fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDi
             &mut file_cb,
             None,
             None,
-            Some(&mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
-                let Some(hunk) = hunk else { return true };
-                let mut out = out.borrow_mut();
-                if let Some(fd) = out.last_mut() {
-                    let old_start = hunk.old_start();
-                    let new_start = hunk.new_start();
-                    let old_lines = hunk.old_lines();
-                    let new_lines = hunk.new_lines();
+            Some(
+                &mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
+                    let Some(hunk) = hunk else { return true };
+                    let mut out = out.borrow_mut();
+                    if let Some(fd) = out.last_mut() {
+                        let old_start = hunk.old_start();
+                        let new_start = hunk.new_start();
+                        let old_lines = hunk.old_lines();
+                        let new_lines = hunk.new_lines();
 
-                    if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
-                        let same_window = fd
-                            .hunks
-                            .last()
-                            .map(|h| h.old_start == old_start && h.new_start == new_start)
-                            .unwrap_or(false);
-                        if !same_window {
-                            fd.hunks.push(Hunk {
-                                old_start,
-                                old_lines,
-                                new_start,
-                                new_lines,
-                                lines: Vec::new(),
-                            });
+                        if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
+                            let same_window = fd
+                                .hunks
+                                .last()
+                                .map(|h| h.old_start == old_start && h.new_start == new_start)
+                                .unwrap_or(false);
+                            if !same_window {
+                                fd.hunks.push(Hunk {
+                                    old_start,
+                                    old_lines,
+                                    new_start,
+                                    new_lines,
+                                    lines: Vec::new(),
+                                });
+                            }
                         }
-                    }
-                    let h = fd.hunks.last_mut().unwrap();
+                        let h = fd.hunks.last_mut().unwrap();
 
-                    let prefix = match line.origin() {
-                        '+' => LineKind::Add,
-                        '-' => LineKind::Delete,
-                        _ => LineKind::Context,
-                    };
-                    let content = String::from_utf8_lossy(line.content())
-                        .trim_end_matches('\n')
-                        .to_string();
-                    h.lines.push(DiffLine {
-                        kind: prefix,
-                        old_lineno: line.old_lineno(),
-                        new_lineno: line.new_lineno(),
-                        content,
-                    });
-                }
-                true
-            }),
+                        let prefix = match line.origin() {
+                            '+' => LineKind::Add,
+                            '-' => LineKind::Delete,
+                            _ => LineKind::Context,
+                        };
+                        let content = String::from_utf8_lossy(line.content())
+                            .trim_end_matches('\n')
+                            .to_string();
+                        h.lines.push(DiffLine {
+                            kind: prefix,
+                            old_lineno: line.old_lineno(),
+                            new_lineno: line.new_lineno(),
+                            content,
+                        });
+                    }
+                    true
+                },
+            ),
         )?;
     } else {
         diff.foreach(&mut file_cb, None, None, None)?;

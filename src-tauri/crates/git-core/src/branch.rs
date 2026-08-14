@@ -115,7 +115,11 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
             _ => (0, 0),
         };
 
-        let final_ahead = if ahead == 0 && upstream.is_none() { unpushed } else { ahead };
+        let final_ahead = if ahead == 0 && upstream.is_none() {
+            unpushed
+        } else {
+            ahead
+        };
 
         Ok(BranchInfo {
             name,
@@ -238,7 +242,7 @@ pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMu
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         cmd.arg("branch").arg(name);
         if let Some(ref sp) = input.start_point {
             cmd.arg(sp);
@@ -248,7 +252,7 @@ pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMu
         if let Ok(out) = cmd.output() {
             if out.status.success() {
                 if let Some(ref upstream) = input.set_upstream {
-                    let _ = std::process::Command::new("git")
+                    let _ = crate::silent_command("git")
                         .args(["branch", "--set-upstream-to", upstream, name])
                         .current_dir(&workdir)
                         .output();
@@ -302,7 +306,7 @@ pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<(
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["branch", "-D", name])
             .current_dir(&workdir)
             .output();
@@ -346,13 +350,15 @@ pub fn rename_branch(repo: &RepoHandle, input: RenameBranchInput) -> GitResult<S
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["branch", "-m", from, to])
             .current_dir(&workdir)
             .output();
         if let Ok(out) = out {
             if out.status.success() {
-                tracing::info!("[GitPilot BE] ✅ Branch renamed via Native Git CLI: {from} -> {to}");
+                tracing::info!(
+                    "[GitPilot BE] ✅ Branch renamed via Native Git CLI: {from} -> {to}"
+                );
                 return Ok(to.to_string());
             }
         }
@@ -383,7 +389,7 @@ pub fn switch_branch(repo: &RepoHandle, input: SwitchBranchInput) -> GitResult<(
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = crate::silent_command("git");
         if input.create {
             cmd.args(["checkout", "-b", target]);
         } else {

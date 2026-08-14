@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// nothing is staged (matches IntelliJ's "Get from version control…").
 pub fn checkout_file_from_commit(repo: &RepoHandle, commit_oid: &str, path: &str) -> GitResult<()> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["checkout", commit_oid, "--", path])
             .current_dir(&workdir)
             .output();
@@ -179,7 +179,7 @@ pub fn reset_to(repo: &RepoHandle, target_oid: &str, mode: crate::ops::ResetKind
             crate::ops::ResetKind::Mixed => "--mixed",
             crate::ops::ResetKind::Hard => "--hard",
         };
-        let out = std::process::Command::new("git")
+        let out = crate::silent_command("git")
             .args(["reset", flag, target_oid])
             .current_dir(&workdir)
             .output();

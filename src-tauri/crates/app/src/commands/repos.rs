@@ -264,7 +264,7 @@ pub async fn git_global_identity() -> CommandResult<gc::GitIdentity> {
 }
 
 fn read_global(key: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = gc::silent_command("git")
         .args(["config", "--global", "--get", key])
         .output()
         .ok()?;
@@ -364,20 +364,25 @@ pub async fn push(
     };
     let repo_path = input.repo_path.clone();
     Ok(tokio::task::spawn_blocking(move || {
-        gc::ops::push_with_progress(&handle, opts, &creds, move |current, total, bytes, stage| {
-            let percentage = (current * 100).checked_div(total).unwrap_or(0);
-            let _ = app.emit(
-                "repo://push-progress",
-                PushProgressPayload {
-                    repo_path: repo_path.clone(),
-                    current,
-                    total,
-                    bytes,
-                    percentage,
-                    stage: stage.to_string(),
-                },
-            );
-        })
+        gc::ops::push_with_progress(
+            &handle,
+            opts,
+            &creds,
+            move |current, total, bytes, stage| {
+                let percentage = (current * 100).checked_div(total).unwrap_or(0);
+                let _ = app.emit(
+                    "repo://push-progress",
+                    PushProgressPayload {
+                        repo_path: repo_path.clone(),
+                        current,
+                        total,
+                        bytes,
+                        percentage,
+                        stage: stage.to_string(),
+                    },
+                );
+            },
+        )
     })
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))??)
