@@ -681,6 +681,13 @@ function FileGroupList({ files, onCheckout, busy, t }: FileGroupListProps) {
     renamed: false,
   });
 
+  const [limits, setLimits] = useState<Record<FileStatus, number>>({
+    added: 100,
+    deleted: 100,
+    modified: 100,
+    renamed: 100,
+  });
+
   const groups = useMemo<FileGroup[]>(() => {
     const map: Record<string, ipc.FileDiff[]> = {};
     for (const f of files) {
@@ -744,66 +751,104 @@ function FileGroupList({ files, onCheckout, busy, t }: FileGroupListProps) {
         </div>
       </div>
       <div className="flex flex-col gap-1">
-        {groups.map(({ status, files: groupFiles }) => (
-          <div key={status} className="rounded border">
-            <button
-              onClick={() => toggle(status)}
-              className="flex w-full items-center gap-2 px-2 py-1.5 hover:bg-accent"
-            >
-              <ChevronRight
-                className={cn(
-                  "size-3 shrink-0 transition-transform",
-                  !collapsed[status] && "rotate-90",
-                )}
-              />
-              <span className={cn("shrink-0 text-[10px] uppercase font-medium", statusColor[status])}>
-                {statusLabel[status]}
-              </span>
-              <span className="text-[10px] text-muted-foreground">({groupFiles.length})</span>
-            </button>
-            <AnimatePresence initial={false}>
-              {!collapsed[status] && (
-                <motion.ul
-                  key="content"
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.18, ease: "easeInOut" }}
-                  className="max-h-40 overflow-y-auto border-t scrollbar-thin"
-                >
-                  {groupFiles.map((f) => (
-                    <li
-                      key={`${f.old_path ?? f.path}-${f.status}`}
-                      className="group flex items-center gap-2 border-b px-3 py-1 last:border-b-0 hover:bg-accent/50"
-                    >
-                      <span className="flex-1 truncate font-mono text-[11px]">{f.path}</span>
-                      {f.old_path && f.old_path !== f.path && (
-                        <span className="flex-1 truncate font-mono text-[11px] text-muted-foreground">
-                          {t("history.detail.files.from", "← {{path}}", { path: f.old_path })}
-                        </span>
-                      )}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCheckout(f.path);
-                        }}
-                        disabled={busy !== null}
-                        className="invisible ml-auto flex items-center gap-1 rounded px-1 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground group-hover:visible disabled:opacity-50"
-                        title={t("history.detail.revertToWorking", "Restore file to working tree")}
+        {groups.map(({ status, files: groupFiles }) => {
+          const limit = limits[status] ?? 100;
+          const displayedFiles = groupFiles.length > 100 ? groupFiles.slice(0, limit) : groupFiles;
+          const hasMore = groupFiles.length > limit;
+
+          return (
+            <div key={status} className="rounded border">
+              <button
+                onClick={() => toggle(status)}
+                className="flex w-full items-center gap-2 px-2 py-1.5 hover:bg-accent"
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3 shrink-0 transition-transform",
+                    !collapsed[status] && "rotate-90",
+                  )}
+                />
+                <span className={cn("shrink-0 text-[10px] uppercase font-medium", statusColor[status])}>
+                  {statusLabel[status]}
+                </span>
+                <span className="text-[10px] text-muted-foreground">({groupFiles.length})</span>
+              </button>
+              <AnimatePresence initial={false}>
+                {!collapsed[status] && (
+                  <motion.ul
+                    key="content"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: "easeInOut" }}
+                    className="max-h-40 overflow-y-auto border-t scrollbar-thin"
+                  >
+                    {displayedFiles.map((f) => (
+                      <li
+                        key={`${f.old_path ?? f.path}-${f.status}`}
+                        className="group flex items-center gap-2 border-b px-3 py-1 last:border-b-0 hover:bg-accent/50"
                       >
-                        {busy === `file-${f.path}` ? (
-                          <RefreshCw className="size-2.5 animate-spin" />
-                        ) : (
-                          <ExternalLink className="size-2.5" />
+                        <span className="flex-1 truncate font-mono text-[11px]">{f.path}</span>
+                        {f.old_path && f.old_path !== f.path && (
+                          <span className="flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                            {t("history.detail.files.from", "← {{path}}", { path: f.old_path })}
+                          </span>
                         )}
-                      </button>
-                    </li>
-                  ))}
-                </motion.ul>
-              )}
-            </AnimatePresence>
-          </div>
-        ))}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCheckout(f.path);
+                          }}
+                          disabled={busy !== null}
+                          className="invisible ml-auto flex items-center gap-1 rounded px-1 text-[10px] text-muted-foreground hover:bg-accent hover:text-foreground group-hover:visible disabled:opacity-50"
+                          title={t("history.detail.revertToWorking", "Restore file to working tree")}
+                        >
+                          {busy === `file-${f.path}` ? (
+                            <RefreshCw className="size-2.5 animate-spin" />
+                          ) : (
+                            <ExternalLink className="size-2.5" />
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                    {hasMore && (
+                      <li className="flex items-center justify-between border-b px-3 py-1.5 text-[10px] text-muted-foreground font-mono bg-muted/20">
+                        <span>
+                          {t("history.showingFiltered", "Showing {{count}} of {{total}} files", {
+                            count: displayedFiles.length,
+                            total: groupFiles.length,
+                          })}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLimits((l) => ({ ...l, [status]: l[status] + 100 }));
+                            }}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            {t("changes.showMore", "Show {{count}} more...", { count: 100 })}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLimits((l) => ({ ...l, [status]: groupFiles.length }));
+                            }}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            {t("changes.showAll", "Show all {{count}} files", { count: groupFiles.length })}
+                          </button>
+                        </div>
+                      </li>
+                    )}
+                  </motion.ul>
+                )}
+              </AnimatePresence>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

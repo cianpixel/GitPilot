@@ -6,7 +6,7 @@ import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { notify } from "@/lib/toast";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 interface Props {
   open: boolean;
@@ -131,40 +131,129 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
 
   async function handleCreateAndPush() {
     if (!selectedAccountId || !newRepoName.trim()) return;
+    const account = accounts.find((a) => a.id === selectedAccountId);
+    const repoName = newRepoName.trim();
+    const providerLabel = account?.provider === "gitlab" ? "GitLab" : "GitHub";
+
+    // Phase 1: Create remote repository
     setBusy(true);
     try {
-      await ipc.share.shareRepo({
-        repo_path: effectiveRepoPath,
-        account_id: selectedAccountId,
-        remote_name: "origin",
-        new_repo_name: newRepoName.trim(),
-        new_repo_description: newRepoDesc.trim() || null,
-        new_repo_private: newRepoPrivate,
-      });
-      notify.success(t("share.created", `Created and pushed to ${newRepoName.trim()}`));
+      await notify.promise(
+        ipc.share.createRemoteRepo({
+          account_id: selectedAccountId,
+          name: repoName,
+          description: newRepoDesc.trim() || null,
+          private: newRepoPrivate,
+        }),
+        {
+          loading: t("share.creatingRepo", `Creating repository '${repoName}' on ${providerLabel}...`),
+          success: t("share.createdRepoSuccess", `Repository '${repoName}' created on ${providerLabel}`),
+          error: (err) => `${t("share.createRepoFailed", "Failed to create repository")}: ${notify.humanize(notify.fromError(err))}`,
+        },
+      );
+    } catch {
+      setBusy(false);
+      return;
+    }
+
+    // Close modal immediately so user returns to workspace while push progresses
+    onClose();
+
+    // Phase 2: Add remote & push via push progress toast
+    useRepoStore.getState().setIsPushing(true);
+    try {
+      const remoteUrl =
+        account?.provider === "gitlab"
+          ? `https://gitlab.com/${account.username}/${repoName}.git`
+          : `https://github.com/${account?.username || ""}/${repoName}.git`;
+
+      const remotes = await ipc.git.remotes(effectiveRepoPath).catch(() => []);
+      if (!remotes.some((r) => r.name === "origin")) {
+        await ipc.git.addRemote(effectiveRepoPath, "origin", remoteUrl).catch(() => {});
+      } else {
+        await ipc.git.setRemoteUrl(effectiveRepoPath, "origin", remoteUrl, null).catch(() => {});
+      }
+
+      const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+      const branchName = branchInfo?.name || "main";
+
+      await notify.promise(
+        ipc.remote.push({
+          repo_path: effectiveRepoPath,
+          remote: "origin",
+          branch: branchName,
+          force: false,
+          account_id: selectedAccountId,
+        }),
+        {
+          loading: t("toolbar.pushing", "Pushing…"),
+          success: t("toolbar.pushed", "Pushed to origin"),
+          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.humanize(notify.fromError(err))}`,
+        },
+        (updateLoading) =>
+          ipc.onPushProgress((evt) => {
+            if (evt.repo_path !== effectiveRepoPath) return;
+            const pctStr = `${evt.percentage}%`;
+            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
+            const detailStr =
+              evt.total > 0
+                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
+                : sizeStr;
+            updateLoading(
+              `${t("toolbar.pushing", "Pushing…")} ${pctStr}`,
+              detailStr || undefined,
+            );
+          }),
+      );
       onPushed?.();
-      onClose();
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+    } catch {
+      /* error toasted by promise */
+    } finally {
+      useRepoStore.getState().setIsPushing(false);
       setBusy(false);
     }
   }
 
   async function handlePushExisting() {
     if (!selectedAccountId) return;
-    setBusy(true);
+    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+    const branchName = branchInfo?.name || "main";
+
+    // Close modal immediately so user returns to workspace while push progresses
+    onClose();
+
     try {
-      await ipc.share.shareRepo({
-        repo_path: effectiveRepoPath,
-        account_id: selectedAccountId,
-        remote_name: "origin",
-      });
-      notify.success(t("share.pushed", "Pushed to remote"));
+      await notify.promise(
+        ipc.remote.push({
+          repo_path: effectiveRepoPath,
+          remote: "origin",
+          branch: branchName,
+          force: false,
+          account_id: selectedAccountId,
+        }),
+        {
+          loading: t("toolbar.pushing", "Pushing…"),
+          success: t("toolbar.pushed", "Pushed to origin"),
+          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.humanize(notify.fromError(err))}`,
+        },
+        (updateLoading) =>
+          ipc.onPushProgress((evt) => {
+            if (evt.repo_path !== effectiveRepoPath) return;
+            const pctStr = `${evt.percentage}%`;
+            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
+            const detailStr =
+              evt.total > 0
+                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
+                : sizeStr;
+            updateLoading(
+              `${t("toolbar.pushing", "Pushing…")} ${pctStr}`,
+              detailStr || undefined,
+            );
+          }),
+      );
       onPushed?.();
-      onClose();
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-      setBusy(false);
+    } catch {
+      /* error toasted */
     }
   }
 

@@ -206,6 +206,14 @@ export default {
     expandAll: "Mở rộng tất cả",
     collapseAll: "Thu gọn tất cả",
   },
+  changes: {
+    searchPlaceholder: "Tìm kiếm file (ví dụ: .tsx, src/)...",
+    listView: "Xem dạng danh sách",
+    treeView: "Xem dạng cây thư mục",
+    showingFiltered: "Hiển thị {{count}} / {{total}} file",
+    showMore: "Hiển thị thêm {{count}} file...",
+    showAll: "Hiển thị tất cả {{count}} file",
+  },
   settings: {
     title: "Cài đặt",
     ai: {
@@ -235,6 +243,8 @@ export default {
   },
   toast: {
     repoAdded: "Đã thêm kho chứa",
+    multipleReposAdded: "Đã thêm {{count}} kho chứa",
+    someReposFailed: "Không thể thêm {{count}} thư mục (đã được thêm từ trước hoặc đường dẫn không hợp lệ)",
     repoCloned: "Đã clone kho chứa",
     repoRemoved: "Đã xoá",
     refreshed: "Đã làm mới",

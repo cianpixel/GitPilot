@@ -11,6 +11,19 @@ use serde::{Deserialize, Serialize};
 /// `path` is repo-relative. The change goes straight into the working tree;
 /// nothing is staged (matches IntelliJ's "Get from version control…").
 pub fn checkout_file_from_commit(repo: &RepoHandle, commit_oid: &str, path: &str) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["checkout", commit_oid, "--", path])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ File checked out via Native Git CLI: {path} from {commit_oid}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with(|r| {
         let commit = r
             .revparse_single(commit_oid)
@@ -160,6 +173,24 @@ pub fn revert(repo: &RepoHandle, commit_oid: &str) -> GitResult<RevertResult> {
 
 /// Move HEAD's branch tip to `target_oid`. Caller picks the reset mode.
 pub fn reset_to(repo: &RepoHandle, target_oid: &str, mode: crate::ops::ResetKind) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let flag = match mode {
+            crate::ops::ResetKind::Soft => "--soft",
+            crate::ops::ResetKind::Mixed => "--mixed",
+            crate::ops::ResetKind::Hard => "--hard",
+        };
+        let out = std::process::Command::new("git")
+            .args(["reset", flag, target_oid])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Reset completed via Native Git CLI (git reset {flag} {target_oid})");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with(|r| {
         let target = r
             .revparse_single(target_oid)

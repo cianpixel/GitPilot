@@ -17,6 +17,13 @@ import {
   FolderPlus,
   Plus,
   Minus,
+  List,
+  FolderTree,
+  Search,
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -27,6 +34,75 @@ import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDial
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { t as tr } from "i18next";
+
+function compressPaths(paths: string[]): string[] {
+  if (paths.length <= 1) return paths;
+  return Array.from(new Set(paths));
+}
+
+/**
+ * Smart Folder Pathspec Resolution:
+ * Checks if a folder path (e.g. "images/items") has any overlapping files in OTHER sections.
+ * - If NO files under "images/items/" exist in other sections:
+ *   -> Safe to send single wildcard pathspec ["images/items/*"] for instant 2ms execution!
+ * - If files DO exist in other sections:
+ *   -> Fallback to sending exact `node.allPaths` to preserve strict section isolation!
+ */
+export function getSmartFolderPaths(
+  folderPath: string,
+  folderPaths: string[],
+  otherSectionsEntries: ipc.StatusEntry[]
+): string[] {
+  if (folderPaths.length <= 10) return folderPaths;
+
+  const prefix = folderPath.endsWith("/") ? folderPath : `${folderPath}/`;
+  const hasOverlapInOtherSections = otherSectionsEntries.some((e) =>
+    e.path.startsWith(prefix)
+  );
+
+  if (!hasOverlapInOtherSections) {
+    return [`${folderPath}/*`];
+  }
+  return folderPaths;
+}
+
+/**
+ * Smart Section Path Compression:
+ * Takes a list of file entries in a specific section (e.g. UNTRACKED or CHANGES).
+ * Groups files by top-level directory.
+ * For each directory:
+ * - If NO files under that directory exist in OTHER sections -> send "dir/*" !
+ * - If files DO exist in other sections -> send the explicit file paths for that dir!
+ */
+export function compressSectionPaths(
+  items: ipc.StatusEntry[],
+  otherSectionsEntries: ipc.StatusEntry[]
+): string[] {
+  if (items.length <= 10) return items.map((i) => i.path);
+
+  const dirToFiles = new Map<string, string[]>();
+  const rootFiles: string[] = [];
+
+  for (const item of items) {
+    const idx = item.path.indexOf("/");
+    if (idx !== -1) {
+      const topDir = item.path.slice(0, idx);
+      if (!dirToFiles.has(topDir)) dirToFiles.set(topDir, []);
+      dirToFiles.get(topDir)!.push(item.path);
+    } else {
+      rootFiles.push(item.path);
+    }
+  }
+
+  const result: string[] = [...rootFiles];
+
+  for (const [topDir, filePaths] of dirToFiles) {
+    const smart = getSmartFolderPaths(topDir, filePaths, otherSectionsEntries);
+    result.push(...smart);
+  }
+
+  return result;
+}
 
 interface Props {
   refreshKey: number;
@@ -69,7 +145,6 @@ export function ChangesPane({
   const repo = useRepoStore((s) => s.repos.find((r) => r.id === s.activeRepoId));
   const [status, setStatus] = useState<ipc.WorkingTreeStatus | null>(null);
   const [loading, setLoading] = useState(false);
-  const [busyPath, setBusyPath] = useState<string | null>(null);
   const [isGitRepo, setIsGitRepo] = useState(true);
   const [initting, setInitting] = useState(false);
   // Diff target — exposed to parent via `onDiffTargetChange` so the
@@ -102,6 +177,7 @@ export function ChangesPane({
   // when the user hits the Commit button. Mirrors IntelliJ/VSCode's
   // checkbox model: gone are the two-step staged→commit stages.
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [busyPaths, setBusyPaths] = useState<Set<string>>(() => new Set());
   // Currently focused file — passed up to the parent so DiffPane can
   // narrow its view to just this file.
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -318,83 +394,132 @@ export function ChangesPane({
 
   async function stageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
-    setBusyPath("__all__");
-    try {
-      await ipc.repos.stage(repo.path, paths);
-      await refresh();
-      notify.success(tr("toast.staged", "Staged {{count}} file", { count: paths.length }));
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-    } finally {
-      setBusyPath(null);
-    }
+    await handleStagePaths(paths);
+    notify.success(tr("toast.staged", "Staged {{count}} file", { count: paths.length }));
   }
 
   async function unstageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
-    setBusyPath("__all__");
-    try {
-      await ipc.repos.unstage(repo.path, paths);
-      await refresh();
-      notify.success(tr("toast.unstaged", "Unstaged {{count}} file", { count: paths.length }));
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-    } finally {
-      setBusyPath(null);
-    }
+    await handleUnstagePaths(paths);
+    notify.success(tr("toast.unstaged", "Unstaged {{count}} file", { count: paths.length }));
   }
 
   async function stageAll() {
     if (!repo || !status) return;
-    const paths = [
-      ...status.entries.filter((e) => e.status === "unstaged").map((e) => e.path),
-      ...status.entries.filter((e) => e.status === "untracked").map((e) => e.path),
-    ];
-    await stageMany(paths);
+    await handleStagePaths(["*"]);
   }
 
   async function unstageAll() {
     if (!repo || !status) return;
-    const paths = status.entries
-      .filter((e) => e.status === "staged")
-      .map((e) => e.path);
-    await unstageMany(paths);
+    await handleUnstagePaths(["*"]);
   }
   // Suppress unused warning — kept as escape hatch for future header actions.
+  void stageMany;
+  void unstageMany;
   void stageAll;
   void unstageAll;
 
   const stagedCount = status?.staged_count ?? 0;
   const totalChanges = status?.entries.length ?? 0;
   const checkedCount = checked.size;
-  // Both checks (files + subject) are now non-blocking — `doCommit`
-  // will warn the user via toast if either is missing. The button stays
-  // enabled so the user always has a clear affordance to commit.
-  // (stagedCount is kept for any future header action — see header below.)
 
   const handleStagePaths = async (paths: string[]) => {
     if (!repo || paths.length === 0) return;
+    const effectivePaths = compressPaths(paths);
+
+    console.group(`[GitPilot FE] 🚀 Stage Action (${paths.length} input paths)`);
+    console.log("Input paths:", paths);
+    console.log("Effective payload sent to Rust BE:", effectivePaths);
+
+    setBusyPaths((prev) => {
+      const next = new Set(prev);
+      if (effectivePaths[0] === "*") {
+        for (const e of [...grouped.unstaged, ...grouped.untracked]) next.add(e.path);
+      } else {
+        for (const p of effectivePaths) {
+          if (p.endsWith("/*")) {
+            const prefix = p.slice(0, -1);
+            for (const e of status?.entries ?? []) {
+              if (e.path.startsWith(prefix)) next.add(e.path);
+            }
+          } else {
+            next.add(p);
+          }
+        }
+      }
+      return next;
+    });
+
     try {
-      if (paths.length === 1) setBusyPath(paths[0]);
-      await ipc.repos.stage(repo.path, paths);
+      const tStart = performance.now();
+      await ipc.repos.stage(repo.path, effectivePaths);
+      const stageMs = Math.round(performance.now() - tStart);
+
+      const tRef = performance.now();
       await refresh();
+      const refreshMs = Math.round(performance.now() - tRef);
+
+      console.log(`[GitPilot FE] ✅ Stage IPC completed in ${stageMs}ms`);
+      console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
+      console.groupEnd();
+
+      notify.success(`⚡ Stage: ${stageMs}ms | Refresh: ${refreshMs}ms`);
     } catch (e) {
+      console.error("[GitPilot FE] ❌ Stage Error:", e);
+      console.groupEnd();
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
-      setBusyPath(null);
+      setBusyPaths(new Set());
     }
   };
 
   const handleUnstagePaths = async (paths: string[]) => {
     if (!repo || paths.length === 0) return;
+    const effectivePaths = compressPaths(paths);
+
+    console.group(`[GitPilot FE] 🚀 Unstage Action (${paths.length} input paths)`);
+    console.log("Input paths:", paths);
+    console.log("Effective payload sent to Rust BE:", effectivePaths);
+
+    setBusyPaths((prev) => {
+      const next = new Set(prev);
+      if (effectivePaths[0] === "*") {
+        for (const e of grouped.staged) next.add(e.path);
+      } else {
+        for (const p of effectivePaths) {
+          if (p.endsWith("/*")) {
+            const prefix = p.slice(0, -1);
+            for (const e of status?.entries ?? []) {
+              if (e.path.startsWith(prefix)) next.add(e.path);
+            }
+          } else {
+            next.add(p);
+          }
+        }
+      }
+      return next;
+    });
+
     try {
-      if (paths.length === 1) setBusyPath(paths[0]);
-      await ipc.repos.unstage(repo.path, paths);
+      const tStart = performance.now();
+      await ipc.repos.unstage(repo.path, effectivePaths);
+      const unstageMs = Math.round(performance.now() - tStart);
+
+      const tRef = performance.now();
       await refresh();
+      const refreshMs = Math.round(performance.now() - tRef);
+
+      console.log(`[GitPilot FE] ✅ Unstage IPC completed in ${unstageMs}ms`);
+      console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
+      console.groupEnd();
+
+      notify.success(`⚡ Unstage: ${unstageMs}ms | Refresh: ${refreshMs}ms`);
     } catch (e) {
+      console.error("[GitPilot FE] ❌ Unstage Error:", e);
+      console.groupEnd();
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
-      setBusyPath(null);
+      setBusyPaths(new Set());
     }
   };
 
@@ -534,11 +659,22 @@ export function ChangesPane({
     setCommitting(true);
     try {
       // Just-in-time stage: every checked file goes into the index for
-      // this commit. Files that were already staged but unchecked are
-      // LEFT STAGED (we don't touch the index for them — preserves any
-      // staging done elsewhere, e.g. from the terminal).
-      const toStage = Array.from(checked);
+      // this commit using smart path compression.
+      const totalEntries = status?.entries.length ?? 0;
+      const isAllSelected = checked.size > 0 && checked.size === totalEntries;
+      const checkedPaths = Array.from(checked);
+
+      let toStage: string[] = [];
+      if (isAllSelected) {
+        toStage = ["*"];
+      } else if (checkedPaths.length > 0) {
+        const checkedEntries = status?.entries.filter((e) => checked.has(e.path)) ?? [];
+        const otherEntries = status?.entries.filter((e) => !checked.has(e.path)) ?? [];
+        toStage = compressSectionPaths(checkedEntries, otherEntries);
+      }
+
       if (toStage.length > 0) {
+        console.log("[GitPilot FE] ⚡ Just-in-time Staging checked files before commit:", toStage);
         try {
           await ipc.repos.stage(repo.path, toStage);
         } catch (e) {
@@ -564,25 +700,41 @@ export function ChangesPane({
         return;
       }
 
+      console.group("[GitPilot FE] 🚀 Commit Action");
+      console.log("Author:", author.name, `<${author.email}>`);
+      console.log("Message:", fullMessage);
+
+      const tStart = performance.now();
       const sha = await ipc.repos.commit({
         repo_path: repo.path,
         message: fullMessage,
         author_name: author.name,
         author_email: author.email,
       });
+      const commitMs = Math.round(performance.now() - tStart);
+
       // Reset form.
       setSubject("");
       setBody("");
       setShowBody(false);
-      // Reload status (will show empty staged) and let parent know.
+
+      const tRef = performance.now();
       await refresh();
+      const refreshMs = Math.round(performance.now() - tRef);
+
+      console.log(`[GitPilot FE] ✅ Commit created ${sha.slice(0, 7)} in ${commitMs}ms`);
+      console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
+      console.groupEnd();
+
       onCommitted?.(sha);
       notify.success(
-        tr("toast.committed", "Committed {{sha}}", { sha: sha.slice(0, 7) }),
+        tr("toast.committed", "Committed {{sha}}", { sha: sha.slice(0, 7) }) + ` (⚡ ${commitMs}ms)`
       );
       // Focus back to subject for rapid follow-up commits.
       subjectRef.current?.focus();
     } catch (e) {
+      console.error("[GitPilot FE] ❌ Commit Error:", e);
+      console.groupEnd();
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
       setCommitting(false);
@@ -877,7 +1029,7 @@ export function ChangesPane({
           <div className="flex flex-1 min-h-0 flex-col">
             <FileList
               grouped={grouped}
-              busyPath={busyPath}
+              busyPaths={busyPaths}
               checked={checked}
               setChecked={setChecked}
               selectedFile={selectedFile}
@@ -896,9 +1048,322 @@ export function ChangesPane({
   );
 }
 
+interface CompactTreeNode {
+  id: string;
+  name: string;
+  path: string;
+  isFolder: boolean;
+  entry?: ipc.StatusEntry;
+  children: CompactTreeNode[];
+  allPaths: string[];
+}
+
+function buildCompactTree(entries: ipc.StatusEntry[]): CompactTreeNode[] {
+  if (entries.length === 0) return [];
+
+  interface RawNode {
+    name: string;
+    path: string;
+    isFolder: boolean;
+    entry?: ipc.StatusEntry;
+    childrenMap: Map<string, RawNode>;
+  }
+
+  const rootMap = new Map<string, RawNode>();
+
+  for (const entry of entries) {
+    const parts = entry.path.split(/[/\\]/);
+    let currentMap = rootMap;
+    let currentPath = "";
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const isFile = i === parts.length - 1;
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
+
+      let node = currentMap.get(part);
+      if (!node) {
+        node = {
+          name: part,
+          path: currentPath,
+          isFolder: !isFile,
+          entry: isFile ? entry : undefined,
+          childrenMap: new Map(),
+        };
+        currentMap.set(part, node);
+      }
+      if (!isFile) {
+        currentMap = node.childrenMap;
+      }
+    }
+  }
+
+  function convertAndCompact(rawNodes: RawNode[]): CompactTreeNode[] {
+    const result: CompactTreeNode[] = [];
+
+    for (const rawNode of rawNodes) {
+      let current = rawNode;
+      let compactedName = current.name;
+
+      while (current.isFolder && current.childrenMap.size === 1) {
+        const singleChild = Array.from(current.childrenMap.values())[0];
+        if (!singleChild.isFolder) break;
+        compactedName = `${compactedName}/${singleChild.name}`;
+        current = singleChild;
+      }
+
+      const children = convertAndCompact(Array.from(current.childrenMap.values()));
+      const allPaths: string[] = [];
+      if (current.entry) {
+        allPaths.push(current.entry.path);
+      }
+      for (const child of children) {
+        allPaths.push(...child.allPaths);
+      }
+
+      result.push({
+        id: current.path,
+        name: compactedName,
+        path: current.path,
+        isFolder: current.isFolder,
+        entry: current.entry,
+        children,
+        allPaths,
+      });
+    }
+
+    result.sort((a, b) => {
+      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return result;
+  }
+
+  return convertAndCompact(Array.from(rootMap.values()));
+}
+
+function TreeRow({
+  node,
+  depth = 0,
+  busyPaths,
+  checked,
+  selectedFile,
+  collapsedFolders,
+  onToggleFolder,
+  onToggleCheckPaths,
+  onSelectFile,
+  onStagePaths,
+  onUnstagePaths,
+  otherSectionsEntries,
+  t,
+}: {
+  node: CompactTreeNode;
+  depth?: number;
+  busyPaths: Set<string>;
+  checked: Set<string>;
+  selectedFile: string | null;
+  collapsedFolders: Record<string, boolean>;
+  onToggleFolder: (path: string) => void;
+  onToggleCheckPaths: (paths: string[], check: boolean) => void;
+  onSelectFile: (path: string | null) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
+  otherSectionsEntries?: ipc.StatusEntry[];
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
+  if (!node.isFolder && node.entry) {
+    return (
+      <Row
+        entry={node.entry}
+        busy={busyPaths.has(node.entry.path)}
+        checked={checked.has(node.entry.path)}
+        selected={selectedFile === node.entry.path}
+        onToggleCheck={(v) => onToggleCheckPaths([node.entry!.path], v)}
+        onSelect={() => onSelectFile(selectedFile === node.entry!.path ? null : node.entry!.path)}
+        onStage={onStagePaths ? () => onStagePaths([node.entry!.path]) : undefined}
+        onUnstage={onUnstagePaths ? () => onUnstagePaths([node.entry!.path]) : undefined}
+        indent={depth * 12}
+        showChevronPlaceholder={true}
+        hideDirPath={true}
+      />
+    );
+  }
+
+  const [childLimit, setChildLimit] = useState<number>(50);
+  const isCollapsed = Boolean(collapsedFolders[node.path]);
+  const allChecked = node.allPaths.length > 0 && node.allPaths.every((p) => checked.has(p));
+  const someChecked = node.allPaths.some((p) => checked.has(p));
+
+  const isFolderBusy = node.allPaths.some((p) => busyPaths.has(p));
+  const folderBusyCount = node.allPaths.filter((p) => busyPaths.has(p)).length;
+
+  const childrenToDisplay = node.children.slice(0, childLimit);
+  const hasMoreChildren = node.children.length > childLimit;
+
+  const targetPaths = getSmartFolderPaths(node.path, node.allPaths, otherSectionsEntries ?? []);
+
+  return (
+    <div className="flex flex-col">
+      <div
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        className="group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-xs hover:bg-accent/40 transition-colors"
+        onClick={() => onToggleFolder(node.path)}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFolder(node.path);
+          }}
+          className="flex size-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3 transition-transform", !isCollapsed && "rotate-90")} />
+        </button>
+
+        <div
+          role="checkbox"
+          aria-checked={allChecked ? true : someChecked ? "mixed" : false}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleCheckPaths(node.allPaths, !allChecked);
+          }}
+          className={cn(
+            "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+            allChecked
+              ? "border-primary bg-primary text-primary-foreground"
+              : someChecked
+                ? "border-primary/60 bg-primary/20 text-primary"
+                : "border-muted-foreground/40 hover:border-muted-foreground",
+          )}
+        >
+          {allChecked && <CheckCircle className="size-2.5" />}
+          {!allChecked && someChecked && <span className="size-1.5 rounded-sm bg-primary" />}
+        </div>
+
+        {isCollapsed ? (
+          <Folder className="size-3.5 text-amber-500/80 shrink-0" />
+        ) : (
+          <FolderOpen className="size-3.5 text-amber-500 shrink-0" />
+        )}
+        <span className="font-mono text-xs font-medium truncate flex-1 text-foreground/90">
+          {node.name}
+        </span>
+
+        {isFolderBusy ? (
+          <span className="flex items-center gap-1 text-[10px] text-primary font-mono bg-primary/15 px-1.5 py-0.5 rounded animate-pulse shrink-0">
+            <Loader2 className="size-2.5 animate-spin" />
+            {folderBusyCount}/{node.allPaths.length}
+          </span>
+        ) : (
+          <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1 rounded shrink-0">
+            {node.allPaths.length}
+          </span>
+        )}
+
+        {onUnstagePaths && (
+          <button
+            type="button"
+            disabled={isFolderBusy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnstagePaths(targetPaths);
+            }}
+            className="opacity-0 group-hover:opacity-100 flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+            title={t("actions.unstageAll", "Unstage folder")}
+          >
+            {isFolderBusy ? (
+              <Loader2 className="size-2.5 animate-spin text-primary" />
+            ) : (
+              <Minus className="size-2.5" />
+            )}
+          </button>
+        )}
+        {onStagePaths && (
+          <button
+            type="button"
+            disabled={isFolderBusy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStagePaths(targetPaths);
+            }}
+            className="opacity-0 group-hover:opacity-100 flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+            title={t("actions.stageAll", "Stage folder")}
+          >
+            {isFolderBusy ? (
+              <Loader2 className="size-2.5 animate-spin text-primary" />
+            ) : (
+              <Plus className="size-2.5" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {!isCollapsed && (
+        <div className="flex flex-col">
+          {childrenToDisplay.map((child) => (
+            <TreeRow
+              key={child.id}
+              node={child}
+              depth={depth + 1}
+              busyPaths={busyPaths}
+              checked={checked}
+              selectedFile={selectedFile}
+              collapsedFolders={collapsedFolders}
+              onToggleFolder={onToggleFolder}
+              onToggleCheckPaths={onToggleCheckPaths}
+              onSelectFile={onSelectFile}
+              onStagePaths={onStagePaths}
+              onUnstagePaths={onUnstagePaths}
+              otherSectionsEntries={otherSectionsEntries}
+              t={t}
+            />
+          ))}
+
+          {hasMoreChildren && (
+            <div
+              style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+              className="flex items-center justify-between py-1 pr-2 text-[10px] text-muted-foreground font-mono bg-muted/20 my-0.5 rounded"
+            >
+              <span>
+                {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
+                  count: childrenToDisplay.length,
+                  total: node.children.length,
+                })}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit((c) => c + 50);
+                  }}
+                  className="text-primary hover:underline font-medium"
+                >
+                  {t("changes.showMore", "Show {{count}} more...", { count: 50 })}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit(node.children.length);
+                  }}
+                  className="text-primary hover:underline font-medium"
+                >
+                  {t("changes.showAll", "Show all {{count}} files", { count: node.children.length })}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FileList({
   grouped,
-  busyPath,
+  busyPaths,
   checked,
   selectedFile,
   setChecked,
@@ -908,7 +1373,7 @@ function FileList({
   t,
 }: {
   grouped: Record<ipc.FileStatus, ipc.StatusEntry[]>;
-  busyPath: string | null;
+  busyPaths: Set<string>;
   checked: Set<string>;
   selectedFile: string | null;
   setChecked: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -917,9 +1382,6 @@ function FileList({
   onUnstagePaths?: (paths: string[]) => void;
   t: ReturnType<typeof useTranslation>["t"];
 }) {
-  // Render order: conflicted first (need attention), then staged (already
-  // staged but unchecked = user might still want to commit), then
-  // unstaged modifications, then untracked.
   const order: ipc.FileStatus[] = [
     "conflicted",
     "staged",
@@ -940,7 +1402,24 @@ function FileList({
     untracked: false,
   });
 
-  const allPaths = order.flatMap((k) => grouped[k].map((e) => e.path));
+  const [viewMode, setViewMode] = useState<"list" | "tree">(() => {
+    return (localStorage.getItem("gitpilot.changes.viewMode") as "list" | "tree") || "list";
+  });
+
+  const [filterQuery, setFilterQuery] = useState("");
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [limitCount, setLimitCount] = useState<number>(100);
+
+  const toggleViewMode = (mode: "list" | "tree") => {
+    setViewMode(mode);
+    localStorage.setItem("gitpilot.changes.viewMode", mode);
+  };
+
+  const allPaths = useMemo(
+    () => order.flatMap((k) => grouped[k].map((e) => e.path)),
+    [grouped],
+  );
+
   const allChecked =
     allPaths.length > 0 && allPaths.every((p) => checked.has(p));
 
@@ -961,7 +1440,7 @@ function FileList({
   };
 
   const toggleSection = (kind: ipc.FileStatus) => {
-    const paths = grouped[kind].map((e) => e.path);
+    const paths = filteredGrouped[kind].map((e) => e.path);
     if (paths.length === 0) return;
     const allInSection = paths.every((p) => checked.has(p));
     setChecked((prev) => {
@@ -975,9 +1454,57 @@ function FileList({
     });
   };
 
+  const toggleCheckPaths = (paths: string[], check: boolean) => {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const p of paths) {
+        if (check) next.add(p);
+        else next.delete(p);
+      }
+      return next;
+    });
+  };
+
+  // Quick Filter
+  const queryLower = filterQuery.trim().toLowerCase();
+  const filteredGrouped = useMemo(() => {
+    if (!queryLower) return grouped;
+    const result: Record<ipc.FileStatus, ipc.StatusEntry[]> = {
+      conflicted: [],
+      staged: [],
+      unstaged: [],
+      untracked: [],
+    };
+    for (const kind of order) {
+      result[kind] = grouped[kind].filter((entry) =>
+        entry.path.toLowerCase().includes(queryLower),
+      );
+    }
+    return result;
+  }, [grouped, queryLower]);
+
+  const totalFilteredCount = useMemo(
+    () => order.reduce((sum, kind) => sum + filteredGrouped[kind].length, 0),
+    [filteredGrouped],
+  );
+
+  const treesByKind = useMemo(() => {
+    if (viewMode !== "tree") return {} as Record<ipc.FileStatus, CompactTreeNode[]>;
+    const result: Record<ipc.FileStatus, CompactTreeNode[]> = {
+      conflicted: [],
+      staged: [],
+      unstaged: [],
+      untracked: [],
+    };
+    for (const kind of order) {
+      result[kind] = buildCompactTree(filteredGrouped[kind]);
+    }
+    return result;
+  }, [filteredGrouped, viewMode]);
+
   return (
     <div className="flex flex-1 min-h-0 flex-col gap-1">
-      {/* Master header + expand controls */}
+      {/* Master header + view mode controls */}
       <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between border-b border-border/40 bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-2">
           <button
@@ -997,11 +1524,42 @@ function FileList({
           >
             {allChecked && <CheckCircle className="size-3" />}
           </button>
-          <span className="tabular-nums">
+          <span className="tabular-nums font-mono text-xs">
             {checked.size} / {allPaths.length} {t("common.selected", "selected")}
           </span>
         </div>
+
         <div className="flex items-center gap-2">
+          {/* View mode toggle */}
+          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+            <button
+              onClick={() => toggleViewMode("list")}
+              className={cn(
+                "rounded px-1.5 py-0.5 transition-colors",
+                viewMode === "list"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title={t("changes.listView", "View as list")}
+            >
+              <List className="size-3.5" />
+            </button>
+            <button
+              onClick={() => toggleViewMode("tree")}
+              className={cn(
+                "rounded px-1.5 py-0.5 transition-colors",
+                viewMode === "tree"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title={t("changes.treeView", "View as tree")}
+            >
+              <FolderTree className="size-3.5" />
+            </button>
+          </div>
+
+          <span className="text-[10px] text-muted-foreground/40">•</span>
+
           <button
             onClick={() =>
               setCollapsed((p) =>
@@ -1026,14 +1584,53 @@ function FileList({
         </div>
       </div>
 
-      {/* One flat list, grouped by status with collapsible section per group */}
+      {/* Quick Search & Filter bar */}
+      <div className="px-2 pt-1">
+        <div className="relative flex items-center">
+          <Search className="absolute left-2.5 size-3 text-muted-foreground/60 pointer-events-none" />
+          <input
+            type="text"
+            value={filterQuery}
+            onChange={(e) => {
+              setFilterQuery(e.target.value);
+              setLimitCount(100);
+            }}
+            placeholder={t("changes.searchPlaceholder", "Search files (.tsx, src/)...")}
+            className="w-full rounded-md border border-input/60 bg-muted/20 pl-7 pr-7 py-1 font-mono text-xs outline-none ring-ring focus:ring-1 focus:bg-background transition-colors placeholder:text-muted-foreground/60"
+          />
+          {filterQuery && (
+            <button
+              onClick={() => setFilterQuery("")}
+              className="absolute right-2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+        {filterQuery && (
+          <div className="mt-1 text-[10px] text-muted-foreground font-mono px-1">
+            {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
+              count: totalFilteredCount,
+              total: allPaths.length,
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Grouped File List / Tree List */}
       <div className="flex-1 overflow-y-auto scrollbar-thin">
-        <ul className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5">
           {order.flatMap((kind) => {
-            const items = grouped[kind];
+            const items = filteredGrouped[kind];
             if (items.length === 0) return [];
             const allInSection = items.every((it) => checked.has(it.path));
             const someInSection = items.some((it) => checked.has(it.path));
+
+            const isSectionBusy = items.some((it) => busyPaths.has(it.path));
+            const sectionBusyCount = items.filter((it) => busyPaths.has(it.path)).length;
+
+            const displayedItems = totalFilteredCount > 200 ? items.slice(0, limitCount) : items;
+
             return [
               <div
                 key={`h-${kind}`}
@@ -1053,10 +1650,6 @@ function FileList({
                     )}
                   />
                 </button>
-                {/* Section pick-all checkbox.
-                  Conflicted files are read-only — checkbox is purely a
-                  visual indicator that they exist; user must resolve before
-                  committing anyway. */}
                 {kind === "conflicted" ? (
                   <span
                     className="flex size-3.5 shrink-0 items-center justify-center rounded border border-red-500/40 bg-red-500/10"
@@ -1068,8 +1661,7 @@ function FileList({
                   <div
                     role="checkbox"
                     aria-checked={allInSection ? true : someInSection ? "mixed" : false}
-                    aria-label={`${allInSection ? "Deselect" : "Select"
-                      } all in ${labels[kind]}`}
+                    aria-label={`${allInSection ? "Deselect" : "Select"} all in ${labels[kind]}`}
                     title={
                       allInSection
                         ? t("actions.deselectAll", "Deselect all")
@@ -1109,33 +1701,63 @@ function FileList({
                 >
                   {labels[kind]}
                 </span>
-                <span className="rounded bg-muted px-1 text-[10px] tabular-nums">
-                  {items.length}
-                </span>
+                {isSectionBusy ? (
+                  <span className="flex items-center gap-1 text-[10px] text-primary font-mono bg-primary/15 px-1.5 py-0.5 rounded animate-pulse shrink-0">
+                    <Loader2 className="size-2.5 animate-spin" />
+                    {sectionBusyCount}/{items.length}
+                  </span>
+                ) : (
+                  <span className="rounded bg-muted px-1 text-[10px] tabular-nums font-mono shrink-0">
+                    {items.length}
+                  </span>
+                )}
                 {kind === "staged" && onUnstagePaths && (
                   <button
                     type="button"
+                    disabled={isSectionBusy}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onUnstagePaths(items.map((i) => i.path));
+                      const isAllStaged = items.length === (grouped.staged?.length ?? 0);
+                      const otherEntries = order
+                        .filter((k) => k !== kind)
+                        .flatMap((k) => grouped[k] ?? []);
+                      onUnstagePaths(
+                        isAllStaged ? ["*"] : compressSectionPaths(items, otherEntries)
+                      );
                     }}
-                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
                     title={t("actions.unstageAll", "Unstage all in section")}
                   >
-                    <Minus className="size-2.5" />
+                    {isSectionBusy ? (
+                      <Loader2 className="size-2.5 animate-spin text-primary" />
+                    ) : (
+                      <Minus className="size-2.5" />
+                    )}
                   </button>
                 )}
                 {(kind === "unstaged" || kind === "untracked") && onStagePaths && (
                   <button
                     type="button"
+                    disabled={isSectionBusy}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onStagePaths(items.map((i) => i.path));
+                      const totalUnstagedInRepo = (grouped.unstaged?.length ?? 0) + (grouped.untracked?.length ?? 0);
+                      const isAllUnstagedInRepo = items.length === totalUnstagedInRepo;
+                      const otherEntries = order
+                        .filter((k) => k !== kind)
+                        .flatMap((k) => grouped[k] ?? []);
+                      onStagePaths(
+                        isAllUnstagedInRepo ? ["*"] : compressSectionPaths(items, otherEntries)
+                      );
                     }}
-                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
                     title={t("actions.stageAll", "Stage all in section")}
                   >
-                    <Plus className="size-2.5" />
+                    {isSectionBusy ? (
+                      <Loader2 className="size-2.5 animate-spin text-primary" />
+                    ) : (
+                      <Plus className="size-2.5" />
+                    )}
                   </button>
                 )}
               </div>,
@@ -1149,36 +1771,86 @@ function FileList({
                     transition={{ duration: 0.18, ease: "easeInOut" }}
                     className="overflow-hidden"
                   >
-                    {items.map((entry) => (
-                      <Row
-                        key={entry.path}
-                        entry={entry}
-                        busy={busyPath === entry.path}
-                        checked={checked.has(entry.path)}
-                        selected={selectedFile === entry.path}
-                        onToggleCheck={(v) => {
-                          setChecked((prev) => {
-                            const next = new Set(prev);
-                            if (v) next.add(entry.path);
-                            else next.delete(entry.path);
-                            return next;
-                          });
-                        }}
-                        onSelect={() =>
-                          onSelectFile(
-                            selectedFile === entry.path ? null : entry.path,
-                          )
-                        }
-                        onStage={() => onStagePaths?.([entry.path])}
-                        onUnstage={() => onUnstagePaths?.([entry.path])}
-                      />
-                    ))}
+                    {viewMode === "tree" ? (
+                      treesByKind[kind].map((node) => (
+                        <TreeRow
+                          key={node.id}
+                          node={node}
+                          depth={1}
+                          busyPaths={busyPaths}
+                          checked={checked}
+                          selectedFile={selectedFile}
+                          collapsedFolders={collapsedFolders}
+                          onToggleFolder={(path) =>
+                            setCollapsedFolders((p) => ({ ...p, [path]: !p[path] }))
+                          }
+                          onToggleCheckPaths={toggleCheckPaths}
+                          onSelectFile={onSelectFile}
+                          onStagePaths={onStagePaths}
+                          onUnstagePaths={onUnstagePaths}
+                          otherSectionsEntries={order
+                            .filter((k) => k !== kind)
+                            .flatMap((k) => grouped[k] ?? [])}
+                          t={t}
+                        />
+                      ))
+                    ) : (
+                      displayedItems.map((entry) => (
+                        <Row
+                          key={entry.path}
+                          entry={entry}
+                          busy={busyPaths.has(entry.path)}
+                          checked={checked.has(entry.path)}
+                          selected={selectedFile === entry.path}
+                          onToggleCheck={(v) => {
+                            setChecked((prev) => {
+                              const next = new Set(prev);
+                              if (v) next.add(entry.path);
+                              else next.delete(entry.path);
+                              return next;
+                            });
+                          }}
+                          onSelect={() =>
+                            onSelectFile(
+                              selectedFile === entry.path ? null : entry.path,
+                            )
+                          }
+                          onStage={() => onStagePaths?.([entry.path])}
+                          onUnstage={() => onUnstagePaths?.([entry.path])}
+                        />
+                      ))
+                    )}
+
+                    {viewMode === "list" && totalFilteredCount > 200 && limitCount < items.length && (
+                      <div className="flex items-center justify-between px-3 py-2 text-xs text-muted-foreground bg-muted/20 border-t my-1">
+                        <span>
+                          {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
+                            count: displayedItems.length,
+                            total: items.length,
+                          })}
+                        </span>
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => setLimitCount((c) => c + 100)}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            {t("changes.showMore", "Show {{count}} more...", { count: 100 })}
+                          </button>
+                          <button
+                            onClick={() => setLimitCount(items.length)}
+                            className="text-primary hover:underline font-medium"
+                          >
+                            {t("changes.showAll", "Show all {{count}} files", { count: items.length })}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>,
             ];
           })}
-        </ul>
+        </div>
       </div>
     </div>
   );
@@ -1193,6 +1865,9 @@ function Row({
   onSelect,
   onStage,
   onUnstage,
+  indent,
+  showChevronPlaceholder = false,
+  hideDirPath = false,
 }: {
   entry: ipc.StatusEntry;
   busy: boolean;
@@ -1202,6 +1877,9 @@ function Row({
   onSelect: () => void;
   onStage?: () => void;
   onUnstage?: () => void;
+  indent?: number;
+  showChevronPlaceholder?: boolean;
+  hideDirPath?: boolean;
 }) {
   const { t } = useTranslation();
   const Icon = STATUS_ICON[entry.status];
@@ -1215,8 +1893,10 @@ function Row({
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       onClick={onSelect}
+      style={{ paddingLeft: indent !== undefined ? `${indent + 8}px` : undefined }}
       className={cn(
-        "group flex cursor-pointer items-center gap-2 rounded-md py-1.5 pl-7 pr-2 text-sm transition-colors",
+        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors",
+        indent === undefined && "pl-[42px]",
         selected
           ? "bg-primary/15 ring-1 ring-primary/40"
           : checked
@@ -1224,6 +1904,11 @@ function Row({
             : "hover:bg-accent/40",
       )}
     >
+      {/* Chevron spacer to align checkboxes vertically with folder rows in Tree View */}
+      {showChevronPlaceholder && (
+        <span className="size-4 shrink-0" aria-hidden="true" />
+      )}
+
       {/* Checkbox — primary action */}
       <div
         role="checkbox"
@@ -1241,13 +1926,13 @@ function Row({
         }}
         tabIndex={0}
         className={cn(
-          "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+          "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
           checked
             ? "border-primary bg-primary text-primary-foreground"
             : "border-muted-foreground/40 hover:border-muted-foreground",
         )}
       >
-        {checked && <CheckCircle className="size-3" />}
+        {checked && <CheckCircle className="size-2.5" />}
       </div>
 
       {/* Status icon */}
@@ -1257,7 +1942,7 @@ function Row({
         <Icon className={cn("size-3.5 shrink-0", STATUS_COLOR[entry.status])} />
       )}
 
-      {/* File glyph + filename & directory path (VS Code style) */}
+      {/* File glyph + filename & directory path */}
       <FileGlyph path={entry.path} />
       <div
         className="flex flex-1 items-baseline gap-1.5 min-w-0 truncate text-xs"
@@ -1271,7 +1956,7 @@ function Row({
         >
           {fileName}
         </span>
-        {dirPath && (
+        {!hideDirPath && dirPath && (
           <span className="truncate font-mono text-[11px] text-muted-foreground/60 font-normal">
             {dirPath}
           </span>
@@ -1282,28 +1967,44 @@ function Row({
       {entry.status === "staged" && onUnstage && (
         <button
           type="button"
+          disabled={busy}
           onClick={(e) => {
             e.stopPropagation();
             onUnstage();
           }}
-          className="opacity-0 group-hover:opacity-100 flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all",
+            busy ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          )}
           title={t("actions.unstage", "Unstage file")}
         >
-          <Minus className="size-3" />
+          {busy ? (
+            <Loader2 className="size-3 animate-spin text-primary" />
+          ) : (
+            <Minus className="size-3" />
+          )}
         </button>
       )}
 
       {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
         <button
           type="button"
+          disabled={busy}
           onClick={(e) => {
             e.stopPropagation();
             onStage();
           }}
-          className="opacity-0 group-hover:opacity-100 flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+          className={cn(
+            "flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all",
+            busy ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          )}
           title={t("actions.stage", "Stage file")}
         >
-          <Plus className="size-3" />
+          {busy ? (
+            <Loader2 className="size-3 animate-spin text-primary" />
+          ) : (
+            <Plus className="size-3" />
+          )}
         </button>
       )}
 

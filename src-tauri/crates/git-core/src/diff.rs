@@ -102,7 +102,7 @@ pub fn diff(repo: &RepoHandle, target: DiffTarget) -> GitResult<Vec<FileDiff>> {
                 r.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?
             }
         };
-        collect_deltas(diff)
+        collect_deltas(diff, true)
     })
 }
 
@@ -114,58 +114,68 @@ pub fn diff_commit<'a>(
     r: &'a git2::Repository,
     commit: &git2::Commit<'a>,
 ) -> GitResult<Vec<FileDiff>> {
+    diff_commit_with_hunks(r, commit, true)
+}
+
+pub fn diff_commit_with_hunks<'a>(
+    r: &'a git2::Repository,
+    commit: &git2::Commit<'a>,
+    include_hunks: bool,
+) -> GitResult<Vec<FileDiff>> {
     let new_tree = commit.tree()?;
     let old_tree = match commit.parent(0).ok() {
         Some(p) => Some(p.tree()?),
         None => None,
     };
     let diff = r.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?;
-    collect_deltas(diff)
+    collect_deltas(diff, include_hunks)
 }
 
-fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
+fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDiff>> {
     use std::cell::RefCell;
     let out: RefCell<Vec<FileDiff>> = RefCell::new(Vec::new());
-    diff.foreach(
-        &mut |delta, _progress| {
-            let status = DiffStatus::from(delta.status());
-            let new_path_opt = delta
-                .new_file()
-                .path()
-                .map(|p| p.to_string_lossy().into_owned());
-            let old_path_opt = delta
-                .old_file()
-                .path()
-                .map(|p| p.to_string_lossy().into_owned());
 
-            let path = new_path_opt
-                .clone()
-                .filter(|p| !p.is_empty())
-                .or_else(|| old_path_opt.clone())
-                .unwrap_or_default();
+    let mut file_cb = |delta: git2::DiffDelta<'_>, _progress: f32| {
+        let status = DiffStatus::from(delta.status());
+        let new_path_opt = delta
+            .new_file()
+            .path()
+            .map(|p| p.to_string_lossy().into_owned());
+        let old_path_opt = delta
+            .old_file()
+            .path()
+            .map(|p| p.to_string_lossy().into_owned());
 
-            let fd = FileDiff {
-                path: path.clone(),
-                old_path: if old_path_opt != new_path_opt
-                    && old_path_opt.is_some()
-                    && new_path_opt.filter(|p| !p.is_empty()).is_some()
-                {
-                    old_path_opt
-                } else {
-                    None
-                },
-                status,
-                hunks: Vec::new(),
-            };
-            out.borrow_mut().push(fd);
-            true
-        },
-        None,
-        None,
-        Some(
-            &mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
+        let path = new_path_opt
+            .clone()
+            .filter(|p| !p.is_empty())
+            .or_else(|| old_path_opt.clone())
+            .unwrap_or_default();
+
+        let fd = FileDiff {
+            path: path.clone(),
+            old_path: if old_path_opt != new_path_opt
+                && old_path_opt.is_some()
+                && new_path_opt.filter(|p| !p.is_empty()).is_some()
+            {
+                old_path_opt
+            } else {
+                None
+            },
+            status,
+            hunks: Vec::new(),
+        };
+        out.borrow_mut().push(fd);
+        true
+    };
+
+    if include_hunks {
+        diff.foreach(
+            &mut file_cb,
+            None,
+            None,
+            Some(&mut |_delta, hunk: Option<git2::DiffHunk<'_>>, line: git2::DiffLine<'_>| {
                 let Some(hunk) = hunk else { return true };
-                // The file callback ran first, so the last entry is ours.
                 let mut out = out.borrow_mut();
                 if let Some(fd) = out.last_mut() {
                     let old_start = hunk.old_start();
@@ -173,10 +183,7 @@ fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
                     let old_lines = hunk.old_lines();
                     let new_lines = hunk.new_lines();
 
-                    // Lazily create a hunk when we hit the first line.
                     if fd.hunks.is_empty() || fd.hunks.last().unwrap().lines.is_empty() {
-                        // Only create a new hunk if we haven't just created one
-                        // for this exact hunk window.
                         let same_window = fd
                             .hunks
                             .last()
@@ -210,9 +217,11 @@ fn collect_deltas(diff: git2::Diff) -> GitResult<Vec<FileDiff>> {
                     });
                 }
                 true
-            },
-        ),
-    )?;
+            }),
+        )?;
+    } else {
+        diff.foreach(&mut file_cb, None, None, None)?;
+    }
 
     Ok(out.into_inner())
 }

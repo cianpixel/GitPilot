@@ -381,6 +381,11 @@ pub async fn push(
     .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
+#[tauri::command]
+pub async fn cancel_push() -> CommandResult<bool> {
+    Ok(gc::ops::cancel_active_push())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct FetchInput {
     pub repo_path: String,

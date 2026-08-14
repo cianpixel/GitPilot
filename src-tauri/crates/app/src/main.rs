@@ -71,6 +71,7 @@ fn main() {
             commands::repos::git_remove_remote,
             commands::repos::git_set_remote_url,
             commands::repos::push,
+            commands::repos::cancel_push,
             commands::repos::fetch,
             commands::repos::pull,
             commands::repos::reset,

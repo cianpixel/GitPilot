@@ -206,6 +206,14 @@ export default {
     expandAll: "Expand all",
     collapseAll: "Collapse all",
   },
+  changes: {
+    searchPlaceholder: "Search files (e.g. .tsx, src/)...",
+    listView: "View as list",
+    treeView: "View as tree",
+    showingFiltered: "Showing {{count}} of {{total}} files",
+    showMore: "Show {{count}} more files...",
+    showAll: "Show all {{count}} files",
+  },
   settings: {
     title: "Settings",
     appearance: {
@@ -235,6 +243,8 @@ export default {
   },
   toast: {
     repoAdded: "Repository added",
+    multipleReposAdded: "Added {{count}} repositories",
+    someReposFailed: "{{count}} folders could not be added (already added or invalid path)",
     repoCloned: "Repository cloned",
     repoRemoved: "Removed",
     refreshed: "Refreshed",

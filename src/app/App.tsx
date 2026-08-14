@@ -109,22 +109,57 @@ export default function App() {
     loadAccounts();
   }, [loadRepos, loadAccounts]);
 
-  // Listen for Tauri native file drop events
+  // Listen for Tauri native file drop events (supports multi-folder drag-and-drop)
   useEffect(() => {
     const unlisten = listen<{ paths: string[] }>("tauri://drag-drop", async (event) => {
       const { paths } = event.payload;
-      if (paths && paths.length > 0) {
+      if (!paths || paths.length === 0) return;
+
+      let addedCount = 0;
+      let errorCount = 0;
+      let lastError: unknown = null;
+
+      for (const p of paths) {
         try {
-          await ipc.repos.add(paths[0]!);
-          notify.success(t("toast.repoAdded", "Repository added"));
-          loadRepos();
+          await ipc.repos.add(p);
+          addedCount++;
         } catch (err) {
-          notify.error(notify.fromError(err));
+          errorCount++;
+          lastError = err;
+        }
+      }
+
+      if (addedCount > 0) {
+        if (addedCount === 1) {
+          notify.success(t("toast.repoAdded", "Repository added"));
+        } else {
+          notify.success(
+            t("toast.multipleReposAdded", "Added {{count}} repositories", {
+              count: addedCount,
+            }),
+          );
+        }
+        await loadRepos();
+      }
+
+      if (errorCount > 0) {
+        if (addedCount === 0) {
+          notify.error(notify.humanize(notify.fromError(lastError)));
+        } else {
+          notify.warning(
+            t(
+              "toast.someReposFailed",
+              "{{count}} folders could not be added (already added or invalid path)",
+              { count: errorCount },
+            ),
+          );
         }
       }
     });
-    return () => { unlisten.then((fn) => fn()); };
-  }, [loadRepos]);
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [loadRepos, t]);
 
   const activeRepo = repos.find((r) => r.id === activeRepoId);
 
@@ -191,10 +226,10 @@ export default function App() {
               <Upload className="size-12 text-primary" />
               <div>
                 <p className="text-lg font-semibold">
-                  {tr("drop.title", "Drop folder to add repository")}
+                  {tr("drop.title", "Drop folders to add repositories")}
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  {tr("drop.hint", "Release to add this folder as a Git repository")}
+                  {tr("drop.hint", "Release to add folder(s) as Git repositories")}
                 </p>
               </div>
             </div>

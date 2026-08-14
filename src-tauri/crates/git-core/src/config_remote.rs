@@ -55,16 +55,40 @@ pub fn set_identity(repo: &RepoHandle, name: Option<&str>, email: Option<&str>) 
         return Err(GitError::Invalid("user.email cannot be empty".into()));
     }
 
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        if let Some(v) = name_clean {
+            let _ = std::process::Command::new("git")
+                .args(["config", "--local", "user.name", v])
+                .current_dir(&workdir)
+                .output();
+        } else {
+            let _ = std::process::Command::new("git")
+                .args(["config", "--local", "--unset", "user.name"])
+                .current_dir(&workdir)
+                .output();
+        }
+        if let Some(v) = email_clean {
+            let _ = std::process::Command::new("git")
+                .args(["config", "--local", "user.email", v])
+                .current_dir(&workdir)
+                .output();
+        } else {
+            let _ = std::process::Command::new("git")
+                .args(["config", "--local", "--unset", "user.email"])
+                .current_dir(&workdir)
+                .output();
+        }
+        tracing::info!("[GitPilot BE] ✅ Identity configured via Native Git CLI");
+        return Ok(());
+    }
+
     repo.with(|r| {
         let mut cfg = r.config()?;
-        // Force repo-local level so we never touch the user's global git
-        // config. `open_level` returns a fresh Config rooted at .git/config.
         cfg = cfg.open_level(git2::ConfigLevel::Local)?;
 
         match name_clean {
             Some(v) => cfg.set_str("user.name", v)?,
             None => {
-                // Removing a non-existent key is fine.
                 let _ = cfg.remove("user.name");
             }
         }
@@ -107,8 +131,6 @@ pub fn list_remotes(repo: &RepoHandle) -> GitResult<Vec<RemoteInfo>> {
     })
 }
 
-/// Add a new remote. Fails with `GitError::Invalid` if the name already
-/// exists or is invalid.
 pub fn add_remote(repo: &RepoHandle, name: &str, url: &str) -> GitResult<()> {
     let name = name.trim();
     let url = url.trim();
@@ -118,20 +140,45 @@ pub fn add_remote(repo: &RepoHandle, name: &str, url: &str) -> GitResult<()> {
     if url.is_empty() {
         return Err(GitError::Invalid("remote url cannot be empty".into()));
     }
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["remote", "add", name, url])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Remote added via Native Git CLI: {name} -> {url}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with(|r| {
-        // libgit2 returns Invalid if name exists.
         r.remote(name, url)?;
         Ok(())
     })
 }
 
-/// Remove a remote by name. Idempotent: removing a non-existent remote is
-/// treated as success so the UI can safely retry.
 pub fn remove_remote(repo: &RepoHandle, name: &str) -> GitResult<()> {
     let name = name.trim();
     if name.is_empty() {
         return Err(GitError::Invalid("remote name cannot be empty".into()));
     }
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["remote", "remove", name])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Remote removed via Native Git CLI: {name}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with(|r| match r.find_remote(name) {
         Ok(_) => {
             r.remote_delete(name)?;
@@ -142,7 +189,6 @@ pub fn remove_remote(repo: &RepoHandle, name: &str) -> GitResult<()> {
     })
 }
 
-/// Update the URL (and optionally push URL) of an existing remote.
 pub fn set_remote_url(
     repo: &RepoHandle,
     name: &str,
@@ -154,13 +200,31 @@ pub fn set_remote_url(
     if name.is_empty() || url.is_empty() {
         return Err(GitError::Invalid("remote name and url required".into()));
     }
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["remote", "set-url", name, url])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                if let Some(p) = push_url.map(str::trim).filter(|s| !s.is_empty()) {
+                    let _ = std::process::Command::new("git")
+                        .args(["remote", "set-url", "--push", name, p])
+                        .current_dir(&workdir)
+                        .output();
+                }
+                tracing::info!("[GitPilot BE] ✅ Remote URL set via Native Git CLI: {name} -> {url}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with(|r| {
         r.remote_set_url(name, url)?;
         match push_url.map(str::trim).filter(|s| !s.is_empty()) {
             Some(p) => r.remote_set_pushurl(name, Some(p))?,
             None => {
-                // Clear any previously-set pushurl. The key may not exist,
-                // which is fine — libgit2 raises NotFound in that case.
                 if let Ok(remote) = r.find_remote(name) {
                     if remote.pushurl().is_some() {
                         r.remote_set_pushurl(name, None)?;

@@ -152,81 +152,207 @@ impl Credentials {
 // ----- Stage / Unstage -----
 
 pub fn stage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
-    repo.with(|r| {
-        let mut index = r.index()?;
-        let workdir = r.workdir();
-        for p in paths {
-            let rel_path = std::path::Path::new(p);
-            let exists = workdir.is_some_and(|w| {
-                let full = w.join(rel_path);
-                full.exists() || full.symlink_metadata().is_ok()
-            });
-            if exists {
-                index.add_path(rel_path)?;
-            } else {
-                match index.remove_path(rel_path) {
-                    Ok(_) => {}
-                    Err(e) if e.code() == git2::ErrorCode::NotFound => {}
-                    Err(e) => return Err(e.into()),
+    let start_time = std::time::Instant::now();
+    tracing::info!(
+        "[GitPilot BE] 🚀 Stage request: count={}, sample={:?}",
+        paths.len(),
+        if paths.len() > 5 { &paths[..5] } else { paths }
+    );
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
+            if let Ok(out) = std::process::Command::new("git")
+                .args(["add", "."])
+                .current_dir(&workdir)
+                .output()
+            {
+                if out.status.success() {
+                    tracing::info!("[GitPilot BE] ✅ Stage completed via Native Git CLI (git add .) in {:?}", start_time.elapsed());
+                    return Ok(());
+                }
+            }
+        } else if !paths.is_empty() {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("add").arg("--").current_dir(&workdir);
+            for p in paths {
+                cmd.arg(p);
+            }
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    tracing::info!("[GitPilot BE] ✅ Stage completed via Native Git CLI (git add -- <paths>) in {:?}", start_time.elapsed());
+                    return Ok(());
                 }
             }
         }
+    }
+
+    let res = repo.with(|r| {
+        let mut index = r.index()?;
+        if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
+            index.add_all(["*"], git2::IndexAddOption::DEFAULT, None)?;
+            index.write()?;
+            return Ok(());
+        }
+
+        let path_specs: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
+        index.add_all(&path_specs, git2::IndexAddOption::DEFAULT, None)?;
+        let _ = index.update_all(&path_specs, None);
         index.write()?;
         Ok(())
-    })
+    });
+
+    if res.is_ok() {
+        tracing::info!("[GitPilot BE] ✅ Stage completed via Libgit2 fallback in {:?}", start_time.elapsed());
+    }
+    res
 }
 
 pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
-    repo.with(|r| {
+    let start_time = std::time::Instant::now();
+    tracing::info!(
+        "[GitPilot BE] 🚀 Unstage request: count={}, sample={:?}",
+        paths.len(),
+        if paths.len() > 5 { &paths[..5] } else { paths }
+    );
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
+            if let Ok(out) = std::process::Command::new("git")
+                .args(["restore", "--staged", "."])
+                .current_dir(&workdir)
+                .output()
+            {
+                if out.status.success() {
+                    tracing::info!("[GitPilot BE] ✅ Unstage completed via Native Git CLI (git restore --staged .) in {:?}", start_time.elapsed());
+                    return Ok(());
+                }
+            }
+        } else if !paths.is_empty() {
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(["restore", "--staged", "--"]).current_dir(&workdir);
+            for p in paths {
+                cmd.arg(p);
+            }
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    tracing::info!("[GitPilot BE] ✅ Unstage completed via Native Git CLI (git restore --staged -- <paths>) in {:?}", start_time.elapsed());
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    let res = repo.with(|r| {
+        let mut index = r.index()?;
+        if paths.len() == 1 && (paths[0] == "*" || paths[0] == ".") {
+            match r.head() {
+                Ok(h) => {
+                    let commit = h.peel_to_commit()?;
+                    let tree = commit.tree()?;
+                    index.read_tree(&tree)?;
+                    index.write()?;
+                }
+                Err(e) if e.code() == git2::ErrorCode::UnbornBranch => {
+                    index.clear()?;
+                    index.write()?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            return Ok(());
+        }
+
         let head_commit = match r.head() {
             Ok(h) => Some(h.peel_to_commit()?),
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
             Err(e) => return Err(e.into()),
         };
         let head_obj = head_commit.as_ref().map(|c| c.as_object());
-        for p in paths {
-            let path = std::path::Path::new(p);
-            r.reset_default(head_obj, [path])?;
-        }
+        let path_specs: Vec<&std::path::Path> = paths.iter().map(std::path::Path::new).collect();
+        r.reset_default(head_obj, path_specs)?;
         Ok(())
-    })
+    });
+
+    if res.is_ok() {
+        tracing::info!("[GitPilot BE] ✅ Unstage completed via Libgit2 fallback in {:?}", start_time.elapsed());
+    }
+    res
 }
 
 // ----- Commit -----
 
 pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {
-    repo.with(|r| {
+    let start_time = std::time::Instant::now();
+    tracing::info!(
+        "[GitPilot BE] 🚀 Commit requested: stage_all={}, amend={}",
+        opts.stage_all,
+        opts.amend
+    );
+
+    if opts.stage_all {
+        let _ = stage(repo, &["*".to_string()]);
+    }
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let author_str = format!("{} <{}>", opts.author_name, opts.author_email);
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("commit")
+            .arg("-m")
+            .arg(&opts.message)
+            .arg("--author")
+            .arg(&author_str);
+        if opts.amend {
+            cmd.arg("--amend");
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                if let Ok(Some(head_sha)) = repo.with(|r| {
+                    Ok(r.head()
+                        .ok()
+                        .and_then(|h| h.peel_to_commit().ok())
+                        .map(|c| c.id().to_string()))
+                }) {
+                    tracing::info!(
+                        "[GitPilot BE] ✅ Commit created via Native Git CLI: sha={} in {:?}",
+                        head_sha,
+                        start_time.elapsed()
+                    );
+                    return Ok(head_sha);
+                }
+            }
+        }
+    }
+
+    let res = repo.with(|r| {
         let sig = git2::Signature::now(&opts.author_name, &opts.author_email)
             .map_err(|e| GitError::Invalid(format!("signature: {e}")))?;
 
         let mut index = r.index()?;
-        if opts.stage_all {
-            index.add_all(["*"], git2::IndexAddOption::DEFAULT, None)?;
-            index.write()?;
-        }
-
         let tree_oid = index.write_tree()?;
         let tree = r.find_tree(tree_oid)?;
 
-        let parents: Vec<git2::Commit<'_>> = if opts.amend {
-            r.head()
-                .ok()
-                .and_then(|h| h.peel_to_commit().ok())
-                .map(|c| vec![c])
-                .unwrap_or_default()
-        } else {
-            r.head()
-                .ok()
-                .and_then(|h| h.peel_to_commit().ok())
-                .map(|c| vec![c])
-                .unwrap_or_default()
-        };
+        let parents: Vec<git2::Commit<'_>> = r
+            .head()
+            .ok()
+            .and_then(|h| h.peel_to_commit().ok())
+            .map(|c| vec![c])
+            .unwrap_or_default();
 
         let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
 
         let oid = r.commit(Some("HEAD"), &sig, &sig, &opts.message, &tree, &parent_refs)?;
         Ok(oid.to_string())
-    })
+    });
+
+    if let Ok(ref sha) = res {
+        tracing::info!(
+            "[GitPilot BE] ✅ Commit created via Libgit2 fallback: sha={} in {:?}",
+            sha,
+            start_time.elapsed()
+        );
+    }
+    res
 }
 
 // ----- Push -----
@@ -251,15 +377,141 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
     push_with_progress(repo, opts, creds, |_current, _total, _bytes| {})
 }
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static ACTIVE_PUSH_PID: AtomicU32 = AtomicU32::new(0);
+
+pub fn cancel_active_push() -> bool {
+    let pid = ACTIVE_PUSH_PID.swap(0, Ordering::SeqCst);
+    if pid != 0 {
+        tracing::info!("[GitPilot BE] 🛑 Cancelling active push process PID: {}", pid);
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &pid.to_string()])
+                .output();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .output();
+        }
+        return true;
+    }
+    false
+}
+
 pub fn push_with_progress<F>(
     repo: &RepoHandle,
     opts: PushOpts,
     creds: &Credentials,
-    on_progress: F,
+    mut on_progress: F,
 ) -> GitResult<PushResult>
 where
     F: FnMut(usize, usize, usize) + Send + 'static,
 {
+    let start_time = std::time::Instant::now();
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+
+        if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
+            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
+                if url.starts_with("https://") {
+                    let base_domain = &url["https://".len()..];
+                    let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
+                    let clean_domain = if let Some(idx) = domain_only.find('@') {
+                        &domain_only[idx + 1..]
+                    } else {
+                        domain_only
+                    };
+                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    cmd.arg("-c").arg(instead_of);
+                }
+            }
+        }
+
+        cmd.arg("push").arg(&opts.remote);
+
+        let refspec = if opts.branch.starts_with("refs/") {
+            opts.branch.clone()
+        } else if opts.force {
+            format!("+refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+        } else {
+            format!("refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
+        };
+        cmd.arg(&refspec);
+        cmd.arg("--progress");
+
+        let has_upstream = repo.with(|r| Ok(r.find_branch(&opts.branch, git2::BranchType::Local).ok().and_then(|b| b.upstream().ok()).is_some())).unwrap_or(false);
+        if opts.set_upstream || !has_upstream {
+            cmd.arg("-u");
+        }
+        cmd.current_dir(&workdir);
+        cmd.stderr(std::process::Stdio::piped());
+
+        if let Ok(mut child) = cmd.spawn() {
+            let pid = child.id();
+            ACTIVE_PUSH_PID.store(pid, Ordering::SeqCst);
+
+            if let Some(stderr) = child.stderr.take() {
+                use std::io::BufRead;
+                let mut reader = std::io::BufReader::new(stderr);
+                let mut buf = Vec::new();
+                while let Ok(n) = reader.read_until(b'\r', &mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let line = String::from_utf8_lossy(&buf);
+                    if let Some(open) = line.find('(') {
+                        if let Some(slash) = line[open..].find('/') {
+                            if let Some(close) = line[open + slash..].find(')') {
+                                let curr_str = line[open + 1..open + slash].trim();
+                                let tot_str = line[open + slash + 1..open + slash + close].trim();
+                                if let (Ok(c), Ok(t)) = (curr_str.parse::<usize>(), tot_str.parse::<usize>()) {
+                                    if t > 0 {
+                                        on_progress(c, t, 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    buf.clear();
+                }
+            }
+
+            let out = child.wait_with_output();
+            ACTIVE_PUSH_PID.store(0, Ordering::SeqCst);
+
+            if let Ok(out) = out {
+                if out.status.success() {
+                    let local_oid = repo.with(|r| Ok(r.refname_to_id(&format!("refs/heads/{}", opts.branch)).ok().map(|o| o.to_string()))).unwrap_or(None);
+                    tracing::info!(
+                        "[GitPilot BE] ✅ Push completed via Native Git CLI (git push {} {}) in {:?}",
+                        opts.remote,
+                        refspec,
+                        start_time.elapsed()
+                    );
+                    return Ok(PushResult {
+                        updated_refs: vec![UpdatedRef {
+                            ref_name: format!("refs/heads/{}", opts.branch),
+                            local_oid,
+                            remote_oid: None,
+                            rejection: None,
+                        }],
+                    });
+                } else {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    if stderr.contains("killed") || stderr.contains("terminated") || !out.status.success() {
+                        tracing::warn!("[GitPilot BE] 🛑 Push process was cancelled or failed: {stderr}");
+                    }
+                }
+            }
+        }
+    }
+
     repo.with(|r| {
         tracing::info!(
             "Starting push: remote={}, branch={}, force={}, set_upstream={}",
@@ -527,6 +779,66 @@ pub struct RefUpdate {
 }
 
 pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResult<FetchResult> {
+    let start_time = std::time::Instant::now();
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+
+        if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
+            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
+                if url.starts_with("https://") {
+                    let base_domain = &url["https://".len()..];
+                    let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
+                    let clean_domain = if let Some(idx) = domain_only.find('@') {
+                        &domain_only[idx + 1..]
+                    } else {
+                        domain_only
+                    };
+                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    cmd.arg("-c").arg(instead_of);
+                }
+            }
+        }
+
+        cmd.arg("fetch").arg(&opts.remote);
+        if opts.prune {
+            cmd.arg("--prune");
+        }
+        if let Some(ref r) = opts.refspec {
+            cmd.arg(r);
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let messages: Vec<String> = stderr
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+
+                tracing::info!(
+                    "[GitPilot BE] ✅ Fetch completed via Native Git CLI (git fetch {}) in {:?}",
+                    opts.remote,
+                    start_time.elapsed()
+                );
+
+                return Ok(FetchResult {
+                    ref_updates: Vec::new(),
+                    progress: FetchProgress {
+                        total_objects: None,
+                        indexed_objects: 0,
+                        received_objects: 0,
+                        total_deltas: None,
+                        messages,
+                    },
+                });
+            }
+        }
+    }
+
     repo.with(|r| {
         let mut remote = r
             .find_remote(&opts.remote)
@@ -637,6 +949,54 @@ pub struct PullResult {
 }
 
 pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitResult<PullResult> {
+    let start_time = std::time::Instant::now();
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+
+        if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
+            if let Ok(Some(url)) = repo.with(|r| Ok(r.find_remote(&opts.remote).ok().and_then(|rem| rem.url().map(|s| s.to_string())))) {
+                if url.starts_with("https://") {
+                    let base_domain = &url["https://".len()..];
+                    let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
+                    let clean_domain = if let Some(idx) = domain_only.find('@') {
+                        &domain_only[idx + 1..]
+                    } else {
+                        domain_only
+                    };
+                    let instead_of = format!("url.https://{}:{}@{}/.insteadOf=https://{}/", u, p, clean_domain, clean_domain);
+                    cmd.arg("-c").arg(instead_of);
+                }
+            }
+        }
+
+        cmd.args(["pull", &opts.remote, &opts.branch]);
+        if opts.fast_forward {
+            cmd.arg("--ff-only");
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let summary = stdout.lines().next().unwrap_or("Pull completed").to_string();
+
+                tracing::info!(
+                    "[GitPilot BE] ✅ Pull completed via Native Git CLI (git pull {} {}) in {:?}",
+                    opts.remote,
+                    opts.branch,
+                    start_time.elapsed()
+                );
+
+                return Ok(PullResult {
+                    ff: summary.contains("Fast-forward"),
+                    summary,
+                });
+            }
+        }
+    }
+
     repo.with(|r| {
         let mut remote = r.find_remote(&opts.remote)?;
 
@@ -841,6 +1201,30 @@ pub struct StashEntry {
 }
 
 pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option<StashEntry>> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["stash", "push"]);
+        if let Some(ref m) = opts.message {
+            cmd.args(["-m", m]);
+        }
+        if opts.include_tracked {
+            cmd.arg("-u");
+        }
+        if opts.keep_index {
+            cmd.arg("--keep-index");
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                if let Ok(stashes) = stash_list(repo) {
+                    tracing::info!("[GitPilot BE] ✅ Stash saved via Native Git CLI");
+                    return Ok(stashes.into_iter().next());
+                }
+            }
+        }
+    }
+
     repo.with_mut(|r| {
         let sig = r
             .signature()
@@ -859,7 +1243,6 @@ pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option
             .stash_save2(&sig, opts.message.as_deref(), Some(flags))
             .map_err(GitError::Git2)?;
 
-        // A return of `Oid::zero()` (all zeros) signals "nothing to stash".
         if oid.is_zero() {
             return Ok(None);
         }
@@ -874,8 +1257,6 @@ pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option
 }
 
 pub fn stash_list(repo: &RepoHandle) -> GitResult<Vec<StashEntry>> {
-    // Collect stash commit OIDs first, then build entries from the
-    // immutable view (find_commit takes &self).
     let oids: Vec<(usize, git2::Oid)> = repo.with_mut(|r| {
         let mut oids = Vec::new();
         r.stash_foreach(|idx, _msg, oid| {
@@ -902,10 +1283,38 @@ pub fn stash_list(repo: &RepoHandle) -> GitResult<Vec<StashEntry>> {
 }
 
 pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let stash_ref = format!("stash@{{{index}}}");
+        let out = std::process::Command::new("git")
+            .args(["stash", "drop", &stash_ref])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Stash dropped via Native Git CLI: {stash_ref}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with_mut(|r| r.stash_drop(index).map_err(GitError::Git2))
 }
 
 pub fn stash_pop(repo: &RepoHandle, index: usize) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let stash_ref = format!("stash@{{{index}}}");
+        let out = std::process::Command::new("git")
+            .args(["stash", "pop", &stash_ref])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Stash popped via Native Git CLI: {stash_ref}");
+                return Ok(());
+            }
+        }
+    }
+
     repo.with_mut(|r| r.stash_pop(index, None).map_err(GitError::Git2))
 }
 
@@ -1065,5 +1474,22 @@ mod tests {
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].path, "to_delete.txt");
         assert_eq!(diffs[0].status, DiffStatus::Deleted);
+    }
+
+    #[test]
+    fn test_stage_untracked_files() {
+        let dir = TempDir::new().unwrap();
+        let repo_path = dir.path();
+        let _git_repo = git2::Repository::init(repo_path).unwrap();
+        let handle = RepoHandle::open(repo_path).unwrap();
+
+        std::fs::write(repo_path.join("file1.txt"), "hello").unwrap();
+        std::fs::write(repo_path.join("file2.txt"), "world").unwrap();
+
+        stage(&handle, &["*".to_string()]).unwrap();
+
+        let status = crate::status::scan(&handle).unwrap();
+        assert_eq!(status.staged_count, 2);
+        assert_eq!(status.untracked_count, 0);
     }
 }

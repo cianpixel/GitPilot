@@ -15,6 +15,7 @@ import {
   ArrowUp,
   ArrowDown,
   Rocket,
+  X,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -27,19 +28,12 @@ import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
 import { notify } from "@/lib/toast";
 import { humanize as humanizeError } from "@/lib/humanize";
 import { t as tr } from "i18next";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 interface Props {
   refreshKey: number;
   onRefresh?: () => void;
   isRepoReady?: boolean;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
@@ -62,6 +56,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [branchList, setBranchList] = useState<ipc.BranchSummary[]>([]);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [opBusy, setOpBusy] = useState<string | null>(null);
+  const isPushingStore = useRepoStore((s) => s.isPushing);
+  const setIsPushingStore = useRepoStore((s) => s.setIsPushing);
+  const isPushActive = opBusy === "push" || isPushingStore;
   const [stashMenuOpen, setStashMenuOpen] = useState(false);
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
   const [stashList, setStashList] = useState<ipc.StashEntry[]>([]);
@@ -150,7 +147,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
       notify.error(tr("toolbar.noBranch", "No branch to push"));
       return;
     }
-    const hasUpstream = Boolean(branch.upstream || remotes.length > 0);
+    const hasUpstream = Boolean(branch.upstream);
     const hasUnpushedCommits = branch.ahead > 0 || branch.unpushed > 0;
     if (hasUpstream && !hasUnpushedCommits && !force) {
       notify.info(
@@ -163,6 +160,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     }
     const remote = getDefaultRemote();
     setOpBusy("push");
+    setIsPushingStore(true);
     try {
       await notify.promise(
         ipc.remote.push({
@@ -173,10 +171,10 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           account_id: currentAccount?.id ?? null,
         }),
         {
-          loading: tr("toolbar.pushing", "Pushing…"),
-          success: tr("toolbar.pushed", "Pushed to {{remote}}", { remote }),
+          loading: tr("toolbar.pushing", { defaultValue: "Pushing…" }),
+          success: tr("toolbar.pushed", { defaultValue: "Pushed to {{remote}}", remote }).replace("{{remote}}", remote),
           error: (err) =>
-            `${tr("toolbar.pushFailed", "Push failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+            `${tr("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${humanizeRemoteError(notify.fromError(err))}`,
         },
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
@@ -198,6 +196,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
       // already toasted
     } finally {
       setOpBusy(null);
+      setIsPushingStore(false);
     }
   }
 
@@ -440,19 +439,33 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           className={cn(
             "inline-flex items-center gap-1 rounded-l px-1.5 py-0.5 transition-colors",
             "hover:bg-muted",
-            busy && "opacity-50"
+            busy && !isPushActive && "opacity-50"
           )}
-          onClick={() => doPush(false)}
-          disabled={busy}
-          title={tr("toolbar.push", "Push")}
+          onClick={() => {
+            if (isPushActive) {
+              ipc.remote.cancelPush().catch(() => {});
+              setIsPushingStore(false);
+              setOpBusy(null);
+              notify.warning(tr("toolbar.pushCancelled", "Push cancelled"));
+            } else {
+              doPush(false);
+            }
+          }}
+          disabled={busy && !isPushActive}
+          title={isPushActive ? tr("toolbar.cancelPush", "Cancel Push") : tr("toolbar.push", "Push")}
         >
-          {opBusy === "push" ? (
-            <Loader2 className="size-3.5 animate-spin" />
+          {isPushActive ? (
+            <span className="flex items-center gap-1 text-red-500 font-medium">
+              <Loader2 className="size-3.5 animate-spin" />
+              <X className="size-3 hover:scale-125 transition-transform" />
+            </span>
           ) : (
             <Upload className="size-3.5" />
           )}
-          <span className="hidden sm:inline">{tr("toolbar.push", "Push")}</span>
-          {(branch.unpushed > 0 || branch.ahead > 0) && (
+          <span className="hidden sm:inline">
+            {isPushActive ? tr("common.cancel", "Cancel") : tr("toolbar.push", "Push")}
+          </span>
+          {!isPushActive && (branch.unpushed > 0 || branch.ahead > 0) && (
             <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
               <ArrowUp className="size-3" />
               {branch.unpushed > 0 ? branch.unpushed : branch.ahead}

@@ -66,6 +66,83 @@ pub struct WorkingTreeStatus {
 }
 
 pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
+    let start_time = std::time::Instant::now();
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let output = std::process::Command::new("git")
+            .args(["status", "--porcelain=v1", "-uall"])
+            .current_dir(&workdir)
+            .output();
+
+        if let Ok(out) = output {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let mut entries = Vec::new();
+                let mut staged = 0;
+                let mut unstaged = 0;
+                let mut untracked = 0;
+
+                for line in stdout.lines() {
+                    if line.len() < 4 {
+                        continue;
+                    }
+                    let index_char = line.chars().next().unwrap_or(' ');
+                    let wt_char = line.chars().nth(1).unwrap_or(' ');
+                    let rest = line[3..].trim();
+
+                    let path = if rest.contains(" -> ") {
+                        rest.split(" -> ").nth(1).unwrap_or(rest).to_string()
+                    } else {
+                        rest.trim_matches('"').to_string()
+                    };
+
+                    if index_char == 'U' || wt_char == 'U' {
+                        staged += 1;
+                        unstaged += 1;
+                        entries.push(StatusEntry {
+                            path,
+                            status: FileStatus::Conflicted,
+                        });
+                    } else if index_char == '?' && wt_char == '?' {
+                        untracked += 1;
+                        entries.push(StatusEntry {
+                            path,
+                            status: FileStatus::Untracked,
+                        });
+                    } else {
+                        if index_char != ' ' && index_char != '?' {
+                            staged += 1;
+                            entries.push(StatusEntry {
+                                path: path.clone(),
+                                status: FileStatus::Staged,
+                            });
+                        }
+                        if wt_char != ' ' && wt_char != '?' {
+                            unstaged += 1;
+                            entries.push(StatusEntry {
+                                path,
+                                status: FileStatus::Unstaged,
+                            });
+                        }
+                    }
+                }
+
+                tracing::info!(
+                    "[GitPilot BE] ✅ Status scan completed via Native Git CLI (git status): {} entries in {:?}",
+                    entries.len(),
+                    start_time.elapsed()
+                );
+
+                return Ok(WorkingTreeStatus {
+                    entries,
+                    staged_count: staged,
+                    unstaged_count: unstaged,
+                    untracked_count: untracked,
+                });
+            }
+        }
+    }
+
     repo.with(|r| {
         let mut opts = git2::StatusOptions::new();
         opts.include_untracked(true)
@@ -96,6 +173,12 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
             }
             entries.push(StatusEntry { path, status });
         }
+
+        tracing::info!(
+            "[GitPilot BE] ✅ Status scan completed via Libgit2 fallback: {} entries in {:?}",
+            entries.len(),
+            start_time.elapsed()
+        );
 
         Ok(WorkingTreeStatus {
             entries,

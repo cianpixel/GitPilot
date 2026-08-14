@@ -336,6 +336,7 @@ export const remote = {
     /** Account id to use for HTTPS auth (e.g. GitHub PAT). */
     account_id?: string | null;
   }) => tauriInvoke<PushResult>("push", { input }),
+  cancelPush: () => tauriInvoke<boolean>("cancel_push"),
   fetch: (input: {
     repo_path: string;
     remote: string;

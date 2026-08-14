@@ -21,6 +21,7 @@ import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityManagerDialog } from "@/features/identities/GitIdentityManagerDialog";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { confirmAction } from "@/lib/confirm";
 
 interface Props {
   open: boolean;
@@ -256,12 +257,15 @@ export function RepoManageDialog({
 
   async function deleteRemote(name: string) {
     if (!repoPath) return;
-    const ok = confirm(
-      t(
-        "repoManage.confirmRemoveRemote",
-        `Remove remote "${name}"? This only removes it from this repo.`,
-      ),
-    );
+    const ok = await confirmAction({
+      title: t("repoManage.removeRemoteTitle", "Remove Remote"),
+      description: t("repoManage.confirmRemoveRemote", {
+        defaultValue: `Remove remote "${name}"? This only removes it from this repo.`,
+        name,
+      }).replace("{{name}}", name),
+      confirmText: t("common.remove", "Remove"),
+      variant: "danger",
+    });
     if (!ok) return;
     try {
       await ipc.git.removeRemote(repoPath, name);

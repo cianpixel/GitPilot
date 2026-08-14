@@ -4,6 +4,8 @@ import * as ipc from "@/lib/ipc";
 interface RepoState {
   repos: ipc.RepoRecord[];
   activeRepoId: string | null;
+  isPushing: boolean;
+  setIsPushing: (pushing: boolean) => void;
   loadRepos: () => Promise<void>;
   addRepo: (path: string) => Promise<ipc.RepoRecord>;
   removeRepo: (id: string) => Promise<void>;
@@ -14,6 +16,8 @@ interface RepoState {
 export const useRepoStore = create<RepoState>((set, get) => ({
   repos: [],
   activeRepoId: null,
+  isPushing: false,
+  setIsPushing: (pushing) => set({ isPushing: pushing }),
   async loadRepos() {
     const repos = await ipc.repos.list();
     const savedOrderStr = localStorage.getItem("gitpilot.repos.order");

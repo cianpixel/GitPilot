@@ -100,16 +100,27 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
                             None => (0, 0),
                         }
                     }
-                    Err(_) => (0, 0),
+                    Err(_) => {
+                        // Remote branch does not exist yet. Count all local commits on HEAD.
+                        let mut count = 0u32;
+                        if let Ok(mut walk) = r.revwalk() {
+                            if walk.push(local).is_ok() {
+                                count = walk.count() as u32;
+                            }
+                        }
+                        (if count > 0 { count } else { 1 }, 0)
+                    }
                 }
             }
             _ => (0, 0),
         };
 
+        let final_ahead = if ahead == 0 && upstream.is_none() { unpushed } else { ahead };
+
         Ok(BranchInfo {
             name,
             upstream,
-            ahead,
+            ahead: final_ahead,
             behind,
             unpushed,
             unpulled,
@@ -212,21 +223,52 @@ pub struct BranchMutationResult {
 }
 
 pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMutationResult> {
-    repo.with_mut(|r| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(GitError::Invalid("branch name cannot be empty".into()));
-        }
-        if name.contains(' ')
-            || name.contains('~')
-            || name.contains('^')
-            || name.starts_with('/')
-            || name.ends_with('/')
-            || name.contains("..")
-        {
-            return Err(GitError::Invalid(format!("invalid branch name: '{name}'")));
-        }
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(GitError::Invalid("branch name cannot be empty".into()));
+    }
+    if name.contains(' ')
+        || name.contains('~')
+        || name.contains('^')
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.contains("..")
+    {
+        return Err(GitError::Invalid(format!("invalid branch name: '{name}'")));
+    }
 
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("branch").arg(name);
+        if let Some(ref sp) = input.start_point {
+            cmd.arg(sp);
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                if let Some(ref upstream) = input.set_upstream {
+                    let _ = std::process::Command::new("git")
+                        .args(["branch", "--set-upstream-to", upstream, name])
+                        .current_dir(&workdir)
+                        .output();
+                }
+                if let Ok(Some(oid)) = repo.with(|r| {
+                    Ok(r.find_branch(name, BranchType::Local)
+                        .ok()
+                        .and_then(|b| b.get().target().map(|t| t.to_string())))
+                }) {
+                    tracing::info!("[GitPilot BE] ✅ Branch created via Native Git CLI: {name}");
+                    return Ok(BranchMutationResult {
+                        name: name.to_string(),
+                        oid,
+                    });
+                }
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
         let commit = if let Some(ref sp) = input.start_point {
             r.revparse_single(sp)?.peel_to_commit()?
         } else {
@@ -254,12 +296,25 @@ pub struct DeleteBranchInput {
 }
 
 pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<()> {
-    repo.with_mut(|r| {
-        let name = input.name.trim();
-        if name.is_empty() {
-            return Err(GitError::Invalid("branch name required".into()));
-        }
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(GitError::Invalid("branch name required".into()));
+    }
 
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["branch", "-D", name])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Branch deleted via Native Git CLI: {name}");
+                return Ok(());
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
         let head_name: Option<String> = r
             .head()
             .ok()
@@ -284,13 +339,26 @@ pub struct RenameBranchInput {
 }
 
 pub fn rename_branch(repo: &RepoHandle, input: RenameBranchInput) -> GitResult<String> {
-    repo.with_mut(|r| {
-        let from = input.from.trim();
-        let to = input.to.trim();
-        if to.is_empty() {
-            return Err(GitError::Invalid("new branch name cannot be empty".into()));
-        }
+    let from = input.from.trim();
+    let to = input.to.trim();
+    if to.is_empty() {
+        return Err(GitError::Invalid("new branch name cannot be empty".into()));
+    }
 
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let out = std::process::Command::new("git")
+            .args(["branch", "-m", from, to])
+            .current_dir(&workdir)
+            .output();
+        if let Ok(out) = out {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Branch renamed via Native Git CLI: {from} -> {to}");
+                return Ok(to.to_string());
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
         let mut branch = r.find_branch(from, BranchType::Local)?;
         let new_branch = branch.rename(to, false)?;
         let name_str = new_branch.name()?.unwrap_or(to);
@@ -309,12 +377,32 @@ pub struct SwitchBranchInput {
 }
 
 pub fn switch_branch(repo: &RepoHandle, input: SwitchBranchInput) -> GitResult<()> {
-    repo.with_mut(|r| {
-        let target = input.target.trim();
-        if target.is_empty() {
-            return Err(GitError::Invalid("branch name cannot be empty".into()));
-        }
+    let target = input.target.trim();
+    if target.is_empty() {
+        return Err(GitError::Invalid("branch name cannot be empty".into()));
+    }
 
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = std::process::Command::new("git");
+        if input.create {
+            cmd.args(["checkout", "-b", target]);
+        } else {
+            cmd.args(["checkout", target]);
+        }
+        if input.force {
+            cmd.arg("-f");
+        }
+        cmd.current_dir(&workdir);
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Branch switched via Native Git CLI: {target}");
+                return Ok(());
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
         let is_branch = r.find_branch(target, BranchType::Local).is_ok();
 
         if !is_branch && !input.create {
