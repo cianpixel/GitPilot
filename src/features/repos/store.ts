@@ -8,6 +8,7 @@ interface RepoState {
   addRepo: (path: string) => Promise<ipc.RepoRecord>;
   removeRepo: (id: string) => Promise<void>;
   selectRepo: (id: string | null) => void;
+  reorderRepos: (newOrder: ipc.RepoRecord[]) => void;
 }
 
 export const useRepoStore = create<RepoState>((set, get) => ({
@@ -15,6 +16,20 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   activeRepoId: null,
   async loadRepos() {
     const repos = await ipc.repos.list();
+    const savedOrderStr = localStorage.getItem("gitpilot.repos.order");
+    if (savedOrderStr) {
+      try {
+        const orderIds: string[] = JSON.parse(savedOrderStr);
+        const orderMap = new Map(orderIds.map((id, index) => [id, index]));
+        repos.sort((a, b) => {
+          const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
+          const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
+          return idxA - idxB;
+        });
+      } catch {
+        /* ignore */
+      }
+    }
     set({ repos });
     if (!get().activeRepoId && repos.length > 0) {
       set({ activeRepoId: repos[0].id });
@@ -37,5 +52,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
   selectRepo(id) {
     set({ activeRepoId: id });
+  },
+  reorderRepos(newOrder) {
+    const ids = newOrder.map((r) => r.id);
+    localStorage.setItem("gitpilot.repos.order", JSON.stringify(ids));
+    set({ repos: newOrder });
   },
 }));

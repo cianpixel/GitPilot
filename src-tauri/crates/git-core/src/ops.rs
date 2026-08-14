@@ -314,8 +314,12 @@ where
             .ok();
 
         let refspec =
-            if branch_name.starts_with("refs/tags/") || branch_name.starts_with("refs/heads/") {
-                if opts.force {
+            if branch_name.starts_with("refs/tags/")
+                || branch_name.starts_with("refs/heads/")
+                || branch_name.starts_with(':')
+                || branch_name.starts_with('+')
+            {
+                if opts.force && !branch_name.starts_with('+') && !branch_name.starts_with(':') {
                     format!("+{}", branch_name)
                 } else {
                     branch_name.to_string()

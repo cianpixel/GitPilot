@@ -17,6 +17,7 @@ import { RepoToolbar } from "@/features/repos/RepoToolbar";
 import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
 import { DiffPane } from "@/features/repos/DiffPane";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
@@ -66,6 +67,30 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
+
+  // Pane width states (with localStorage persistence)
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = localStorage.getItem("gitpilot.layout.sidebarWidth");
+    return saved ? Math.max(180, Math.min(450, Number(saved))) : 240;
+  });
+  const [changesWidth, setChangesWidth] = useState(() => {
+    const saved = localStorage.getItem("gitpilot.layout.changesWidth");
+    return saved ? Math.max(220, Math.min(550, Number(saved))) : 300;
+  });
+  const [historyWidth, setHistoryWidth] = useState(() => {
+    const saved = localStorage.getItem("gitpilot.layout.historyWidth");
+    return saved ? Math.max(240, Math.min(600, Number(saved))) : 340;
+  });
+
+  useEffect(() => {
+    localStorage.setItem("gitpilot.layout.sidebarWidth", String(sidebarWidth));
+  }, [sidebarWidth]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.layout.changesWidth", String(changesWidth));
+  }, [changesWidth]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.layout.historyWidth", String(historyWidth));
+  }, [historyWidth]);
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -256,12 +281,21 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main 3-pane layout */}
+      {/* Main resizable layout */}
       <div className="flex min-h-0 flex-1">
-        <RepoSidebar
-          onAddRepo={() => setRefreshKey((k) => k + 1)}
-          onRepoMutated={() => setRefreshKey((k) => k + 1)}
+        <div style={{ width: sidebarWidth }} className="flex h-full min-h-0 shrink-0">
+          <RepoSidebar
+            onAddRepo={() => setRefreshKey((k) => k + 1)}
+            onRepoMutated={() => setRefreshKey((k) => k + 1)}
+          />
+        </div>
+
+        <ResizeHandle
+          onResize={(deltaX) => {
+            setSidebarWidth((w) => Math.max(180, Math.min(450, w + deltaX)));
+          }}
         />
+
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Git operations toolbar */}
           <RepoToolbar
@@ -269,37 +303,57 @@ export default function App() {
             onRefresh={() => setRefreshKey((k) => k + 1)}
             isRepoReady={isRepoReady}
           />
-          {/* Three panes */}
-          <div className="grid min-h-0 flex-1 grid-cols-[320px_1fr_360px]">
-            <ChangesPane
-              refreshKey={refreshKey}
-              onDiffTargetChange={setDiffTarget}
-              onFileSelect={setFocusFile}
-              onRefresh={() => setRefreshKey((k) => k + 1)}
-              onGitRepoStatusChange={(isRepo) => {
-                setIsGitRepo(isRepo);
-                if (activeRepoId) setProbedRepoId(activeRepoId);
+          {/* Three workspace panes */}
+          <div className="flex min-h-0 flex-1 w-full">
+            <div style={{ width: changesWidth }} className="flex h-full min-h-0 shrink-0">
+              <ChangesPane
+                refreshKey={refreshKey}
+                onDiffTargetChange={setDiffTarget}
+                onFileSelect={setFocusFile}
+                onRefresh={() => setRefreshKey((k) => k + 1)}
+                onGitRepoStatusChange={(isRepo) => {
+                  setIsGitRepo(isRepo);
+                  if (activeRepoId) setProbedRepoId(activeRepoId);
+                }}
+                onCommitted={(sha) => {
+                  setRefreshKey((k) => k + 1);
+                  setLastCommittedSha(sha);
+                  setFocusFile(null);
+                }}
+              />
+            </div>
+
+            <ResizeHandle
+              onResize={(deltaX) => {
+                setChangesWidth((w) => Math.max(220, Math.min(550, w + deltaX)));
               }}
-              onCommitted={(sha) => {
-                setRefreshKey((k) => k + 1);
-                setLastCommittedSha(sha);
-                setFocusFile(null);
+            />
+
+            <div className="flex-1 min-w-[280px] flex flex-col min-h-0 h-full">
+              <DiffPane
+                repoPath={activeRepo?.path ?? ""}
+                refreshKey={refreshKey}
+                target={diffTarget}
+                focusPath={focusFile}
+                isRepoReady={isRepoReady}
+              />
+            </div>
+
+            <ResizeHandle
+              onResize={(deltaX) => {
+                setHistoryWidth((w) => Math.max(240, Math.min(600, w - deltaX)));
               }}
             />
-            <DiffPane
-              repoPath={activeRepo?.path ?? ""}
-              refreshKey={refreshKey}
-              target={diffTarget}
-              focusPath={focusFile}
-              isRepoReady={isRepoReady}
-            />
-            <HistoryPane
-              activeRepoId={activeRepoId}
-              refreshKey={refreshKey}
-              highlightSha={lastCommittedSha}
-              onMutated={() => setRefreshKey((k) => k + 1)}
-              isRepoReady={isRepoReady}
-            />
+
+            <div style={{ width: historyWidth }} className="flex h-full min-h-0 shrink-0">
+              <HistoryPane
+                activeRepoId={activeRepoId}
+                refreshKey={refreshKey}
+                highlightSha={lastCommittedSha}
+                onMutated={() => setRefreshKey((k) => k + 1)}
+                isRepoReady={isRepoReady}
+              />
+            </div>
           </div>
         </div>
       </div>

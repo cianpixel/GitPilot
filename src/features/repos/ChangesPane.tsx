@@ -618,7 +618,7 @@ export function ChangesPane({
   if (!repo) return null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col border-r">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <header className="flex flex-col gap-2 border-b px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col">
@@ -1205,6 +1205,10 @@ function Row({
 }) {
   const { t } = useTranslation();
   const Icon = STATUS_ICON[entry.status];
+  const parts = entry.path.split(/[/\\]/);
+  const fileName = parts.pop() || entry.path;
+  const dirPath = parts.join("/");
+
   return (
     <motion.div
       layout
@@ -1253,17 +1257,26 @@ function Row({
         <Icon className={cn("size-3.5 shrink-0", STATUS_COLOR[entry.status])} />
       )}
 
-      {/* File glyph + path */}
+      {/* File glyph + filename & directory path (VS Code style) */}
       <FileGlyph path={entry.path} />
-      <span
-        className={cn(
-          "flex-1 truncate font-mono text-xs",
-          selected ? "text-foreground" : !checked && "text-muted-foreground",
-        )}
+      <div
+        className="flex flex-1 items-baseline gap-1.5 min-w-0 truncate text-xs"
         title={entry.path}
       >
-        {entry.path}
-      </span>
+        <span
+          className={cn(
+            "font-mono font-medium truncate shrink-0",
+            selected ? "text-foreground font-semibold" : !checked && "text-muted-foreground/80",
+          )}
+        >
+          {fileName}
+        </span>
+        {dirPath && (
+          <span className="truncate font-mono text-[11px] text-muted-foreground/60 font-normal">
+            {dirPath}
+          </span>
+        )}
+      </div>
 
       {/* Hover Stage (+) / Unstage (-) action button */}
       {entry.status === "staged" && onUnstage && (

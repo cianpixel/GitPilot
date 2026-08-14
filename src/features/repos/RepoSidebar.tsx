@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, Reorder } from "framer-motion";
 import {
   FolderGit2,
   GitBranch,
@@ -8,6 +8,7 @@ import {
   Trash2,
   MoreHorizontal,
   FolderCog,
+  GripVertical,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useRepoStore } from "@/features/repos/store";
@@ -24,7 +25,7 @@ interface Props {
 
 export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const { t } = useTranslation();
-  const { repos, activeRepoId, selectRepo, removeRepo, loadRepos } =
+  const { repos, activeRepoId, selectRepo, removeRepo, loadRepos, reorderRepos } =
     useRepoStore();
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -66,7 +67,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   }
 
   return (
-    <aside className="flex h-full w-64 flex-col border-r bg-card/40">
+    <aside className="flex h-full w-full flex-col bg-card/40">
       <header className="flex items-center justify-between border-b px-4 py-3">
         <h2 className="text-sm font-semibold">{t("nav.repos")}</h2>
         <div className="flex items-center gap-0.5">
@@ -92,10 +93,16 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
         </div>
       </header>
 
-      <ul className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+      <Reorder.Group
+        axis="y"
+        values={repos}
+        onReorder={(newOrder) => reorderRepos(newOrder)}
+        className="flex-1 overflow-y-auto p-2 scrollbar-thin space-y-1"
+      >
         <AnimatePresence initial={false}>
           {repos.length === 0 ? (
-            <motion.li
+            <motion.div
+              key="empty-repos"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -113,20 +120,23 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
               <p className="mt-1 text-xs text-muted-foreground/70">
                 {t("empty.addRepoHint")}
               </p>
-            </motion.li>
+            </motion.div>
           ) : (
             repos.map((r) => (
-              <motion.li
+              <Reorder.Item
                 key={r.id}
-                layout
+                value={r}
                 onClick={() => selectRepo(r.id)}
                 className={cn(
-                  "group relative flex cursor-pointer items-start gap-3 rounded-md p-2 transition-colors",
+                  "group relative flex cursor-grab active:cursor-grabbing items-start gap-2 rounded-md p-2 transition-colors select-none",
                   activeRepoId === r.id
                     ? "bg-accent"
                     : "hover:bg-accent/60",
                 )}
               >
+                <div className="mt-0.5 flex shrink-0 items-center justify-center text-muted-foreground/40 group-hover:text-muted-foreground transition-colors">
+                  <GripVertical className="size-3.5" />
+                </div>
                 <FolderGit2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-1">
@@ -191,11 +201,11 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                     )}
                   </AnimatePresence>
                 </div>
-              </motion.li>
+              </Reorder.Item>
             ))
           )}
         </AnimatePresence>
-      </ul>
+      </Reorder.Group>
 
       <AddRepoDialog
         open={addOpen}
