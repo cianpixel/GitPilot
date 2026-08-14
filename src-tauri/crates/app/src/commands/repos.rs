@@ -345,6 +345,7 @@ pub struct PushProgressPayload {
     pub total: usize,
     pub bytes: usize,
     pub percentage: usize,
+    pub stage: String,
 }
 
 #[tauri::command]
@@ -363,7 +364,7 @@ pub async fn push(
     };
     let repo_path = input.repo_path.clone();
     Ok(tokio::task::spawn_blocking(move || {
-        gc::ops::push_with_progress(&handle, opts, &creds, move |current, total, bytes| {
+        gc::ops::push_with_progress(&handle, opts, &creds, move |current, total, bytes, stage| {
             let percentage = (current * 100).checked_div(total).unwrap_or(0);
             let _ = app.emit(
                 "repo://push-progress",
@@ -373,6 +374,7 @@ pub async fn push(
                     total,
                     bytes,
                     percentage,
+                    stage: stage.to_string(),
                 },
             );
         })

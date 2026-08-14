@@ -624,6 +624,7 @@ export interface PushProgressEvent {
   total: number;
   bytes: number;
   percentage: number;
+  stage?: string;
 }
 
 export async function onPushProgress(

@@ -179,15 +179,14 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
             if (evt.repo_path !== repoPath) return;
+            const stageName = evt.stage || "Writing objects";
             const pctStr = `${evt.percentage}%`;
+            const countStr = evt.total > 0 ? ` (${evt.current}/${evt.total})` : "";
             const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
-            const detailStr =
-              evt.total > 0
-                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
-                : sizeStr;
+            const detailStr = `${stageName}: ${pctStr}${countStr}${sizeStr ? ` • ${sizeStr}` : ""}`;
             updateLoading(
-              `${tr("toolbar.pushing", "Pushing…")} ${pctStr}`,
-              detailStr || undefined,
+              tr("toolbar.pushing", { defaultValue: "Pushing…" }),
+              detailStr,
             );
           }),
       );

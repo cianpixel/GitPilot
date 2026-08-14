@@ -374,7 +374,7 @@ pub struct UpdatedRef {
 /// Note: `push_update_reference` callback receives `(refname, rejection_msg)`.
 /// rejection_msg is `Some(&str)` when the update was rejected by the server.
 pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult<PushResult> {
-    push_with_progress(repo, opts, creds, |_current, _total, _bytes| {})
+    push_with_progress(repo, opts, creds, |_current, _total, _bytes, _stage| {})
 }
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -409,7 +409,7 @@ pub fn push_with_progress<F>(
     mut on_progress: F,
 ) -> GitResult<PushResult>
 where
-    F: FnMut(usize, usize, usize) + Send + 'static,
+    F: FnMut(usize, usize, usize, &str) + Send + 'static,
 {
     let start_time = std::time::Instant::now();
 
@@ -465,6 +465,17 @@ where
                         break;
                     }
                     let line = String::from_utf8_lossy(&buf);
+                    let stage = if line.contains("Writing objects:") {
+                        "Writing objects"
+                    } else if line.contains("Counting objects:") {
+                        "Counting objects"
+                    } else if line.contains("Compressing objects:") {
+                        "Compressing objects"
+                    } else if line.contains("Total ") {
+                        "Processing"
+                    } else {
+                        "Pushing"
+                    };
                     if let Some(open) = line.find('(') {
                         if let Some(slash) = line[open..].find('/') {
                             if let Some(close) = line[open + slash..].find(')') {
@@ -472,7 +483,7 @@ where
                                 let tot_str = line[open + slash + 1..open + slash + close].trim();
                                 if let (Ok(c), Ok(t)) = (curr_str.parse::<usize>(), tot_str.parse::<usize>()) {
                                     if t > 0 {
-                                        on_progress(c, t, 0);
+                                        on_progress(c, t, 0, stage);
                                     }
                                 }
                             }
@@ -621,7 +632,7 @@ where
         let progress_cb = Arc::new(Mutex::new(on_progress));
         remote_cb.push_transfer_progress(move |current, total, bytes| {
             if let Ok(mut cb) = progress_cb.lock() {
-                cb(current, total, bytes);
+                cb(current, total, bytes, "Writing objects");
             }
         });
 

@@ -64,6 +64,14 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       });
   }, [selectedAccountId, cachedRepos]);
 
+  // Derive repository default name directly from activeRepo or folder name
+  const repoDefaultName = useMemo(() => {
+    if (activeRepo?.name) return activeRepo.name;
+    if (!effectiveRepoPath) return "";
+    const parts = effectiveRepoPath.replace(/\\/g, "/").split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  }, [activeRepo?.name, effectiveRepoPath]);
+
   // Reset state on open, clear cache on close
   useEffect(() => {
     if (open) {
@@ -72,6 +80,9 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       setFilter("");
       setBusy(false);
       setRemoteRepos([]);
+      setNewRepoName(repoDefaultName);
+      setNewRepoDesc("");
+      setNewRepoPrivate(true);
       ipc.git.remotes(effectiveRepoPath).then((remotes) => {
         setHasRemote(remotes.length > 0);
       }).catch(() => {
@@ -81,7 +92,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       setCachedRepos({});
       setRemoteRepos([]);
     }
-  }, [open, effectiveRepoPath, currentAccount]);
+  }, [open, effectiveRepoPath, currentAccount, repoDefaultName]);
 
   // Load repos when on select tab
   useEffect(() => {
@@ -100,13 +111,6 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         (r.description?.toLowerCase().includes(q) ?? false),
     );
   }, [remoteRepos, filter]);
-
-  // Suggest repo name from Repositories pane
-  useEffect(() => {
-    if (step === "create" && !newRepoName) {
-      setNewRepoName(activeRepo?.name ?? "");
-    }
-  }, [step, activeRepo?.name]);
 
   async function handleSelectExisting(repo: ipc.RemoteRepoView) {
     if (!selectedAccountId) return;
@@ -186,22 +190,21 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
           account_id: selectedAccountId,
         }),
         {
-          loading: t("toolbar.pushing", "Pushing…"),
-          success: t("toolbar.pushed", "Pushed to origin"),
-          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.humanize(notify.fromError(err))}`,
+          loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
+          success: t("toolbar.pushed", { defaultValue: "Pushed to origin", remote: "origin" }).replace("{{remote}}", "origin"),
+          error: (err) => `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.humanize(notify.fromError(err))}`,
         },
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
             if (evt.repo_path !== effectiveRepoPath) return;
+            const stageName = evt.stage || "Writing objects";
             const pctStr = `${evt.percentage}%`;
+            const countStr = evt.total > 0 ? ` (${evt.current}/${evt.total})` : "";
             const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
-            const detailStr =
-              evt.total > 0
-                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
-                : sizeStr;
+            const detailStr = `${stageName}: ${pctStr}${countStr}${sizeStr ? ` • ${sizeStr}` : ""}`;
             updateLoading(
-              `${t("toolbar.pushing", "Pushing…")} ${pctStr}`,
-              detailStr || undefined,
+              t("toolbar.pushing", { defaultValue: "Pushing…" }),
+              detailStr,
             );
           }),
       );
