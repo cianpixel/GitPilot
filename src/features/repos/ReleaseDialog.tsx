@@ -76,8 +76,6 @@ export function ReleaseDialog({
   const [customTag, setCustomTag] = useState<string>("");
   const [message, setMessage] = useState<string>("");
   const [autoBumpFiles, setAutoBumpFiles] = useState<boolean>(true);
-  const [includeUncommitted, setIncludeUncommitted] = useState<boolean>(true);
-  const [includeUntracked, setIncludeUntracked] = useState<boolean>(false);
   const [pushRemote, setPushRemote] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [aiBusy, setAiBusy] = useState<boolean>(false);
@@ -191,20 +189,7 @@ export function ReleaseDialog({
       const cleanVer = effectiveTag.replace(/^v/i, "");
       const filesToStage: string[] = [];
 
-      // 1. Stage uncommitted files if enabled
-      if (includeUncommitted) {
-        try {
-          const status = await ipc.repos.scanStatus(repoPath);
-          const filtered = status.entries
-            .filter((e) => e.status !== "conflicted" && (e.status !== "untracked" || includeUntracked))
-            .map((e) => e.path);
-          filesToStage.push(...filtered);
-        } catch {
-          /* ignore */
-        }
-      }
-
-      // 2. Auto bump config files if enabled
+      // Auto bump config files if enabled
       if (autoBumpFiles) {
         try {
           const updated = await ipc.tags.bumpVersion(repoPath, cleanVer);
@@ -564,30 +549,6 @@ export function ReleaseDialog({
 
                 {/* Options */}
                 <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeUncommitted}
-                      onChange={(e) => setIncludeUncommitted(e.target.checked)}
-                      className="size-3.5 rounded border-muted-foreground/40 text-primary accent-primary"
-                    />
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <Tag className="size-3.5 text-muted-foreground" />
-                      {t("release.includeUncommitted", "Include uncommitted code changes in this release commit")}
-                    </span>
-                  </label>
-
-                  {includeUncommitted && (
-                    <label className="ml-5.5 flex items-center gap-2 cursor-pointer text-[11px] text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={includeUntracked}
-                        onChange={(e) => setIncludeUntracked(e.target.checked)}
-                        className="size-3 rounded border-muted-foreground/40 text-primary accent-primary"
-                      />
-                      <span>{t("release.includeUntracked", "Also include new untracked files")}</span>
-                    </label>
-                  )}
 
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
