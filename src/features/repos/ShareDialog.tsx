@@ -174,6 +174,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
     <AnimatePresence>
       {open && (
         <motion.div
+          key="share-dialog"
           className="fixed inset-0 z-50 flex items-start justify-center pt-24"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

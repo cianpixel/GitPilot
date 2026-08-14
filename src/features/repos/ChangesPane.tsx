@@ -406,23 +406,11 @@ export function ChangesPane({
       );
       return;
     }
-    // Just-in-time stage everything that's checked so the diff matches
-    // what we'll commit. Untracked checked files also get added.
-    try {
-      const stashAndStage = Array.from(checked);
-      // Unstage anything checked-but-not-yet-staged so we have a clean index.
-      // (We don't unstage anything that the user explicitly staged but
-      // didn't check — those stay excluded from the commit.)
-      await ipc.repos.stage(repo.path, stashAndStage);
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-      return;
-    }
-    // Build a flat diff string from STAGED files (index vs HEAD).
-    // This is the canonical "what's about to be committed" snapshot.
+    // Build a flat diff string from checked files (working tree vs HEAD)
+    // without modifying the index/staging state.
     let diff = "";
     try {
-      const files = await ipc.repos.diff(repo.path, "index_vs_head");
+      const files = await ipc.repos.diff(repo.path, "working_tree_vs_head");
       diff = files
         .filter((f) => checked.has(f.path) || (!!f.old_path && checked.has(f.old_path)))
         .flatMap((f) => {
@@ -1047,19 +1035,24 @@ function FileList({
             const allInSection = items.every((it) => checked.has(it.path));
             const someInSection = items.some((it) => checked.has(it.path));
             return [
-              <button
+              <div
                 key={`h-${kind}`}
-                onClick={() =>
-                  setCollapsed((p) => ({ ...p, [kind]: !p[kind] }))
-                }
-                className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+                className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
               >
-                <ChevronDown
-                  className={cn(
-                    "size-3 shrink-0 transition-transform",
-                    collapsed[kind] && "-rotate-90",
-                  )}
-                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsed((p) => ({ ...p, [kind]: !p[kind] }))
+                  }
+                  className="flex items-center justify-center rounded p-0.5 hover:bg-accent hover:text-foreground transition-colors"
+                >
+                  <ChevronDown
+                    className={cn(
+                      "size-3 shrink-0 transition-transform",
+                      collapsed[kind] && "-rotate-90",
+                    )}
+                  />
+                </button>
                 {/* Section pick-all checkbox.
                   Conflicted files are read-only — checkbox is purely a
                   visual indicator that they exist; user must resolve before
@@ -1108,7 +1101,14 @@ function FileList({
                     )}
                   </div>
                 )}
-                <span className="flex-1 text-left">{labels[kind]}</span>
+                <span
+                  className="flex-1 cursor-pointer text-left hover:text-foreground"
+                  onClick={() =>
+                    setCollapsed((p) => ({ ...p, [kind]: !p[kind] }))
+                  }
+                >
+                  {labels[kind]}
+                </span>
                 <span className="rounded bg-muted px-1 text-[10px] tabular-nums">
                   {items.length}
                 </span>
@@ -1138,7 +1138,7 @@ function FileList({
                     <Plus className="size-2.5" />
                   </button>
                 )}
-              </button>,
+              </div>,
               <AnimatePresence key={`content-${kind}`} initial={false}>
                 {!collapsed[kind] && (
                   <motion.div

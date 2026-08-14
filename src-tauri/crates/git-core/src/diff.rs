@@ -91,8 +91,15 @@ pub fn diff(repo: &RepoHandle, target: DiffTarget) -> GitResult<Vec<FileDiff>> {
                 r.diff_tree_to_index(head_tree.as_ref(), None, None)?
             }
             DiffTarget::WorkingTreeVsHead => {
-                let head_tree = r.head().ok().and_then(|h| h.peel_to_tree().ok());
-                r.diff_tree_to_workdir(head_tree.as_ref(), None)?
+                let head_tree = match r.head() {
+                    Ok(h) => Some(h.peel_to_tree()?),
+                    Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+                    Err(e) => return Err(e.into()),
+                };
+                let mut opts = git2::DiffOptions::new();
+                opts.include_untracked(true);
+                opts.recurse_untracked_dirs(true);
+                r.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?
             }
         };
         collect_deltas(diff)

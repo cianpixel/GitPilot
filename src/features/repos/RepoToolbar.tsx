@@ -16,6 +16,7 @@ import {
   ArrowDown,
   Rocket,
 } from "lucide-react";
+import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useBranch } from "@/features/repos/useBranch";
@@ -62,6 +63,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [opBusy, setOpBusy] = useState<string | null>(null);
   const [stashMenuOpen, setStashMenuOpen] = useState(false);
+  const [pushMenuOpen, setPushMenuOpen] = useState(false);
   const [stashList, setStashList] = useState<ipc.StashEntry[]>([]);
   const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
@@ -123,14 +125,15 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
   // Close menus on outside click
   useEffect(() => {
-    if (!branchMenuOpen && !stashMenuOpen) return;
+    if (!branchMenuOpen && !stashMenuOpen && !pushMenuOpen) return;
     const close = () => {
       setBranchMenuOpen(false);
       setStashMenuOpen(false);
+      setPushMenuOpen(false);
     };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
-  }, [branchMenuOpen, stashMenuOpen]);
+  }, [branchMenuOpen, stashMenuOpen, pushMenuOpen]);
 
   const getDefaultRemote = useCallback(() => remotes[0]?.name ?? "origin", [remotes]);
 
@@ -196,6 +199,29 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     } finally {
       setOpBusy(null);
     }
+  }
+
+  async function doForcePush() {
+    setPushMenuOpen(false);
+    if (!requireAccount()) return;
+    if (!isRepoReady) {
+      notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
+      return;
+    }
+    if (!branch.name) {
+      notify.error(tr("toolbar.noBranch", "No branch to push"));
+      return;
+    }
+    const confirmed = await confirmAction({
+      description: tr(
+        "toolbar.confirmForcePush",
+        "⚠️ CAUTION: Force pushing will overwrite remote branch history. Are you sure you want to force push?",
+      ),
+      variant: "danger",
+      confirmText: tr("toolbar.forcePush", "Force Push"),
+    });
+    if (!confirmed) return;
+    await doPush(true);
   }
 
   async function doFetch() {
@@ -408,30 +434,72 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
       <div className="mx-1 h-4 w-px bg-border" />
 
-      {/* Push */}
-      <button
-        className={cn(
-          "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
-          "hover:bg-muted",
-          busy && "opacity-50"
+      {/* Push with Force Push dropdown option */}
+      <div className="relative flex items-center">
+        <button
+          className={cn(
+            "inline-flex items-center gap-1 rounded-l px-1.5 py-0.5 transition-colors",
+            "hover:bg-muted",
+            busy && "opacity-50"
+          )}
+          onClick={() => doPush(false)}
+          disabled={busy}
+          title={tr("toolbar.push", "Push")}
+        >
+          {opBusy === "push" ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : (
+            <Upload className="size-3.5" />
+          )}
+          <span className="hidden sm:inline">{tr("toolbar.push", "Push")}</span>
+          {(branch.unpushed > 0 || branch.ahead > 0) && (
+            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+              <ArrowUp className="size-3" />
+              {branch.unpushed > 0 ? branch.unpushed : branch.ahead}
+            </span>
+          )}
+        </button>
+        <button
+          className={cn(
+            "inline-flex items-center rounded-r border-l border-border/60 px-1 py-0.5 transition-colors hover:bg-muted",
+            pushMenuOpen && "bg-muted",
+            busy && "opacity-50"
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPushMenuOpen((v) => !v);
+          }}
+          disabled={busy}
+          title="Push options"
+        >
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </button>
+
+        {pushMenuOpen && (
+          <div
+            className="absolute left-0 top-full z-50 mt-1 w-44 rounded-md border bg-popover p-1 shadow-lg text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+              onClick={() => {
+                setPushMenuOpen(false);
+                void doPush(false);
+              }}
+            >
+              <Upload className="size-3.5 text-muted-foreground" />
+              <span>{tr("toolbar.push", "Push")}</span>
+            </button>
+            <button
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-red-500 font-semibold transition-colors hover:bg-red-500/10"
+              onClick={doForcePush}
+            >
+              <Upload className="size-3.5 text-red-500" />
+              <span>{tr("toolbar.forcePush", "Force Push (--force)")}</span>
+            </button>
+          </div>
         )}
-        onClick={() => doPush()}
-        disabled={busy}
-        title={tr("toolbar.push", "Push")}
-      >
-        {opBusy === "push" ? (
-          <Loader2 className="size-3.5 animate-spin" />
-        ) : (
-          <Upload className="size-3.5" />
-        )}
-        <span className="hidden sm:inline">{tr("toolbar.push", "Push")}</span>
-        {(branch.unpushed > 0 || branch.ahead > 0) && (
-          <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
-            <ArrowUp className="size-3" />
-            {branch.unpushed > 0 ? branch.unpushed : branch.ahead}
-          </span>
-        )}
-      </button>
+      </div>
 
       {/* Pull */}
       <button
@@ -681,6 +749,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         open={releaseOpen}
         onClose={() => setReleaseOpen(false)}
         repoPath={repoPath}
+        accountId={currentAccount?.id ?? null}
         onReleased={() => onRefresh?.()}
       />
     </div>

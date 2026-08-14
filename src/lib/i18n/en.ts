@@ -137,9 +137,14 @@ export default {
       revertToWorking: "Restore file to working tree",
       confirm: {
         resetHard:
-          "Hard reset will discard all uncommitted changes and move HEAD to this commit. Continue?",
+          "⚠️ WARNING: Hard reset will DISCARD ALL uncommitted changes and move HEAD to this commit. This cannot be undone. Continue?",
+        resetMixed:
+          "Mixed reset will move HEAD to this commit and leave changes unstaged. Continue?",
+        resetSoft:
+          "Soft reset will move HEAD to this commit and keep changes staged. Continue?",
         cherryPick: "Cherry-pick this commit onto HEAD?",
         revert: "Create a revert commit that undoes this commit?",
+        checkoutFile: "Restore file {{path}} to state at commit {{short}}?",
       },
       success: {
         cherryPicked: "Cherry-picked {{short}}",
@@ -244,6 +249,8 @@ export default {
     pushing: "Pushing…",
     pushed: "Pushed to {{remote}}",
     pushFailed: "Push failed",
+    forcePush: "Force Push (--force)",
+    confirmForcePush: "⚠️ CAUTION: Force pushing will overwrite remote branch history. Are you sure you want to force push?",
     pushNoRef: "Nothing to push",
     alreadyUpToDate: "Everything up-to-date. No new commits to push.",
     fetching: "Fetching…",
@@ -334,7 +341,7 @@ export default {
     aiBtn: "Generate with AI",
     aiSuccess: "Generated release notes with AI",
     aiError: "Could not generate release notes",
-    updatedFiles: "Updated version in {{files}}",
+    updatedFiles: "Created release commit for {{tag}}",
     pushedTag: "Pushed tag {{tag}} to {{remote}}",
     createdTag: "Created tag {{tag}} locally",
     pushTagFailed: "Created tag but failed to push: {{err}}",

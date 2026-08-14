@@ -23,6 +23,7 @@ import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { ShareDialog } from "@/features/repos/ShareDialog";
 import { CommandPalette } from "@/app/CommandPalette";
+import { ConfirmModal } from "@/features/confirm/ConfirmModal";
 import { useShortcuts } from "@/app/useShortcuts";
 import { useSettingsStore } from "@/app/settings";
 import { useThemeStore } from "@/app/theme";
@@ -319,6 +320,7 @@ export default function App() {
         onPushed={() => setRefreshKey((k) => k + 1)}
       />
       <CommandPalette />
+      <ConfirmModal />
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}

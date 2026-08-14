@@ -26,6 +26,7 @@ interface ReleaseDialogProps {
   open: boolean;
   onClose: () => void;
   repoPath: string;
+  accountId?: string | null;
   onReleased?: () => void;
 }
 
@@ -65,6 +66,7 @@ export function ReleaseDialog({
   open,
   onClose,
   repoPath,
+  accountId,
   onReleased,
 }: ReleaseDialogProps) {
   const { t } = useTranslation();
@@ -95,7 +97,7 @@ export function ReleaseDialog({
     setLoadingTags(true);
     try {
       const localList = await ipc.tags.list(repoPath).catch(() => []);
-      const remoteList = await ipc.tags.listRemote(repoPath).catch(() => []);
+      const remoteList = await ipc.tags.listRemote(repoPath, "origin", accountId).catch(() => []);
 
       const tagMap = new Map<string, MergedTag>();
 
@@ -265,6 +267,7 @@ export function ReleaseDialog({
                 remote: remoteName,
                 branch: branchInfo.name,
                 force: false,
+                account_id: accountId ?? null,
               });
             } catch {
               /* branch might already be up to date */
@@ -277,6 +280,7 @@ export function ReleaseDialog({
             remote: remoteName,
             branch: `refs/tags/${effectiveTag.trim()}`,
             force: true,
+            account_id: accountId ?? null,
           });
           notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: effectiveTag, remote: remoteName }));
         } catch (e) {
@@ -307,6 +311,7 @@ export function ReleaseDialog({
         remote: remoteName,
         branch: `refs/tags/${tagName}`,
         force: true,
+        account_id: accountId ?? null,
       });
       notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: tagName, remote: remoteName }));
       await loadTags();
@@ -342,6 +347,7 @@ export function ReleaseDialog({
         remote: remoteName,
         branch: `:refs/tags/${tagName}`,
         force: true,
+        account_id: accountId ?? null,
       });
       notify.success(t("release.remoteTagDeleted", "Deleted remote tag {{tag}}", { tag: tagName }));
       await loadTags();
@@ -364,6 +370,7 @@ export function ReleaseDialog({
         remote: remoteName,
         branch: `:refs/tags/${tagName}`,
         force: true,
+        account_id: accountId ?? null,
       }).catch(() => {});
       notify.success(t("release.tagDeletedEverywhere", "Deleted tag {{tag}} everywhere", { tag: tagName }));
       await loadTags();
@@ -391,6 +398,7 @@ export function ReleaseDialog({
           remote: remoteName,
           branch: `refs/tags/${newTagName.trim()}`,
           force: true,
+          account_id: accountId ?? null,
         });
       }
       notify.success(t("release.createdTag", "Created tag {{tag}}", { tag: newTagName.trim() }));
@@ -409,12 +417,12 @@ export function ReleaseDialog({
     t.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  if (!open) return null;
-
   return (
     <AnimatePresence>
-      <motion.div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+      {open && (
+        <motion.div
+          key="release-dialog"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -875,6 +883,7 @@ export function ReleaseDialog({
           </div>
         </motion.div>
       </motion.div>
+      )}
     </AnimatePresence>
   );
 }

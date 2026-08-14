@@ -137,9 +137,14 @@ export default {
       revertToWorking: "Khôi phục tệp về cây làm việc",
       confirm: {
         resetHard:
-          "Reset hard sẽ xoá mọi thay đổi chưa commit và đưa HEAD về commit này. Tiếp tục?",
+          "⚠️ CẢNH BÁO: Hard reset sẽ xoá mọi thay đổi chưa commit và đưa HEAD về commit này. Thao tác này KHÔNG THỂ hoàn tác. Tiếp tục?",
+        resetMixed:
+          "Mixed reset sẽ đưa HEAD về commit này và giữ lại thay đổi ở dạng Unstaged. Tiếp tục?",
+        resetSoft:
+          "Soft reset sẽ đưa HEAD về commit này và giữ lại thay đổi ở dạng Staged. Tiếp tục?",
         cherryPick: "Cherry-pick commit này lên HEAD?",
-        revert: "Tạo commit revert để đảo ngược commit này?",
+        revert: "Tạo commit revert để đảo ngược các thay đổi của commit này?",
+        checkoutFile: "Khôi phục tệp {{path}} về trạng thái tại commit {{short}}?",
       },
       success: {
         cherryPicked: "Đã cherry-pick {{short}}",
@@ -244,6 +249,8 @@ export default {
     pushing: "Đang push…",
     pushed: "Đã push lên {{remote}}",
     pushFailed: "Push thất bại",
+    forcePush: "Force Push (--force)",
+    confirmForcePush: "⚠️ CẢNH BÁO: Force push sẽ ghi đè lịch sử nhánh trên Remote. Bạn có chắc chắn muốn Force Push?",
     pushNoRef: "Không có gì để push",
     alreadyUpToDate: "Kho chứa đã được cập nhật. Không có commit mới để push.",
     fetching: "Đang fetch…",
@@ -334,7 +341,7 @@ export default {
     aiBtn: "Tạo bằng AI",
     aiSuccess: "Đã tạo ghi chú phát hành bằng AI",
     aiError: "Không thể tạo ghi chú phát hành",
-    updatedFiles: "Đã cập nhật version trong {{files}}",
+    updatedFiles: "Đã tạo release commit phiên bản {{tag}}",
     pushedTag: "Đã đẩy tag {{tag}} lên {{remote}}",
     createdTag: "Đã tạo tag {{tag}} ở local",
     pushTagFailed: "Đã tạo tag nhưng đẩy lên remote thất bại: {{err}}",

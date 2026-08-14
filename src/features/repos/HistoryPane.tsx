@@ -12,6 +12,7 @@ import {
   ExternalLink,
   ChevronRight,
 } from "lucide-react";
+import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { formatRelativeTime, cn } from "@/lib/utils";
@@ -362,23 +363,35 @@ function CommitDetailPanel({
       .finally(() => setBusy(null));
   }, [refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function confirm(message: string): boolean {
-    return window.confirm(message);
+  async function confirmDialog(
+    message: string,
+    variant: "default" | "warning" | "danger" = "warning",
+  ): Promise<boolean> {
+    return confirmAction({
+      description: message,
+      variant,
+    });
   }
 
   async function resetTo(kind: "soft" | "mixed" | "hard") {
     if (!detail) return;
-    if (kind === "hard") {
-      if (
-        !confirm(
-          t(
-            "history.detail.confirm.resetHard",
-            "Hard reset will discard all uncommitted changes and move HEAD to this commit. Continue?",
-          ),
-        )
-      ) {
-        return;
-      }
+    const msgKey =
+      kind === "hard"
+        ? "history.detail.confirm.resetHard"
+        : kind === "mixed"
+          ? "history.detail.confirm.resetMixed"
+          : "history.detail.confirm.resetSoft";
+    const defaultMsg =
+      kind === "hard"
+        ? "⚠️ WARNING: Hard reset will DISCARD ALL uncommitted changes and move HEAD to this commit. This cannot be undone. Continue?"
+        : kind === "mixed"
+          ? "Mixed reset will move HEAD to this commit and leave changes unstaged. Continue?"
+          : "Soft reset will move HEAD to this commit and keep changes staged. Continue?";
+
+    const variant = kind === "hard" ? "danger" : "warning";
+    const confirmed = await confirmDialog(t(msgKey, defaultMsg), variant);
+    if (!confirmed) {
+      return;
     }
     setBusy(`reset-${kind}`);
     try {
@@ -396,14 +409,13 @@ function CommitDetailPanel({
 
   async function cherryPick() {
     if (!detail) return;
-    if (
-      !confirm(
-        t(
-          "history.detail.confirm.cherryPick",
-          "Cherry-pick this commit onto HEAD?",
-        ),
-      )
-    ) {
+    const confirmed = await confirmDialog(
+      t(
+        "history.detail.confirm.cherryPick",
+        "Cherry-pick this commit onto HEAD?",
+      ),
+    );
+    if (!confirmed) {
       return;
     }
     setBusy("cherry-pick");
@@ -436,14 +448,13 @@ function CommitDetailPanel({
 
   async function revert() {
     if (!detail) return;
-    if (
-      !confirm(
-        t(
-          "history.detail.confirm.revert",
-          "Create a revert commit that undoes this commit?",
-        ),
-      )
-    ) {
+    const confirmed = await confirmDialog(
+      t(
+        "history.detail.confirm.revert",
+        "Create a revert commit that undoes this commit?",
+      ),
+    );
+    if (!confirmed) {
       return;
     }
     setBusy("revert");
@@ -478,6 +489,16 @@ function CommitDetailPanel({
 
   async function checkoutFile(path: string) {
     if (!localDetail) return;
+    const confirmed = await confirmDialog(
+      t(
+        "history.detail.confirm.checkoutFile",
+        "Restore file {{path}} to state at commit {{short}}?",
+        { path, short: shortId },
+      ),
+    );
+    if (!confirmed) {
+      return;
+    }
     setBusy(`file-${path}`);
     try {
       await ipc.history.checkoutFile(repoPath, localDetail.id, path);

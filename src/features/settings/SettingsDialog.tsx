@@ -436,10 +436,12 @@ export function SettingsDialog({ open, onClose }: Props) {
   }
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+    <>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="settings-dialog"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -723,11 +725,12 @@ export function SettingsDialog({ open, onClose }: Props) {
           </motion.div>
         </motion.div>
       )}
+      </AnimatePresence>
       <GitIdentityManagerDialog
         open={managerOpen}
         onClose={() => setManagerOpen(false)}
       />
-    </AnimatePresence>
+    </>
   );
 }
 
