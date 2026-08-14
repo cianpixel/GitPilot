@@ -596,11 +596,9 @@ pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
 #[tauri::command]
 pub async fn list_tags(repo_path: String) -> CommandResult<Vec<gc::TagInfo>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::list_tags(&handle))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    Ok(tokio::task::spawn_blocking(move || gc::list_tags(&handle))
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
 #[derive(Debug, Deserialize)]
@@ -616,23 +614,21 @@ pub struct CreateTagInput {
 #[tauri::command]
 pub async fn create_tag(input: CreateTagInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || {
-            let author = match (input.author_name.as_deref(), input.author_email.as_deref()) {
-                (Some(n), Some(e)) if !n.is_empty() && !e.is_empty() => Some((n, e)),
-                _ => None,
-            };
-            gc::create_tag(
-                &handle,
-                &input.name,
-                input.message.as_deref(),
-                input.target_oid.as_deref(),
-                author,
-            )
-        })
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    Ok(tokio::task::spawn_blocking(move || {
+        let author = match (input.author_name.as_deref(), input.author_email.as_deref()) {
+            (Some(n), Some(e)) if !n.is_empty() && !e.is_empty() => Some((n, e)),
+            _ => None,
+        };
+        gc::create_tag(
+            &handle,
+            &input.name,
+            input.message.as_deref(),
+            input.target_oid.as_deref(),
+            author,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
 #[tauri::command]
@@ -661,7 +657,6 @@ pub async fn list_remote_tags(
             .map_err(|e| CommandError::Internal(e.to_string()))??,
     )
 }
-
 
 fn update_json_version(content: &str, new_version: &str) -> Option<String> {
     if let Some(idx) = content.find(r#""version""#) {
@@ -732,14 +727,22 @@ pub async fn bump_project_version(
     let tauri_paths = [
         repo_dir.join("tauri.conf.json"),
         repo_dir.join("src-tauri").join("tauri.conf.json"),
-        repo_dir.join("src-tauri").join("crates").join("app").join("tauri.conf.json"),
+        repo_dir
+            .join("src-tauri")
+            .join("crates")
+            .join("app")
+            .join("tauri.conf.json"),
     ];
     for tp in tauri_paths {
         if tp.exists() {
             if let Ok(c) = std::fs::read_to_string(&tp) {
                 if let Some(new_c) = update_json_version(&c, &new_version) {
                     if std::fs::write(&tp, new_c).is_ok() {
-                        let rel = tp.strip_prefix(repo_dir).unwrap_or(&tp).display().to_string();
+                        let rel = tp
+                            .strip_prefix(repo_dir)
+                            .unwrap_or(&tp)
+                            .display()
+                            .to_string();
                         if !modified.contains(&rel) {
                             modified.push(rel);
                         }
@@ -753,14 +756,22 @@ pub async fn bump_project_version(
     let cargo_paths = [
         repo_dir.join("Cargo.toml"),
         repo_dir.join("src-tauri").join("Cargo.toml"),
-        repo_dir.join("src-tauri").join("crates").join("app").join("Cargo.toml"),
+        repo_dir
+            .join("src-tauri")
+            .join("crates")
+            .join("app")
+            .join("Cargo.toml"),
     ];
     for cp in cargo_paths {
         if cp.exists() {
             if let Ok(c) = std::fs::read_to_string(&cp) {
                 if let Some(new_c) = update_cargo_version(&c, &new_version) {
                     if std::fs::write(&cp, new_c).is_ok() {
-                        let rel = cp.strip_prefix(repo_dir).unwrap_or(&cp).display().to_string();
+                        let rel = cp
+                            .strip_prefix(repo_dir)
+                            .unwrap_or(&cp)
+                            .display()
+                            .to_string();
                         if !modified.contains(&rel) {
                             modified.push(rel);
                         }

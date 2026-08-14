@@ -313,17 +313,18 @@ where
             })
             .ok();
 
-        let refspec = if branch_name.starts_with("refs/tags/") || branch_name.starts_with("refs/heads/") {
-            if opts.force {
-                format!("+{}", branch_name)
+        let refspec =
+            if branch_name.starts_with("refs/tags/") || branch_name.starts_with("refs/heads/") {
+                if opts.force {
+                    format!("+{}", branch_name)
+                } else {
+                    branch_name.to_string()
+                }
+            } else if opts.force {
+                format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
             } else {
-                branch_name.to_string()
-            }
-        } else if opts.force {
-            format!("+refs/heads/{}:refs/heads/{}", branch_name, branch_name)
-        } else {
-            format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
-        };
+                format!("refs/heads/{}:refs/heads/{}", branch_name, branch_name)
+            };
         tracing::info!("Refspec: {}", refspec);
 
         let refspecs = vec![refspec.as_str()];
@@ -917,50 +918,6 @@ pub fn clone(url: &str, dest: &std::path::Path, creds: &Credentials) -> GitResul
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::diff::{diff, DiffStatus, DiffTarget};
-    use tempfile::TempDir;
-
-    #[test]
-    fn test_stage_deleted_file() {
-        let dir = TempDir::new().unwrap();
-        let repo_path = dir.path();
-        let _git_repo = git2::Repository::init(repo_path).unwrap();
-
-        // 1. Create a file and commit it
-        let file_path = repo_path.join("to_delete.txt");
-        std::fs::write(&file_path, "hello world").unwrap();
-
-        let handle = RepoHandle::open(repo_path).unwrap();
-        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
-        commit(
-            &handle,
-            CommitOptions {
-                message: "initial commit".into(),
-                author_name: "Test".into(),
-                author_email: "test@example.com".into(),
-                amend: false,
-                stage_all: false,
-            },
-        )
-        .unwrap();
-
-        // 2. Delete the file from working tree
-        std::fs::remove_file(&file_path).unwrap();
-
-        // 3. Stage the deleted file
-        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
-
-        // 4. Verify staged changes show deleted status
-        let diffs = diff(&handle, DiffTarget::IndexVsHead).unwrap();
-        assert_eq!(diffs.len(), 1);
-        assert_eq!(diffs[0].path, "to_delete.txt");
-        assert_eq!(diffs[0].status, DiffStatus::Deleted);
-    }
-}
-
 // ----- Tag Operations -----
 
 pub fn list_tags(repo: &RepoHandle) -> GitResult<Vec<TagInfo>> {
@@ -972,7 +929,9 @@ pub fn list_tags(repo: &RepoHandle) -> GitResult<Vec<TagInfo>> {
         };
         for name in tag_names.iter().flatten() {
             let refname = format!("refs/tags/{}", name);
-            let Ok(obj) = r.revparse_single(&refname) else { continue; };
+            let Ok(obj) = r.revparse_single(&refname) else {
+                continue;
+            };
             let target_oid = obj.id().to_string();
             let mut message = None;
             let mut tagger_name = None;
@@ -1027,25 +986,30 @@ pub fn create_tag(
 }
 
 pub fn delete_tag(repo: &RepoHandle, name: &str) -> GitResult<()> {
-    repo.with(|r| {
-        r.tag_delete(name).map_err(GitError::Git2)
-    })
+    repo.with(|r| r.tag_delete(name).map_err(GitError::Git2))
 }
 
-pub fn list_remote_tags(repo: &RepoHandle, remote_name: &str, creds: &Credentials) -> GitResult<Vec<String>> {
+pub fn list_remote_tags(
+    repo: &RepoHandle,
+    remote_name: &str,
+    creds: &Credentials,
+) -> GitResult<Vec<String>> {
     repo.with(|r| {
         let mut remote = r.find_remote(remote_name)?;
         let mut remote_cb = RemoteCallbacks::new();
         if let Some(cb) = creds.clone().into_callbacks() {
             remote_cb = cb;
         }
-        let mut connection = remote.connect_auth(git2::Direction::Fetch, Some(remote_cb), None)?;
+        let connection = remote.connect_auth(git2::Direction::Fetch, Some(remote_cb), None)?;
         let refs = connection.list()?;
         let mut tag_names = Vec::new();
         for head in refs {
             let name = head.name();
             if name.starts_with("refs/tags/") {
-                let clean = name.trim_start_matches("refs/tags/").strip_suffix("^{}").unwrap_or(name.trim_start_matches("refs/tags/"));
+                let clean = name
+                    .trim_start_matches("refs/tags/")
+                    .strip_suffix("^{}")
+                    .unwrap_or(name.trim_start_matches("refs/tags/"));
                 let s = clean.to_string();
                 if !tag_names.contains(&s) {
                     tag_names.push(s);
@@ -1056,3 +1020,46 @@ pub fn list_remote_tags(repo: &RepoHandle, remote_name: &str, creds: &Credential
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::{diff, DiffStatus, DiffTarget};
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_stage_deleted_file() {
+        let dir = TempDir::new().unwrap();
+        let repo_path = dir.path();
+        let _git_repo = git2::Repository::init(repo_path).unwrap();
+
+        // 1. Create a file and commit it
+        let file_path = repo_path.join("to_delete.txt");
+        std::fs::write(&file_path, "hello world").unwrap();
+
+        let handle = RepoHandle::open(repo_path).unwrap();
+        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
+        commit(
+            &handle,
+            CommitOptions {
+                message: "initial commit".into(),
+                author_name: "Test".into(),
+                author_email: "test@example.com".into(),
+                amend: false,
+                stage_all: false,
+            },
+        )
+        .unwrap();
+
+        // 2. Delete the file from working tree
+        std::fs::remove_file(&file_path).unwrap();
+
+        // 3. Stage the deleted file
+        stage(&handle, &["to_delete.txt".to_string()]).unwrap();
+
+        // 4. Verify staged changes show deleted status
+        let diffs = diff(&handle, DiffTarget::IndexVsHead).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].path, "to_delete.txt");
+        assert_eq!(diffs[0].status, DiffStatus::Deleted);
+    }
+}
