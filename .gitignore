@@ -4,6 +4,7 @@ dist-node/
 target/
 *.local
 *.tsbuildinfo
+app-icon.png
 
 # --- Dependencies ---
 node_modules/
