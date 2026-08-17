@@ -1,6 +1,7 @@
 # --- Build ---
 dist/
 dist-node/
+dist-previews/
 target/
 *.local
 *.tsbuildinfo
