@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { ChevronRight, Loader2, Plus, Minus } from "lucide-react";
+import { ChevronRight, Loader2, Plus, Minus, Info } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
@@ -147,6 +147,7 @@ function FileBlock({
   onUnstage: () => void;
 }) {
   const [open, setOpen] = useState(true);
+  const { t } = useTranslation();
   const statusColor = {
     added: "text-emerald-600 dark:text-emerald-400",
     deleted: "text-red-500",
@@ -199,37 +200,67 @@ function FileBlock({
         </button>
       </div>
       {open && (
-        <motion.pre
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="overflow-x-auto bg-muted/30 px-4 py-2 font-mono text-xs leading-relaxed"
-        >
-          {file.hunks.flatMap((h) =>
-            h.lines.map((l, i) => (
-              <div
-                key={`${h.old_start}-${i}`}
-                className={cn(
-                  "flex",
-                  l.kind === "add" &&
-                    "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-                  l.kind === "delete" &&
-                    "bg-red-500/10 text-red-700 dark:text-red-300",
-                )}
-              >
-                <span className="mr-2 inline-block w-10 select-none text-right text-muted-foreground">
-                  {l.old_lineno ?? ""}
-                </span>
-                <span className="mr-2 inline-block w-10 select-none text-right text-muted-foreground">
-                  {l.new_lineno ?? ""}
-                </span>
-                <span className="flex-1 whitespace-pre">
-                  {l.kind === "add" ? "+" : l.kind === "delete" ? "-" : " "}
-                  {l.content}
+        file.hunks.length === 0 ? (
+          file.status === "modified" || file.status === "renamed" || file.status === "copied" ? (
+            <div className="flex flex-col gap-1 p-4 bg-muted/20 text-xs font-mono">
+              <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                <Info className="size-3.5 shrink-0" />
+                <span>
+                  {t(
+                    "diff.lineEndingsOnly",
+                    "Only line endings (CRLF / LF) or file attributes differ",
+                  )}
                 </span>
               </div>
-            )),
-          )}
-        </motion.pre>
+              <p className="text-[11px] text-muted-foreground leading-relaxed pl-5">
+                {t(
+                  "diff.lineEndingsDesc",
+                  "The text content is identical to the repository version, but uses different line endings (CRLF vs LF) or file permissions.",
+                )}
+              </p>
+            </div>
+          ) : file.status === "deleted" ? (
+            <div className="px-4 py-2.5 font-mono text-xs italic text-muted-foreground bg-muted/20">
+              {t("diff.emptyDeleted", "Empty file deleted")}
+            </div>
+          ) : (
+            <div className="px-4 py-2.5 font-mono text-xs italic text-muted-foreground bg-muted/20">
+              {t("diff.emptyFile", "Empty file (0 bytes)")}
+            </div>
+          )
+        ) : (
+          <motion.pre
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="overflow-x-auto bg-muted/30 px-4 py-2 font-mono text-xs leading-relaxed"
+          >
+            {file.hunks.flatMap((h) =>
+              h.lines.map((l, i) => (
+                <div
+                  key={`${h.old_start}-${i}`}
+                  className={cn(
+                    "flex",
+                    l.kind === "add" &&
+                      "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                    l.kind === "delete" &&
+                      "bg-red-500/10 text-red-700 dark:text-red-300",
+                  )}
+                >
+                  <span className="mr-2 inline-block w-10 select-none text-right text-muted-foreground">
+                    {l.old_lineno ?? ""}
+                  </span>
+                  <span className="mr-2 inline-block w-10 select-none text-right text-muted-foreground">
+                    {l.new_lineno ?? ""}
+                  </span>
+                  <span className="flex-1 whitespace-pre">
+                    {l.kind === "add" ? "+" : l.kind === "delete" ? "-" : " "}
+                    {l.content}
+                  </span>
+                </div>
+              )),
+            )}
+          </motion.pre>
+        )
       )}
     </div>
   );

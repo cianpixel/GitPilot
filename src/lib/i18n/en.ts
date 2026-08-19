@@ -114,6 +114,10 @@ export default {
     stagedChanges: "Staged",
     unstagedChanges: "Unstaged",
     noDiff: "No changes to display",
+    emptyFile: "Empty file (0 bytes)",
+    emptyDeleted: "Empty file deleted",
+    lineEndingsOnly: "Only line endings (CRLF / LF) or file attributes differ",
+    lineEndingsDesc: "The text content is identical to the repository version, but uses different line endings (CRLF vs LF) or file permissions.",
   },
   history: {
     empty: "No commits yet",

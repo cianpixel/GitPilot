@@ -114,6 +114,10 @@ export default {
     stagedChanges: "Đã staged",
     unstagedChanges: "Chưa staged",
     noDiff: "Không có thay đổi",
+    emptyFile: "Tập tin rỗng (0 bytes)",
+    emptyDeleted: "Đã xóa tập tin rỗng",
+    lineEndingsOnly: "Chỉ khác biệt ký tự xuống dòng (CRLF/LF) hoặc quyền file",
+    lineEndingsDesc: "Nội dung code giống hệt nhau, nhưng tập tin sử dụng định dạng xuống dòng khác nhau (CRLF vs LF) hoặc quyền truy cập.",
   },
   history: {
     empty: "Chưa có commit",
