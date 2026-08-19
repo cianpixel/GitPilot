@@ -14,6 +14,7 @@ import * as ipc from "@/lib/ipc";
 import { useThemeStore } from "@/app/theme";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityManagerDialog } from "@/features/identities/GitIdentityManagerDialog";
+import { BackupSettingsSection } from "@/features/settings/BackupSettingsSection";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
@@ -687,6 +688,11 @@ export function SettingsDialog({ open, onClose }: Props) {
                   onChange={(e) => setMaxDiffChars(Number(e.target.value))}
                 />
               </Field>
+            </Section>
+
+            {/* Backup & Restore section */}
+            <Section title={t("settings.backup.sectionTitle", "Data Backup & Restore")}>
+              <BackupSettingsSection />
             </Section>
 
             <div className="mt-6 flex flex-col items-end gap-1.5">

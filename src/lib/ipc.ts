@@ -666,3 +666,97 @@ export const share = {
     new_repo_private?: boolean;
   }) => tauriInvoke<PushResult>("share_repo", { input }),
 };
+
+// ----- Backup & Restore -----
+
+export interface BackupRepoItem {
+  name: string;
+  path: string;
+  settings: {
+    default_branch: string | null;
+    preferred_account_id: string | null;
+    push_mode: string;
+  };
+}
+
+export interface BackupIdentityItem {
+  name: string;
+  email: string;
+  avatar_url: string | null;
+  provider: string | null;
+}
+
+export interface BackupAiSettingItem {
+  provider: string;
+  model: string;
+  base_url: string | null;
+  style_learning_enabled: boolean;
+  max_diff_chars: number;
+}
+
+export interface BackupDataV1 {
+  version: number;
+  exported_at: string;
+  app_version?: string | null;
+  repos: BackupRepoItem[];
+  git_identities: BackupIdentityItem[];
+  ai_settings: BackupAiSettingItem[];
+  active_ai_provider?: string | null;
+  preferences?: Record<string, unknown> | null;
+}
+
+export interface BackupSummary {
+  version: number;
+  exported_at: string;
+  app_version: string | null;
+  repos_count: number;
+  identities_count: number;
+  ai_settings_count: number;
+  has_preferences: boolean;
+}
+
+export type ImportMode = "merge" | "clean_replace";
+
+export interface ImportOptions {
+  include_repos?: boolean;
+  include_identities?: boolean;
+  include_ai?: boolean;
+  include_preferences?: boolean;
+}
+
+export interface ImportReport {
+  repos_imported: number;
+  identities_imported: number;
+  ai_settings_imported: number;
+  preferences?: Record<string, unknown> | null;
+}
+
+export interface BackupFileContent {
+  content: string;
+  summary: BackupSummary;
+}
+
+export const backup = {
+  export: (preferences?: Record<string, unknown>) =>
+    tauriInvoke<BackupDataV1>("export_backup_data", { preferences }),
+  saveToFile: (filePath: string, preferences?: Record<string, unknown>) =>
+    tauriInvoke<void>("save_backup_to_file", { filePath, preferences }),
+  readFromFile: (filePath: string) =>
+    tauriInvoke<BackupFileContent>("read_backup_file", { filePath }),
+  validate: (content: string) =>
+    tauriInvoke<BackupSummary>("validate_backup_content", { content }),
+  import: (content: string, mode: ImportMode, options?: ImportOptions) =>
+    tauriInvoke<ImportReport>("import_backup_data", {
+      input: {
+        content,
+        mode,
+        options: {
+          include_repos: options?.include_repos ?? true,
+          include_identities: options?.include_identities ?? true,
+          include_ai: options?.include_ai ?? true,
+          include_preferences: options?.include_preferences ?? true,
+        },
+      },
+    }),
+};
+

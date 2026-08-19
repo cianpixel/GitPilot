@@ -4,10 +4,15 @@
 
 pub mod accounts;
 pub mod ai_settings;
+pub mod backup;
 pub mod git_identities;
 pub mod migrations;
 pub mod repos;
 
+pub use backup::{
+    export_backup, import_backup, validate_backup, BackupDataV1, BackupSummary, ImportMode,
+    ImportOptions, ImportReport,
+};
 pub use repos::{RepoRecord, RepoSettings};
 
 use rusqlite::Connection;

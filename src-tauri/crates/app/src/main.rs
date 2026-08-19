@@ -111,6 +111,11 @@ fn main() {
             commands::share::list_remote_repos,
             commands::share::create_remote_repo,
             commands::share::share_repo,
+            commands::backup::export_backup_data,
+            commands::backup::save_backup_to_file,
+            commands::backup::read_backup_file,
+            commands::backup::validate_backup_content,
+            commands::backup::import_backup_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
