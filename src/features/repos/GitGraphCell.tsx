@@ -1,5 +1,5 @@
 import React from "react";
-import { GRAPH_COLORS, GraphRowData } from "./gitGraph";
+import { GraphRowData } from "./gitGraph";
 
 interface GitGraphCellProps {
   data: GraphRowData | undefined;
@@ -23,7 +23,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
   const cy = rowHeight / 2;
   const getX = (lane: number) => lane * laneWidth + 8;
 
-  const dotColor = GRAPH_COLORS[data.colorIndex % GRAPH_COLORS.length];
+  const dotColor = data.color;
   const dotX = getX(data.lane);
 
   return (
@@ -34,18 +34,17 @@ export const GitGraphCell = React.memo(function GitGraphCell({
       style={{ display: "block" }}
     >
       {/* 1. Passing straight lines through this row */}
-      {data.passingLanes.map((lane) => {
-        const x = getX(lane);
-        const color = GRAPH_COLORS[lane % GRAPH_COLORS.length];
+      {data.passingLanes.map((passing) => {
+        const x = getX(passing.lane);
         return (
           <line
-            key={`pass-${lane}`}
+            key={`pass-${passing.lane}`}
             x1={x}
             y1={0}
             x2={x}
             y2={rowHeight}
-            stroke={color}
-            strokeWidth={1.75}
+            stroke={passing.color}
+            strokeWidth={2}
             strokeLinecap="round"
           />
         );
@@ -55,7 +54,6 @@ export const GitGraphCell = React.memo(function GitGraphCell({
       {data.upperLines.map((line, idx) => {
         const x1 = getX(line.fromLane);
         const x2 = getX(line.toLane);
-        const color = GRAPH_COLORS[line.colorIndex % GRAPH_COLORS.length];
 
         if (line.fromLane === line.toLane) {
           return (
@@ -65,8 +63,8 @@ export const GitGraphCell = React.memo(function GitGraphCell({
               y1={0}
               x2={x2}
               y2={cy}
-              stroke={color}
-              strokeWidth={1.75}
+              stroke={line.color}
+              strokeWidth={2}
               strokeLinecap="round"
             />
           );
@@ -77,8 +75,8 @@ export const GitGraphCell = React.memo(function GitGraphCell({
           <path
             key={`up-curve-${idx}`}
             d={`M ${x1} 0 C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${cy}`}
-            stroke={color}
-            strokeWidth={1.75}
+            stroke={line.color}
+            strokeWidth={2}
             fill="none"
             strokeLinecap="round"
           />
@@ -89,7 +87,6 @@ export const GitGraphCell = React.memo(function GitGraphCell({
       {data.lowerLines.map((line, idx) => {
         const x1 = getX(line.fromLane);
         const x2 = getX(line.toLane);
-        const color = GRAPH_COLORS[line.colorIndex % GRAPH_COLORS.length];
 
         if (line.fromLane === line.toLane) {
           return (
@@ -99,8 +96,8 @@ export const GitGraphCell = React.memo(function GitGraphCell({
               y1={cy}
               x2={x2}
               y2={rowHeight}
-              stroke={color}
-              strokeWidth={1.75}
+              stroke={line.color}
+              strokeWidth={2}
               strokeLinecap="round"
             />
           );
@@ -111,23 +108,47 @@ export const GitGraphCell = React.memo(function GitGraphCell({
           <path
             key={`down-curve-${idx}`}
             d={`M ${x1} ${cy} C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${rowHeight}`}
-            stroke={color}
-            strokeWidth={1.75}
+            stroke={line.color}
+            strokeWidth={2}
             fill="none"
             strokeLinecap="round"
           />
         );
       })}
 
-      {/* 4. Commit node dot */}
-      <circle
-        cx={dotX}
-        cy={cy}
-        r={3.5}
-        fill={dotColor}
-        stroke="var(--background)"
-        strokeWidth={1.5}
-      />
+      {/* 4. Commit node dot (IntelliJ style: Target/Double Ring for unpushed commits, Solid circle for pushed) */}
+      {data.isHead || data.isUnpushed ? (
+        <g key="head-node">
+          {/* Outer Ring (thin stroke, transparent fill) */}
+          <circle
+            cx={dotX}
+            cy={cy}
+            r={5.5}
+            fill="none"
+            stroke={dotColor}
+            strokeWidth={1.5}
+          />
+          {/* Inner Center Dot (enlarged with clean background separation) */}
+          <circle
+            cx={dotX}
+            cy={cy}
+            r={3.2}
+            fill={dotColor}
+            stroke="var(--background)"
+            strokeWidth={1}
+          />
+        </g>
+      ) : (
+        /* Standard Solid Node */
+        <circle
+          cx={dotX}
+          cy={cy}
+          r={4}
+          fill={dotColor}
+          stroke="var(--background)"
+          strokeWidth={1.75}
+        />
+      )}
     </svg>
   );
 });
