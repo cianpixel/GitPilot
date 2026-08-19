@@ -174,6 +174,16 @@ pub async fn diff(repo_path: String, target: Option<String>) -> CommandResult<Ve
 }
 
 #[tauri::command]
+pub async fn read_file_content(
+    repo_path: String,
+    path: String,
+    revision: Option<String>,
+) -> CommandResult<gc::FileContent> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    Ok(gc::read_file_content(&handle, &path, revision.as_deref())?)
+}
+
+#[tauri::command]
 pub async fn stage(input: StageInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
     gc::ops::stage(&handle, &input.paths)?;

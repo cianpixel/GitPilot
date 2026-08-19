@@ -21,7 +21,7 @@ pub use config_remote::{
     add_remote, identity, list_remotes, remove_remote, set_identity, set_remote_url, GitIdentity,
     RemoteInfo,
 };
-pub use diff::FileDiff;
+pub use diff::{read_file_content, FileContent, FileDiff};
 pub use history_ops::{
     checkout_file_from_commit, cherry_pick as cherry_pick_commit, reset_to as history_ops_reset_to,
     revert as revert_commit, CherryPickResult, RevertResult,

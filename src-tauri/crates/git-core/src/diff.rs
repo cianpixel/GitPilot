@@ -233,6 +233,165 @@ fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDi
     Ok(out.into_inner())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileContent {
+    pub content: String,
+    pub is_binary: bool,
+    pub size: usize,
+    pub exists: bool,
+}
+
+pub fn read_file_content(
+    repo: &RepoHandle,
+    path: &str,
+    revision: Option<&str>,
+) -> GitResult<FileContent> {
+    let clean_path = path.trim().replace('\\', "/");
+    let clean_path = clean_path.trim_start_matches('/');
+
+    match revision {
+        None | Some("working_tree") | Some("workdir") => {
+            // Read from working tree on disk
+            repo.with(|r| {
+                let Some(workdir) = r.workdir() else {
+                    return Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                    });
+                };
+                let full_path = workdir.join(clean_path);
+                if !full_path.exists() || full_path.is_dir() {
+                    return Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                    });
+                }
+                match std::fs::read(&full_path) {
+                    Ok(bytes) => {
+                        let size = bytes.len();
+                        let is_binary = bytes.iter().take(8000).any(|&b| b == 0);
+                        let content = if is_binary {
+                            String::new()
+                        } else {
+                            String::from_utf8_lossy(&bytes).to_string()
+                        };
+                        Ok(FileContent {
+                            content,
+                            is_binary,
+                            size,
+                            exists: true,
+                        })
+                    }
+                    Err(_) => Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                    }),
+                }
+            })
+        }
+        Some("index") | Some("staged") => {
+            // Read from Git Index
+            repo.with(|r| {
+                let index = r.index()?;
+                if let Some(entry) = index.get_path(std::path::Path::new(clean_path), 0) {
+                    let blob = r.find_blob(entry.id)?;
+                    let bytes = blob.content();
+                    let size = bytes.len();
+                    let is_binary = blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
+                    let content = if is_binary {
+                        String::new()
+                    } else {
+                        String::from_utf8_lossy(bytes).to_string()
+                    };
+                    Ok(FileContent {
+                        content,
+                        is_binary,
+                        size,
+                        exists: true,
+                    })
+                } else {
+                    Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                    })
+                }
+            })
+        }
+        Some(rev) => {
+            // Read from commit or HEAD
+            repo.with(|r| {
+                let obj = match r.revparse_single(rev) {
+                    Ok(o) => o,
+                    Err(e) if e.code() == git2::ErrorCode::NotFound || e.code() == git2::ErrorCode::UnbornBranch => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                        });
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                let tree = match obj.peel_to_tree() {
+                    Ok(t) => t,
+                    Err(_) => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                        });
+                    }
+                };
+                let tree_entry = match tree.get_path(std::path::Path::new(clean_path)) {
+                    Ok(te) => te,
+                    Err(_) => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                        });
+                    }
+                };
+                let blob = match r.find_blob(tree_entry.id()) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                        });
+                    }
+                };
+                let bytes = blob.content();
+                let size = bytes.len();
+                let is_binary = blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
+                let content = if is_binary {
+                    String::new()
+                } else {
+                    String::from_utf8_lossy(bytes).to_string()
+                };
+                Ok(FileContent {
+                    content,
+                    is_binary,
+                    size,
+                    exists: true,
+                })
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +461,42 @@ mod tests {
         let diffs = diff(&handle, DiffTarget::WorkingTreeVsIndex).unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].hunks.len(), 2, "Should have 2 distinct hunks");
+    }
+
+    #[test]
+    fn test_read_file_content_revisions() {
+        let tmp = TempDir::new().unwrap();
+        let repo = git2::Repository::init(tmp.path()).unwrap();
+        let handle = RepoHandle::open(tmp.path()).unwrap();
+
+        // Write v1 and commit
+        let file_path = tmp.path().join("code.js");
+        std::fs::write(&file_path, "console.log('v1');\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("code.js")).unwrap();
+        index.write().unwrap();
+        let sig = git2::Signature::now("Test", "test@test.com").unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "v1", &tree, &[]).unwrap();
+
+        // Write v2 in working tree (not staged)
+        std::fs::write(&file_path, "console.log('v2');\n").unwrap();
+
+        // Read working tree
+        let wt = read_file_content(&handle, "code.js", None).unwrap();
+        assert!(wt.exists);
+        assert!(!wt.is_binary);
+        assert_eq!(wt.content, "console.log('v2');\n");
+
+        // Read HEAD
+        let head = read_file_content(&handle, "code.js", Some("HEAD")).unwrap();
+        assert!(head.exists);
+        assert_eq!(head.content, "console.log('v1');\n");
+
+        // Read non-existent file
+        let none = read_file_content(&handle, "missing.js", Some("HEAD")).unwrap();
+        assert!(!none.exists);
+        assert_eq!(none.content, "");
     }
 }

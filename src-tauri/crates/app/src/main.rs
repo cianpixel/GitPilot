@@ -58,6 +58,7 @@ fn main() {
             commands::repos::scan_status,
             commands::repos::commit_log,
             commands::repos::diff,
+            commands::repos::read_file_content,
             commands::repos::stage,
             commands::repos::unstage,
             commands::repos::commit,

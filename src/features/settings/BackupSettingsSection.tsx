@@ -62,6 +62,19 @@ export function BackupSettingsSection() {
           sidebarWidth: localStorage.getItem("gitpilot.layout.sidebarWidth"),
           changesWidth: localStorage.getItem("gitpilot.layout.changesWidth"),
           historyWidth: localStorage.getItem("gitpilot.layout.historyWidth"),
+          historyPlacement: localStorage.getItem("gitpilot.history.placement"),
+          historyBottomSpan: localStorage.getItem("gitpilot.history.bottomSpan"),
+          historyHeight: localStorage.getItem("gitpilot.history.height"),
+          historyCollapsed: localStorage.getItem("gitpilot.history.collapsed"),
+        },
+        history: {
+          allRefs: localStorage.getItem("gitpilot.history.allRefs"),
+          descCollapsed: localStorage.getItem("gitpilot.commitDetail.descCollapsed"),
+        },
+        diff: {
+          sideBySide: localStorage.getItem("gitpilot.diff.sideBySide"),
+          ignoreWhitespace: localStorage.getItem("gitpilot.diff.ignoreWhitespace"),
+          wordWrap: localStorage.getItem("gitpilot.diff.wordWrap"),
         },
       };
 
@@ -125,6 +138,19 @@ export function BackupSettingsSection() {
             sidebarWidth?: string;
             changesWidth?: string;
             historyWidth?: string;
+            historyPlacement?: "right" | "bottom";
+            historyBottomSpan?: "right_of_changes" | "full_width";
+            historyHeight?: string;
+            historyCollapsed?: string;
+          };
+          history?: {
+            allRefs?: string;
+            descCollapsed?: string;
+          };
+          diff?: {
+            sideBySide?: string;
+            ignoreWhitespace?: string;
+            wordWrap?: string;
           };
         }
         const p = report.preferences as PreferencesShape;
@@ -148,6 +174,28 @@ export function BackupSettingsSection() {
             localStorage.setItem("gitpilot.layout.changesWidth", p.layout.changesWidth);
           if (p.layout.historyWidth)
             localStorage.setItem("gitpilot.layout.historyWidth", p.layout.historyWidth);
+          if (p.layout.historyPlacement)
+            localStorage.setItem("gitpilot.history.placement", p.layout.historyPlacement);
+          if (p.layout.historyBottomSpan)
+            localStorage.setItem("gitpilot.history.bottomSpan", p.layout.historyBottomSpan);
+          if (p.layout.historyHeight)
+            localStorage.setItem("gitpilot.history.height", p.layout.historyHeight);
+          if (p.layout.historyCollapsed)
+            localStorage.setItem("gitpilot.history.collapsed", p.layout.historyCollapsed);
+        }
+        if (p.history) {
+          if (p.history.allRefs)
+            localStorage.setItem("gitpilot.history.allRefs", p.history.allRefs);
+          if (p.history.descCollapsed)
+            localStorage.setItem("gitpilot.commitDetail.descCollapsed", p.history.descCollapsed);
+        }
+        if (p.diff) {
+          if (p.diff.sideBySide)
+            localStorage.setItem("gitpilot.diff.sideBySide", p.diff.sideBySide);
+          if (p.diff.ignoreWhitespace)
+            localStorage.setItem("gitpilot.diff.ignoreWhitespace", p.diff.ignoreWhitespace);
+          if (p.diff.wordWrap)
+            localStorage.setItem("gitpilot.diff.wordWrap", p.diff.wordWrap);
         }
       }
 

@@ -16,7 +16,7 @@ import { RepoSidebar } from "@/features/repos/RepoSidebar";
 import { RepoToolbar } from "@/features/repos/RepoToolbar";
 import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
-import { DiffPane } from "@/features/repos/DiffPane";
+import { DiffPane, type CommitDiffContext } from "@/features/repos/DiffPane";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
@@ -33,6 +33,7 @@ import { useCommandBridge } from "@/app/useCommandBridge";
 import i18n from "@/lib/i18n";
 import type { DiffTarget } from "@/lib/ipc";
 import * as ipc from "@/lib/ipc";
+import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
 export default function App() {
@@ -62,13 +63,14 @@ export default function App() {
   const [lastCommittedSha, setLastCommittedSha] = useState<string | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget>("working_tree_vs_index");
   const [focusFile, setFocusFile] = useState<string | null>(null);
+  const [commitDiffContext, setCommitDiffContext] = useState<CommitDiffContext | null>(null);
   const [isGitRepo, setIsGitRepo] = useState(false);
   const [probedRepoId, setProbedRepoId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
 
-  // Pane width states (with localStorage persistence)
+  // Pane layout states (with localStorage persistence)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = localStorage.getItem("gitpilot.layout.sidebarWidth");
     return saved ? Math.max(180, Math.min(450, Number(saved))) : 240;
@@ -81,6 +83,21 @@ export default function App() {
     const saved = localStorage.getItem("gitpilot.layout.historyWidth");
     return saved ? Math.max(240, Math.min(600, Number(saved))) : 340;
   });
+  const [historyPlacement, setHistoryPlacement] = useState<"right" | "bottom">(() => {
+    const saved = localStorage.getItem("gitpilot.history.placement");
+    return saved === "right" || saved === "bottom" ? saved : "bottom";
+  });
+  const [historyBottomSpan, setHistoryBottomSpan] = useState<"right_of_changes" | "full_width">(() => {
+    const saved = localStorage.getItem("gitpilot.history.bottomSpan");
+    return saved === "full_width" ? "full_width" : "right_of_changes";
+  });
+  const [historyHeight, setHistoryHeight] = useState(() => {
+    const saved = localStorage.getItem("gitpilot.history.height");
+    return saved ? Math.max(140, Math.min(650, Number(saved))) : 260;
+  });
+  const [historyCollapsed, setHistoryCollapsed] = useState(() => {
+    return localStorage.getItem("gitpilot.history.collapsed") === "true";
+  });
 
   useEffect(() => {
     localStorage.setItem("gitpilot.layout.sidebarWidth", String(sidebarWidth));
@@ -91,6 +108,26 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("gitpilot.layout.historyWidth", String(historyWidth));
   }, [historyWidth]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.history.placement", historyPlacement);
+  }, [historyPlacement]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.history.bottomSpan", historyBottomSpan);
+  }, [historyBottomSpan]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.history.height", String(historyHeight));
+  }, [historyHeight]);
+  useEffect(() => {
+    localStorage.setItem("gitpilot.history.collapsed", String(historyCollapsed));
+  }, [historyCollapsed]);
+
+  const toggleHistoryPlacement = () => {
+    setHistoryPlacement((p) => (p === "bottom" ? "right" : "bottom"));
+  };
+
+  const toggleBottomSpan = () => {
+    setHistoryBottomSpan((s) => (s === "right_of_changes" ? "full_width" : "right_of_changes"));
+  };
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -338,58 +375,167 @@ export default function App() {
             onRefresh={() => setRefreshKey((k) => k + 1)}
             isRepoReady={isRepoReady}
           />
-          {/* Three workspace panes */}
-          <div className="flex min-h-0 flex-1 w-full">
-            <div style={{ width: changesWidth }} className="flex h-full min-h-0 shrink-0">
-              <ChangesPane
-                refreshKey={refreshKey}
-                onDiffTargetChange={setDiffTarget}
-                onFileSelect={setFocusFile}
-                onRefresh={() => setRefreshKey((k) => k + 1)}
-                onGitRepoStatusChange={(isRepo) => {
-                  setIsGitRepo(isRepo);
-                  if (activeRepoId) setProbedRepoId(activeRepoId);
+          {/* Workspace panes with unified persistent CSS Grid (Zero unmounting/reloading on layout toggle) */}
+          {(() => {
+            const isBottom = historyPlacement === "bottom";
+            const isBottomSpanRight = isBottom && historyBottomSpan === "right_of_changes";
+
+            const gridTemplateColumns = !isBottom
+              ? `${changesWidth}px 6px minmax(280px, 1fr) 6px ${historyWidth}px`
+              : `${changesWidth}px 6px minmax(280px, 1fr)`;
+
+            const bottomHeight = historyCollapsed ? 36 : historyHeight;
+            const gridTemplateRows = !isBottom
+              ? "100%"
+              : historyCollapsed
+                ? "1fr 0px 36px"
+                : `1fr 6px ${bottomHeight}px`;
+
+            const changesGridStyle: React.CSSProperties = !isBottom
+              ? { gridColumn: "1", gridRow: "1" }
+              : isBottomSpanRight
+                ? { gridColumn: "1", gridRow: "1 / span 3" }
+                : { gridColumn: "1", gridRow: "1" };
+
+            const vResizer1Style: React.CSSProperties = !isBottom
+              ? { gridColumn: "2", gridRow: "1" }
+              : isBottomSpanRight
+                ? { gridColumn: "2", gridRow: "1 / span 3" }
+                : { gridColumn: "2", gridRow: "1" };
+
+            const diffGridStyle: React.CSSProperties = {
+              gridColumn: "3",
+              gridRow: "1",
+            };
+
+            const resizer2Style: React.CSSProperties = !isBottom
+              ? { gridColumn: "4", gridRow: "1" }
+              : isBottomSpanRight
+                ? { gridColumn: "3", gridRow: "2", display: historyCollapsed ? "none" : undefined }
+                : { gridColumn: "1 / span 3", gridRow: "2", display: historyCollapsed ? "none" : undefined };
+
+            const historyGridStyle: React.CSSProperties = !isBottom
+              ? { gridColumn: "5", gridRow: "1" }
+              : isBottomSpanRight
+                ? { gridColumn: "3", gridRow: "3" }
+                : { gridColumn: "1 / span 3", gridRow: "3" };
+
+            return (
+              <div
+                className="grid min-h-0 flex-1 w-full overflow-hidden"
+                style={{
+                  gridTemplateColumns,
+                  gridTemplateRows,
                 }}
-                onCommitted={(sha) => {
-                  setRefreshKey((k) => k + 1);
-                  setLastCommittedSha(sha);
-                  setFocusFile(null);
-                }}
-              />
-            </div>
+              >
+                {/* Pane 1: Changes Pane */}
+                <div style={changesGridStyle} className="flex h-full min-h-0 min-w-0 overflow-hidden">
+                  <ChangesPane
+                    refreshKey={refreshKey}
+                    onDiffTargetChange={setDiffTarget}
+                    onFileSelect={(p) => {
+                      setCommitDiffContext(null);
+                      setFocusFile(p);
+                    }}
+                    onRefresh={() => setRefreshKey((k) => k + 1)}
+                    onGitRepoStatusChange={(isRepo) => {
+                      setIsGitRepo(isRepo);
+                      if (activeRepoId) setProbedRepoId(activeRepoId);
+                    }}
+                    onCommitted={(sha) => {
+                      setCommitDiffContext(null);
+                      setRefreshKey((k) => k + 1);
+                      setLastCommittedSha(sha);
+                      setFocusFile(null);
+                    }}
+                  />
+                </div>
 
-            <ResizeHandle
-              onResize={(deltaX) => {
-                setChangesWidth((w) => Math.max(220, Math.min(550, w + deltaX)));
-              }}
-            />
+                {/* Resizer 1: Changes Width Resizer */}
+                <ResizeHandle
+                  style={vResizer1Style}
+                  orientation="vertical"
+                  onResize={(deltaX) => {
+                    setChangesWidth((w) =>
+                      Math.max(220, Math.min(550, w + deltaX)),
+                    );
+                  }}
+                />
 
-            <div className="flex-1 min-w-[280px] flex flex-col min-h-0 h-full">
-              <DiffPane
-                repoPath={activeRepo?.path ?? ""}
-                refreshKey={refreshKey}
-                target={diffTarget}
-                focusPath={focusFile}
-                isRepoReady={isRepoReady}
-              />
-            </div>
+                {/* Pane 2: Diff Pane */}
+                <div style={diffGridStyle} className="flex h-full min-h-0 min-w-[280px] flex-col overflow-hidden">
+                  <DiffPane
+                    repoPath={activeRepo?.path ?? ""}
+                    refreshKey={refreshKey}
+                    target={diffTarget}
+                    focusPath={focusFile}
+                    onFocusPath={(p) => {
+                      setFocusFile(p);
+                      if (commitDiffContext && p) {
+                        setCommitDiffContext((prev) =>
+                          prev ? { ...prev, focusFile: p } : null,
+                        );
+                      }
+                    }}
+                    commitContext={commitDiffContext}
+                    onClearCommitContext={() => setCommitDiffContext(null)}
+                    isRepoReady={isRepoReady}
+                  />
+                </div>
 
-            <ResizeHandle
-              onResize={(deltaX) => {
-                setHistoryWidth((w) => Math.max(240, Math.min(600, w - deltaX)));
-              }}
-            />
+                {/* Resizer 2: History Resizer (Vertical in right mode, Horizontal in bottom mode) */}
+                <ResizeHandle
+                  style={resizer2Style}
+                  orientation={isBottom ? "horizontal" : "vertical"}
+                  onResize={(delta) => {
+                    if (isBottom) {
+                      setHistoryHeight((h) =>
+                        Math.max(140, Math.min(650, h - delta)),
+                      );
+                    } else {
+                      setHistoryWidth((w) =>
+                        Math.max(240, Math.min(600, w - delta)),
+                      );
+                    }
+                  }}
+                />
 
-            <div style={{ width: historyWidth }} className="flex h-full min-h-0 shrink-0">
-              <HistoryPane
-                activeRepoId={activeRepoId}
-                refreshKey={refreshKey}
-                highlightSha={lastCommittedSha}
-                onMutated={() => setRefreshKey((k) => k + 1)}
-                isRepoReady={isRepoReady}
-              />
-            </div>
-          </div>
+                {/* Pane 3: History Pane */}
+                <div
+                  style={historyGridStyle}
+                  className={cn(
+                    "flex flex-col min-w-0 min-h-0 overflow-hidden bg-background",
+                    isBottom ? "border-t border-border/60" : "h-full shrink-0",
+                  )}
+                >
+                  <HistoryPane
+                    activeRepoId={activeRepoId}
+                    refreshKey={refreshKey}
+                    highlightSha={lastCommittedSha}
+                    onMutated={() => setRefreshKey((k) => k + 1)}
+                    isRepoReady={isRepoReady}
+                    placement={historyPlacement}
+                    onTogglePlacement={toggleHistoryPlacement}
+                    bottomSpan={historyBottomSpan}
+                    onToggleBottomSpan={toggleBottomSpan}
+                    isCollapsed={isBottom ? historyCollapsed : false}
+                    onToggleCollapse={isBottom ? () => setHistoryCollapsed((c) => !c) : undefined}
+                    onSelectCommitFile={(commit, file) => {
+                      setCommitDiffContext({
+                        commitId: commit.id,
+                        parentId: commit.parent_ids?.[0] ?? null,
+                        summary: commit.summary,
+                        files: commit.files,
+                        focusFile: file.path,
+                      });
+                      setFocusFile(file.path);
+                    }}
+                    selectedCommitFilePath={commitDiffContext?.focusFile}
+                  />
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

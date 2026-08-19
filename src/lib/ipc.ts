@@ -153,6 +153,13 @@ export interface FileDiff {
   }[];
 }
 
+export interface FileContent {
+  content: string;
+  is_binary: boolean;
+  size: number;
+  exists: boolean;
+}
+
 export const repos = {
   list: () => tauriInvoke<RepoRecord[]>("list_repos"),
   add: (path: string) =>
@@ -176,6 +183,12 @@ export const repos = {
     }),
   diff: (repoPath: string, target?: DiffTarget) =>
     tauriInvoke<FileDiff[]>("diff", { repoPath, target: target ?? null }),
+  readFileContent: (repoPath: string, path: string, revision?: string) =>
+    tauriInvoke<FileContent>("read_file_content", {
+      repoPath,
+      path,
+      revision: revision ?? null,
+    }),
   stage: (repoPath: string, paths: string[]) =>
     tauriInvoke<void>("stage", { input: { repo_path: repoPath, paths } }),
   unstage: (repoPath: string, paths: string[]) =>
