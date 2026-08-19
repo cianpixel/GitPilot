@@ -5,7 +5,6 @@ import {
   Circle,
   AlertCircle,
   Loader2,
-  FilePlus,
   FileX,
   FileEdit,
   FileQuestion,
@@ -24,6 +23,15 @@ import {
   FolderOpen,
   ChevronRight,
   X,
+  Undo2,
+  Trash2,
+  ExternalLink,
+  FolderSymlink,
+  Copy,
+  MoreHorizontal,
+  Eye,
+  FileCode,
+  AlertTriangle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -178,9 +186,14 @@ export function ChangesPane({
   // checkbox model: gone are the two-step staged→commit stages.
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [busyPaths, setBusyPaths] = useState<Set<string>>(() => new Set());
-  // Currently focused file — passed up to the parent so DiffPane can
-  // narrow its view to just this file.
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [discardTarget, setDiscardTarget] = useState<{
+    paths: string[];
+    isStaged: boolean;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    paths: string[];
+  } | null>(null);
   // When a fresh status snapshot arrives, auto-tick everything that is
   // already staged (preserves user intent) and all tracked modifications
   // (IntelliJ/VSCode default: implicit include). Untracked files are NOT
@@ -521,6 +534,92 @@ export function ChangesPane({
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
       setBusyPaths(new Set());
+    }
+  };
+
+  const handleDiscardPaths = async (paths: string[], isStaged = false) => {
+    if (!repo || paths.length === 0) return;
+    setDiscardTarget({ paths, isStaged });
+  };
+
+  const confirmDiscard = async () => {
+    if (!repo || !discardTarget) return;
+    const { paths, isStaged } = discardTarget;
+    setDiscardTarget(null);
+    setBusyPaths(new Set(paths));
+    try {
+      await ipc.repos.discardChanges(repo.path, paths, isStaged);
+      notify.success(
+        t("changes.discardSuccess", "Discarded changes in {{count}} file(s)", {
+          count: paths.length,
+        }),
+      );
+      await refresh();
+      onRefresh?.();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusyPaths(new Set());
+    }
+  };
+
+  const handleDeletePaths = async (paths: string[]) => {
+    if (!repo || paths.length === 0) return;
+    setDeleteTarget({ paths });
+  };
+
+  const confirmDelete = async () => {
+    if (!repo || !deleteTarget) return;
+    const { paths } = deleteTarget;
+    setDeleteTarget(null);
+    setBusyPaths(new Set(paths));
+    try {
+      await ipc.repos.deleteFiles(repo.path, paths);
+      notify.success(
+        t("changes.deleteSuccess", "Deleted {{count}} file(s)", {
+          count: paths.length,
+        }),
+      );
+      await refresh();
+      onRefresh?.();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusyPaths(new Set());
+    }
+  };
+
+  const handleIgnore = async (pattern: string) => {
+    if (!repo || !pattern) return;
+    try {
+      await ipc.repos.ignorePath(repo.path, pattern);
+      notify.success(
+        t("changes.ignoreSuccess", "Added {{pattern}} to .gitignore", {
+          pattern,
+        }),
+      );
+      await refresh();
+      onRefresh?.();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  };
+
+  const handleReveal = async (relPath?: string) => {
+    if (!repo) return;
+    try {
+      await ipc.repos.openInFileManager(repo.path, relPath);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  };
+
+  const handleOpenEditor = async (relPath: string) => {
+    if (!repo) return;
+    try {
+      await ipc.repos.openInEditor(repo.path, relPath);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
     }
   };
 
@@ -1029,6 +1128,7 @@ export function ChangesPane({
         ) : (
           <div className="flex flex-1 min-h-0 flex-col">
             <FileList
+              repoPath={repo?.path ?? ""}
               grouped={grouped}
               busyPaths={busyPaths}
               checked={checked}
@@ -1040,11 +1140,39 @@ export function ChangesPane({
               }}
               onStagePaths={handleStagePaths}
               onUnstagePaths={handleUnstagePaths}
+              onDiscardPaths={handleDiscardPaths}
+              onDeletePaths={handleDeletePaths}
+              onIgnore={handleIgnore}
+              onReveal={handleReveal}
+              onOpenInEditor={handleOpenEditor}
               t={t}
             />
           </div>
         )}
       </div>
+
+      {/* Discard / Rollback Confirmation Modal */}
+      {discardTarget && (
+        <DiscardConfirmDialog
+          open={Boolean(discardTarget)}
+          paths={discardTarget.paths}
+          isStaged={discardTarget.isStaged}
+          onConfirm={confirmDiscard}
+          onClose={() => setDiscardTarget(null)}
+          t={t}
+        />
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <DeleteConfirmDialog
+          open={Boolean(deleteTarget)}
+          paths={deleteTarget.paths}
+          onConfirm={confirmDelete}
+          onClose={() => setDeleteTarget(null)}
+          t={t}
+        />
+      )}
     </div>
   );
 }
@@ -1156,6 +1284,8 @@ function TreeRow({
   onSelectFile,
   onStagePaths,
   onUnstagePaths,
+  onDiscardPaths,
+  onContextMenu,
   otherSectionsEntries,
   t,
 }: {
@@ -1170,6 +1300,8 @@ function TreeRow({
   onSelectFile: (path: string | null) => void;
   onStagePaths?: (paths: string[]) => void;
   onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
+  onContextMenu?: (e: React.MouseEvent, state: ContextMenuState) => void;
   otherSectionsEntries?: ipc.StatusEntry[];
   t: ReturnType<typeof useTranslation>["t"];
 }) {
@@ -1186,6 +1318,18 @@ function TreeRow({
         onSelect={() => onSelectFile(selectedFile === node.entry!.path ? null : node.entry!.path)}
         onStage={onStagePaths ? () => onStagePaths([node.entry!.path]) : undefined}
         onUnstage={onUnstagePaths ? () => onUnstagePaths([node.entry!.path]) : undefined}
+        onDiscard={onDiscardPaths ? () => onDiscardPaths([node.entry!.path], node.entry!.status === "staged") : undefined}
+        onContextMenu={(e) =>
+          onContextMenu?.(e, {
+            x: e.clientX,
+            y: e.clientY,
+            type: "file",
+            path: node.entry!.path,
+            paths: [node.entry!.path],
+            isStaged: node.entry!.status === "staged",
+            status: node.entry!.status,
+          })
+        }
         indent={depth * 12}
         showChevronPlaceholder={true}
         hideDirPath={true}
@@ -1211,6 +1355,18 @@ function TreeRow({
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
         className="group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-xs hover:bg-accent/40 transition-colors"
         onClick={() => onToggleFolder(node.path)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu?.(e, {
+            x: e.clientX,
+            y: e.clientY,
+            type: "folder",
+            path: node.path,
+            paths: node.allPaths,
+            isStaged: false,
+          });
+        }}
       >
         <button
           type="button"
@@ -1263,42 +1419,77 @@ function TreeRow({
           </span>
         )}
 
-        {onUnstagePaths && (
+        {/* Hover Quick Action Buttons */}
+        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+          {onUnstagePaths && (
+            <button
+              type="button"
+              disabled={isFolderBusy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onUnstagePaths(targetPaths);
+              }}
+              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+              title={t("actions.unstageAll", "Unstage folder")}
+            >
+              {isFolderBusy ? (
+                <Loader2 className="size-2.5 animate-spin text-primary" />
+              ) : (
+                <Minus className="size-2.5" />
+              )}
+            </button>
+          )}
+          {onStagePaths && (
+            <button
+              type="button"
+              disabled={isFolderBusy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStagePaths(targetPaths);
+              }}
+              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+              title={t("actions.stageAll", "Stage folder")}
+            >
+              {isFolderBusy ? (
+                <Loader2 className="size-2.5 animate-spin text-primary" />
+              ) : (
+                <Plus className="size-2.5" />
+              )}
+            </button>
+          )}
+          {onDiscardPaths && (
+            <button
+              type="button"
+              disabled={isFolderBusy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDiscardPaths(node.allPaths);
+              }}
+              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-amber-500 transition-all disabled:opacity-100"
+              title={t("changes.rollback", "Rollback Changes...")}
+            >
+              <Undo2 className="size-2.5" />
+            </button>
+          )}
           <button
             type="button"
-            disabled={isFolderBusy}
             onClick={(e) => {
               e.stopPropagation();
-              onUnstagePaths(targetPaths);
+              onContextMenu?.(e, {
+                x: e.clientX,
+                y: e.clientY,
+                type: "folder",
+                path: node.path,
+                paths: node.allPaths,
+                isStaged: false,
+              });
             }}
-            className="opacity-0 group-hover:opacity-100 flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-            title={t("actions.unstageAll", "Unstage folder")}
+            className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+            title="More actions"
           >
-            {isFolderBusy ? (
-              <Loader2 className="size-2.5 animate-spin text-primary" />
-            ) : (
-              <Minus className="size-2.5" />
-            )}
+            <MoreHorizontal className="size-2.5" />
           </button>
-        )}
-        {onStagePaths && (
-          <button
-            type="button"
-            disabled={isFolderBusy}
-            onClick={(e) => {
-              e.stopPropagation();
-              onStagePaths(targetPaths);
-            }}
-            className="opacity-0 group-hover:opacity-100 flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-            title={t("actions.stageAll", "Stage folder")}
-          >
-            {isFolderBusy ? (
-              <Loader2 className="size-2.5 animate-spin text-primary" />
-            ) : (
-              <Plus className="size-2.5" />
-            )}
-          </button>
-        )}
+        </div>
       </div>
 
       {!isCollapsed && (
@@ -1317,6 +1508,8 @@ function TreeRow({
               onSelectFile={onSelectFile}
               onStagePaths={onStagePaths}
               onUnstagePaths={onUnstagePaths}
+              onDiscardPaths={onDiscardPaths}
+              onContextMenu={onContextMenu}
               otherSectionsEntries={otherSectionsEntries}
               t={t}
             />
@@ -1363,7 +1556,15 @@ function TreeRow({
   );
 }
 
+const SECTION_ORDER: ipc.FileStatus[] = [
+  "conflicted",
+  "staged",
+  "unstaged",
+  "untracked",
+];
+
 function FileList({
+  repoPath,
   grouped,
   busyPaths,
   checked,
@@ -1372,8 +1573,14 @@ function FileList({
   onSelectFile,
   onStagePaths,
   onUnstagePaths,
+  onDiscardPaths,
+  onDeletePaths,
+  onIgnore,
+  onReveal,
+  onOpenInEditor,
   t,
 }: {
+  repoPath: string;
   grouped: Record<ipc.FileStatus, ipc.StatusEntry[]>;
   busyPaths: Set<string>;
   checked: Set<string>;
@@ -1382,14 +1589,14 @@ function FileList({
   onSelectFile: (path: string | null) => void;
   onStagePaths?: (paths: string[]) => void;
   onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
+  onDeletePaths?: (paths: string[]) => void;
+  onIgnore?: (pattern: string) => void;
+  onReveal?: (relPath?: string) => void;
+  onOpenInEditor?: (relPath: string) => void;
   t: ReturnType<typeof useTranslation>["t"];
 }) {
-  const order: ipc.FileStatus[] = [
-    "conflicted",
-    "staged",
-    "unstaged",
-    "untracked",
-  ];
+  const order = SECTION_ORDER;
   const labels: Record<ipc.FileStatus, string> = {
     staged: t("common.staged", "Staged"),
     unstaged: t("common.changed", "Changes"),
@@ -1411,6 +1618,7 @@ function FileList({
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [limitCount, setLimitCount] = useState<number>(100);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const toggleViewMode = (mode: "list" | "tree") => {
     setViewMode(mode);
@@ -1505,7 +1713,12 @@ function FileList({
   }, [filteredGrouped, viewMode]);
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col gap-1">
+    <div
+      className="flex flex-1 min-h-0 flex-col gap-1 relative"
+      onClick={() => {
+        if (contextMenu) setContextMenu(null);
+      }}
+    >
       {/* Master header + view mode controls */}
       <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between border-b border-border/40 bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-2">
@@ -1636,7 +1849,19 @@ function FileList({
             return [
               <div
                 key={`h-${kind}`}
-                className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    type: "section",
+                    paths: items.map((i) => i.path),
+                    isStaged: kind === "staged",
+                    status: kind,
+                  });
+                }}
+                className="flex w-full items-center gap-1.5 px-2 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground group select-none"
               >
                 <button
                   type="button"
@@ -1713,55 +1938,91 @@ function FileList({
                     {items.length}
                   </span>
                 )}
-                {kind === "staged" && onUnstagePaths && (
+
+                {/* Section Quick Actions */}
+                <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                  {kind === "staged" && onUnstagePaths && (
+                    <button
+                      type="button"
+                      disabled={isSectionBusy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const isAllStaged = items.length === (grouped.staged?.length ?? 0);
+                        const otherEntries = order
+                          .filter((k) => k !== kind)
+                          .flatMap((k) => grouped[k] ?? []);
+                        onUnstagePaths(
+                          isAllStaged ? ["*"] : compressSectionPaths(items, otherEntries)
+                        );
+                      }}
+                      className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+                      title={t("actions.unstageAll", "Unstage all in section")}
+                    >
+                      {isSectionBusy ? (
+                        <Loader2 className="size-2.5 animate-spin text-primary" />
+                      ) : (
+                        <Minus className="size-2.5" />
+                      )}
+                    </button>
+                  )}
+                  {(kind === "unstaged" || kind === "untracked") && onStagePaths && (
+                    <button
+                      type="button"
+                      disabled={isSectionBusy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const totalUnstagedInRepo = (grouped.unstaged?.length ?? 0) + (grouped.untracked?.length ?? 0);
+                        const isAllUnstagedInRepo = items.length === totalUnstagedInRepo;
+                        const otherEntries = order
+                          .filter((k) => k !== kind)
+                          .flatMap((k) => grouped[k] ?? []);
+                        onStagePaths(
+                          isAllUnstagedInRepo ? ["*"] : compressSectionPaths(items, otherEntries)
+                        );
+                      }}
+                      className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
+                      title={t("actions.stageAll", "Stage all in section")}
+                    >
+                      {isSectionBusy ? (
+                        <Loader2 className="size-2.5 animate-spin text-primary" />
+                      ) : (
+                        <Plus className="size-2.5" />
+                      )}
+                    </button>
+                  )}
+                  {onDiscardPaths && (
+                    <button
+                      type="button"
+                      disabled={isSectionBusy}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDiscardPaths(items.map((i) => i.path), kind === "staged");
+                      }}
+                      className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-amber-500 transition-all disabled:opacity-100"
+                      title={t("changes.discardAllInFolder", "Discard all in section...")}
+                    >
+                      <Undo2 className="size-2.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={isSectionBusy}
                     onClick={(e) => {
                       e.stopPropagation();
-                      const isAllStaged = items.length === (grouped.staged?.length ?? 0);
-                      const otherEntries = order
-                        .filter((k) => k !== kind)
-                        .flatMap((k) => grouped[k] ?? []);
-                      onUnstagePaths(
-                        isAllStaged ? ["*"] : compressSectionPaths(items, otherEntries)
-                      );
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        type: "section",
+                        paths: items.map((i) => i.path),
+                        isStaged: kind === "staged",
+                        status: kind,
+                      });
                     }}
-                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-                    title={t("actions.unstageAll", "Unstage all in section")}
+                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
+                    title="More actions"
                   >
-                    {isSectionBusy ? (
-                      <Loader2 className="size-2.5 animate-spin text-primary" />
-                    ) : (
-                      <Minus className="size-2.5" />
-                    )}
+                    <MoreHorizontal className="size-2.5" />
                   </button>
-                )}
-                {(kind === "unstaged" || kind === "untracked") && onStagePaths && (
-                  <button
-                    type="button"
-                    disabled={isSectionBusy}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const totalUnstagedInRepo = (grouped.unstaged?.length ?? 0) + (grouped.untracked?.length ?? 0);
-                      const isAllUnstagedInRepo = items.length === totalUnstagedInRepo;
-                      const otherEntries = order
-                        .filter((k) => k !== kind)
-                        .flatMap((k) => grouped[k] ?? []);
-                      onStagePaths(
-                        isAllUnstagedInRepo ? ["*"] : compressSectionPaths(items, otherEntries)
-                      );
-                    }}
-                    className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-                    title={t("actions.stageAll", "Stage all in section")}
-                  >
-                    {isSectionBusy ? (
-                      <Loader2 className="size-2.5 animate-spin text-primary" />
-                    ) : (
-                      <Plus className="size-2.5" />
-                    )}
-                  </button>
-                )}
+                </div>
               </div>,
               <AnimatePresence key={`content-${kind}`} initial={false}>
                 {!collapsed[kind] && (
@@ -1790,6 +2051,8 @@ function FileList({
                           onSelectFile={onSelectFile}
                           onStagePaths={onStagePaths}
                           onUnstagePaths={onUnstagePaths}
+                          onDiscardPaths={onDiscardPaths}
+                          onContextMenu={(_e, st) => setContextMenu(st)}
                           otherSectionsEntries={order
                             .filter((k) => k !== kind)
                             .flatMap((k) => grouped[k] ?? [])}
@@ -1819,6 +2082,18 @@ function FileList({
                           }
                           onStage={() => onStagePaths?.([entry.path])}
                           onUnstage={() => onUnstagePaths?.([entry.path])}
+                          onDiscard={() => onDiscardPaths?.([entry.path], entry.status === "staged")}
+                          onContextMenu={(e) =>
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              type: "file",
+                              path: entry.path,
+                              paths: [entry.path],
+                              isStaged: entry.status === "staged",
+                              status: entry.status,
+                            })
+                          }
                         />
                       ))
                     )}
@@ -1854,6 +2129,24 @@ function FileList({
           })}
         </div>
       </div>
+
+      {/* Floating IntelliJ-Style Context Menu */}
+      {contextMenu && (
+        <ContextMenu
+          menu={contextMenu}
+          repoPath={repoPath}
+          onClose={() => setContextMenu(null)}
+          onSelectFile={(p) => onSelectFile(p)}
+          onStagePaths={onStagePaths}
+          onUnstagePaths={onUnstagePaths}
+          onDiscardPaths={onDiscardPaths}
+          onDeletePaths={onDeletePaths}
+          onIgnore={onIgnore}
+          onReveal={onReveal}
+          onOpenInEditor={onOpenInEditor}
+          t={t}
+        />
+      )}
     </div>
   );
 }
@@ -1867,6 +2160,8 @@ function Row({
   onSelect,
   onStage,
   onUnstage,
+  onDiscard,
+  onContextMenu,
   indent,
   showChevronPlaceholder = false,
   hideDirPath = false,
@@ -1879,6 +2174,8 @@ function Row({
   onSelect: () => void;
   onStage?: () => void;
   onUnstage?: () => void;
+  onDiscard?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   indent?: number;
   showChevronPlaceholder?: boolean;
   hideDirPath?: boolean;
@@ -1895,9 +2192,14 @@ function Row({
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       onClick={onSelect}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu?.(e);
+      }}
       style={{ paddingLeft: indent !== undefined ? `${indent + 8}px` : undefined }}
       className={cn(
-        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors",
+        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors relative select-none",
         indent === undefined && "pl-[42px]",
         selected
           ? "bg-primary/15 ring-1 ring-primary/40"
@@ -1965,50 +2267,73 @@ function Row({
         )}
       </div>
 
-      {/* Hover Stage (+) / Unstage (-) action button */}
-      {entry.status === "staged" && onUnstage && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={(e) => {
-            e.stopPropagation();
-            onUnstage();
-          }}
-          className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all",
-            busy ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-          )}
-          title={t("actions.unstage", "Unstage file")}
-        >
-          {busy ? (
-            <Loader2 className="size-3 animate-spin text-primary" />
-          ) : (
-            <Minus className="size-3" />
-          )}
-        </button>
-      )}
+      {/* Hover Quick Action Buttons (Stage/Unstage, Rollback/Discard, More) */}
+      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+        {entry.status === "staged" && onUnstage && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onUnstage();
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+            title={t("actions.unstage", "Unstage file")}
+          >
+            {busy ? (
+              <Loader2 className="size-3 animate-spin text-primary" />
+            ) : (
+              <Minus className="size-3" />
+            )}
+          </button>
+        )}
 
-      {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
+        {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStage();
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+            title={t("actions.stage", "Stage file")}
+          >
+            {busy ? (
+              <Loader2 className="size-3 animate-spin text-primary" />
+            ) : (
+              <Plus className="size-3" />
+            )}
+          </button>
+        )}
+
+        {onDiscard && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDiscard();
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-amber-500 text-muted-foreground transition-all"
+            title={t("changes.rollback", "Rollback Changes...")}
+          >
+            <Undo2 className="size-3" />
+          </button>
+        )}
+
         <button
           type="button"
-          disabled={busy}
           onClick={(e) => {
             e.stopPropagation();
-            onStage();
+            onContextMenu?.(e);
           }}
-          className={cn(
-            "flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all",
-            busy ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-          )}
-          title={t("actions.stage", "Stage file")}
+          className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
+          title="More actions"
         >
-          {busy ? (
-            <Loader2 className="size-3 animate-spin text-primary" />
-          ) : (
-            <Plus className="size-3" />
-          )}
+          <MoreHorizontal className="size-3" />
         </button>
-      )}
+      </div>
 
       {/* Subtle status badge — info only */}
       <span
@@ -2021,6 +2346,449 @@ function Row({
         {STATUS_SHORT[entry.status]}
       </span>
     </motion.div>
+  );
+}
+
+// ----- Context Menu & Confirmation Dialogs -----
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  type: "file" | "folder" | "section";
+  path?: string;
+  paths: string[];
+  isStaged: boolean;
+  status?: ipc.FileStatus;
+}
+
+function ContextMenu({
+  menu,
+  repoPath,
+  onClose,
+  onSelectFile,
+  onStagePaths,
+  onUnstagePaths,
+  onDiscardPaths,
+  onDeletePaths,
+  onIgnore,
+  onReveal,
+  onOpenInEditor,
+  t,
+}: {
+  menu: ContextMenuState;
+  repoPath: string;
+  onClose: () => void;
+  onSelectFile: (path: string) => void;
+  onStagePaths?: (paths: string[]) => void;
+  onUnstagePaths?: (paths: string[]) => void;
+  onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
+  onDeletePaths?: (paths: string[]) => void;
+  onIgnore?: (pattern: string) => void;
+  onReveal?: (relPath?: string) => void;
+  onOpenInEditor?: (relPath: string) => void;
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [showIgnoreSubmenu, setShowIgnoreSubmenu] = useState(false);
+
+  // Position clamping so menu doesn't overflow window edges
+  const [pos, setPos] = useState({ top: menu.y, left: menu.x });
+  useEffect(() => {
+    if (!menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const winWidth = window.innerWidth;
+    const winHeight = window.innerHeight;
+
+    let left = menu.x;
+    let top = menu.y;
+
+    if (left + rect.width > winWidth - 10) {
+      left = Math.max(10, winWidth - rect.width - 10);
+    }
+    if (top + rect.height > winHeight - 10) {
+      top = Math.max(10, winHeight - rect.height - 10);
+    }
+
+    setPos({ top, left });
+  }, [menu.x, menu.y]);
+
+  // Close on Escape
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const filePath = menu.path ?? menu.paths[0] ?? "";
+  const fileName = filePath.split("/").pop() ?? filePath;
+  const ext = fileName.includes(".") ? fileName.split(".").pop() : "";
+  const dirPath = filePath.includes("/") ? filePath.split("/").slice(0, -1).join("/") : "";
+
+  const copyToClipboard = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    notify.success(`${label} copied`);
+    onClose();
+  };
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ top: `${pos.top}px`, left: `${pos.left}px` }}
+      onClick={(e) => e.stopPropagation()}
+      className="fixed z-50 min-w-[210px] rounded-lg border border-border/80 bg-popover/95 p-1 text-xs text-popover-foreground shadow-xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-100 select-none"
+    >
+      {/* Show Diff */}
+      {menu.type === "file" && filePath && (
+        <button
+          type="button"
+          onClick={() => {
+            onSelectFile(filePath);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+        >
+          <Eye className="size-3.5 text-sky-500" />
+          <span>{t("changes.showDiff", "Show Diff")}</span>
+        </button>
+      )}
+
+      {/* Stage / Unstage */}
+      {menu.isStaged ? (
+        <button
+          type="button"
+          onClick={() => {
+            onUnstagePaths?.(menu.paths);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+        >
+          <Minus className="size-3.5 text-amber-500" />
+          <span>{t("actions.unstage", "Unstage")}</span>
+          <span className="ml-auto text-[10px] text-muted-foreground">-</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            onStagePaths?.(menu.paths);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+        >
+          <Plus className="size-3.5 text-emerald-500" />
+          <span>{t("actions.stage", "Stage")}</span>
+          <span className="ml-auto text-[10px] text-muted-foreground">+</span>
+        </button>
+      )}
+
+      {/* Rollback / Discard Changes */}
+      <button
+        type="button"
+        onClick={() => {
+          onDiscardPaths?.(menu.paths, menu.isStaged);
+          onClose();
+        }}
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-amber-500 transition-colors"
+      >
+        <Undo2 className="size-3.5 text-amber-500" />
+        <span>{t("changes.rollback", "Rollback Changes...")}</span>
+        <span className="ml-auto text-[10px] text-muted-foreground font-mono">⌘Z</span>
+      </button>
+
+      <div className="my-1 border-t border-border/60" />
+
+      {/* Reveal in Explorer */}
+      <button
+        type="button"
+        onClick={() => {
+          onReveal?.(menu.path);
+          onClose();
+        }}
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+      >
+        <FolderSymlink className="size-3.5 text-blue-500" />
+        <span>{t("changes.revealInExplorer", "Reveal in File Explorer")}</span>
+      </button>
+
+      {/* Open in Editor */}
+      {menu.type === "file" && filePath && (
+        <button
+          type="button"
+          onClick={() => {
+            onOpenInEditor?.(filePath);
+            onClose();
+          }}
+          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+        >
+          <ExternalLink className="size-3.5 text-primary" />
+          <span>{t("changes.openInEditor", "Open in System Editor")}</span>
+        </button>
+      )}
+
+      <div className="my-1 border-t border-border/60" />
+
+      {/* Copy Actions */}
+      {filePath && (
+        <>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(filePath, t("changes.copyRelativePath", "Relative path"))}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+          >
+            <Copy className="size-3.5 text-muted-foreground" />
+            <span>{t("changes.copyRelativePath", "Copy Relative Path")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              copyToClipboard(
+                repoPath ? `${repoPath.replace(/[/\\]$/, "")}/${filePath}` : filePath,
+                t("changes.copyAbsolutePath", "Absolute path"),
+              )
+            }
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+          >
+            <Copy className="size-3.5 text-muted-foreground" />
+            <span>{t("changes.copyAbsolutePath", "Copy Absolute Path")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(fileName, t("changes.copyFileName", "File name"))}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+          >
+            <Copy className="size-3.5 text-muted-foreground" />
+            <span>{t("changes.copyFileName", "Copy File Name")}</span>
+          </button>
+        </>
+      )}
+
+      <div className="my-1 border-t border-border/60" />
+
+      {/* Add to .gitignore */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setShowIgnoreSubmenu(!showIgnoreSubmenu)}
+          className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"
+        >
+          <div className="flex items-center gap-2">
+            <FileCode className="size-3.5 text-muted-foreground" />
+            <span>{t("changes.addToGitignore", "Add to .gitignore")}</span>
+          </div>
+          <ChevronRight className="size-3 text-muted-foreground" />
+        </button>
+
+        {showIgnoreSubmenu && (
+          <div className="my-1 rounded-md border border-border/60 bg-muted/40 p-1 flex flex-col gap-0.5 ml-2">
+            {menu.type === "file" && filePath && (
+              <button
+                type="button"
+                onClick={() => {
+                  onIgnore?.(`/${filePath}`);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-mono hover:bg-accent hover:text-accent-foreground"
+              >
+                <span>{t("changes.ignoreFile", "Ignore file ({{pattern}})", { pattern: `/${filePath}` })}</span>
+              </button>
+            )}
+            {ext && (
+              <button
+                type="button"
+                onClick={() => {
+                  onIgnore?.(`*.${ext}`);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-mono hover:bg-accent hover:text-accent-foreground"
+              >
+                <span>{t("changes.ignoreExt", "Ignore all {{ext}} files (*.{{ext}})", { ext })}</span>
+              </button>
+            )}
+            {dirPath && (
+              <button
+                type="button"
+                onClick={() => {
+                  onIgnore?.(`${dirPath}/*`);
+                  onClose();
+                }}
+                className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] font-mono hover:bg-accent hover:text-accent-foreground"
+              >
+                <span>{t("changes.ignoreDir", "Ignore directory ({{dir}}/*)", { dir: dirPath })}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="my-1 border-t border-border/60" />
+
+      {/* Delete permanently */}
+      <button
+        type="button"
+        onClick={() => {
+          onDeletePaths?.(menu.paths);
+          onClose();
+        }}
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
+      >
+        <Trash2 className="size-3.5 text-red-500" />
+        <span>{t("changes.deleteFile", "Delete File...")}</span>
+      </button>
+    </div>
+  );
+}
+
+// ----- Rollback / Discard Confirmation Dialog -----
+
+function DiscardConfirmDialog({
+  open,
+  paths,
+  isStaged: _isStaged,
+  onConfirm,
+  onClose,
+  t,
+}: {
+  open: boolean;
+  paths: string[];
+  isStaged: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl animate-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start gap-3">
+          <div className="rounded-full bg-amber-500/15 p-2 text-amber-500 shrink-0">
+            <AlertTriangle className="size-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-base font-semibold text-foreground">
+              {t("changes.discardTitle", "Discard Changes (Rollback)")}
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t(
+                "changes.discardConfirmText",
+                "Are you sure you want to discard local changes in {{count}} file(s)? This action cannot be undone.",
+                { count: paths.length },
+              )}
+            </p>
+          </div>
+        </div>
+
+        {/* File Preview list */}
+        <div className="mt-3 max-h-40 overflow-y-auto rounded-md border border-border/60 bg-muted/30 p-2 font-mono text-xs text-muted-foreground space-y-1">
+          {paths.map((p) => (
+            <div key={p} className="flex items-center gap-2 truncate">
+              <span className="size-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span className="truncate">{p}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+          >
+            {t("common.cancel", "Cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:bg-destructive/90 transition-colors shadow-xs"
+          >
+            {t("changes.discardBtn", "Discard Changes")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ----- Delete Confirmation Dialog -----
+
+function DeleteConfirmDialog({
+  open,
+  paths,
+  onConfirm,
+  onClose,
+  t,
+}: {
+  open: boolean;
+  paths: string[];
+  onConfirm: () => void;
+  onClose: () => void;
+  t: ReturnType<typeof useTranslation>["t"];
+}) {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl animate-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start gap-3">
+          <div className="rounded-full bg-red-500/15 p-2 text-red-500 shrink-0">
+            <Trash2 className="size-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-base font-semibold text-foreground">
+              {t("changes.deleteTitle", "Delete Files Permanently")}
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t(
+                "changes.deleteConfirmText",
+                "Are you sure you want to delete {{count}} file(s) permanently from disk?",
+                { count: paths.length },
+              )}
+            </p>
+          </div>
+        </div>
+
+        {/* File list preview */}
+        <div className="mt-3 max-h-40 overflow-y-auto rounded-md border border-border/60 bg-muted/30 p-2 font-mono text-xs text-muted-foreground space-y-1">
+          {paths.map((p) => (
+            <div key={p} className="flex items-center gap-2 truncate">
+              <span className="size-1.5 rounded-full bg-red-500 shrink-0" />
+              <span className="truncate">{p}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+          >
+            {t("common.cancel", "Cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:bg-destructive/90 transition-colors shadow-xs"
+          >
+            {t("common.delete", "Delete")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2060,8 +2828,6 @@ function FileGlyph({ path }: { path: string }) {
       : ext === "lock" || ext === "log"
         ? FileX
         : FileEdit;
-  // Use FilePlus for untracked would be nicer but we already color via status.
-  void FilePlus;
   return <Icon className="size-3.5 shrink-0 text-muted-foreground/70" />;
 }
 

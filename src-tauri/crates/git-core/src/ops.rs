@@ -288,6 +288,138 @@ pub fn unstage(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
     res
 }
 
+/// Discard changes in the working tree / index for the specified paths (Rollback / Revert like IntelliJ IDEA).
+pub fn discard_changes(repo: &RepoHandle, paths: &[String], is_staged: bool) -> GitResult<()> {
+    let start_time = std::time::Instant::now();
+    tracing::info!(
+        "[GitPilot BE] 🚀 Discard request: count={}, is_staged={}, sample={:?}",
+        paths.len(),
+        is_staged,
+        if paths.len() > 5 { &paths[..5] } else { paths }
+    );
+
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        if !paths.is_empty() {
+            let mut tracked_paths = Vec::new();
+            for p in paths {
+                let full = workdir.join(p);
+                let is_untracked = repo.with(|r| {
+                    if let Ok(status) = r.status_file(std::path::Path::new(p)) {
+                        Ok(status.contains(git2::Status::WT_NEW))
+                    } else {
+                        Ok(false)
+                    }
+                }).unwrap_or(false);
+
+                if is_untracked {
+                    if full.is_dir() {
+                        let _ = std::fs::remove_dir_all(&full);
+                    } else if full.exists() {
+                        let _ = std::fs::remove_file(&full);
+                    }
+                } else {
+                    tracked_paths.push(p.clone());
+                }
+            }
+
+            if !tracked_paths.is_empty() {
+                let mut cmd = crate::silent_command("git");
+                if is_staged {
+                    cmd.args(["restore", "--staged", "--worktree", "--"]);
+                } else {
+                    cmd.args(["restore", "--worktree", "--"]);
+                }
+                cmd.current_dir(&workdir);
+                for p in &tracked_paths {
+                    cmd.arg(p);
+                }
+                if let Ok(out) = cmd.output() {
+                    if out.status.success() {
+                        tracing::info!("[GitPilot BE] ✅ Discard completed via Native Git CLI in {:?}", start_time.elapsed());
+                        return Ok(());
+                    }
+                }
+
+                let mut checkout_cmd = crate::silent_command("git");
+                checkout_cmd.args(["checkout", "HEAD", "--"]).current_dir(&workdir);
+                for p in &tracked_paths {
+                    checkout_cmd.arg(p);
+                }
+                if let Ok(out) = checkout_cmd.output() {
+                    if out.status.success() {
+                        tracing::info!("[GitPilot BE] ✅ Discard completed via Git checkout fallback in {:?}", start_time.elapsed());
+                        return Ok(());
+                    }
+                }
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    // Libgit2 fallback
+    repo.with(|r| {
+        let head = r.head()?.peel_to_commit()?;
+        let head_tree = head.tree()?;
+        let mut cb = CheckoutBuilder::new();
+        cb.force();
+        for p in paths {
+            cb.path(p);
+        }
+        r.checkout_tree(head_tree.as_object(), Some(&mut cb))?;
+        if is_staged {
+            let mut index = r.index()?;
+            for p in paths {
+                let _ = index.remove_path(std::path::Path::new(p));
+                if let Ok(_) = head_tree.get_path(std::path::Path::new(p)) {
+                    let _ = index.add_path(std::path::Path::new(p));
+                }
+            }
+            index.write()?;
+        }
+        Ok(())
+    })
+}
+
+/// Append path or pattern to .gitignore
+pub fn ignore_path(repo: &RepoHandle, pattern: &str) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let gitignore_path = workdir.join(".gitignore");
+        let mut content = if gitignore_path.exists() {
+            std::fs::read_to_string(&gitignore_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let lines: Vec<&str> = content.lines().map(|l| l.trim()).collect();
+        if !lines.contains(&pattern.trim()) {
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push('\n');
+            }
+            content.push_str(pattern.trim());
+            content.push('\n');
+            std::fs::write(&gitignore_path, content)
+                .map_err(|e| GitError::Invalid(format!("Failed to write .gitignore: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// Delete files or folders from the working tree
+pub fn delete_files(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        for p in paths {
+            let full = workdir.join(p);
+            if full.is_dir() {
+                let _ = std::fs::remove_dir_all(&full);
+            } else if full.exists() {
+                let _ = std::fs::remove_file(&full);
+            }
+        }
+    }
+    Ok(())
+}
+
 // ----- Commit -----
 
 pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {

@@ -193,6 +193,32 @@ export const repos = {
     tauriInvoke<void>("stage", { input: { repo_path: repoPath, paths } }),
   unstage: (repoPath: string, paths: string[]) =>
     tauriInvoke<void>("unstage", { input: { repo_path: repoPath, paths } }),
+  discardChanges: (repoPath: string, paths: string[], isStaged = false) =>
+    tauriInvoke<void>("discard_changes", {
+      input: { repo_path: repoPath, paths, is_staged: isStaged },
+    }),
+  ignorePath: (repoPath: string, pattern: string) =>
+    tauriInvoke<void>("ignore_path", {
+      input: { repo_path: repoPath, pattern },
+    }),
+  deleteFiles: (repoPath: string, paths: string[]) =>
+    tauriInvoke<void>("delete_files", {
+      input: { repo_path: repoPath, paths },
+    }),
+  openInFileManager: (repoPath: string, relPath?: string | null) =>
+    tauriInvoke<void>("open_in_file_manager", {
+      input: {
+        repo_path: repoPath,
+        rel_path: relPath ?? null,
+      },
+    }),
+  openInEditor: (repoPath: string, relPath: string) =>
+    tauriInvoke<void>("open_in_editor", {
+      input: {
+        repo_path: repoPath,
+        rel_path: relPath,
+      },
+    }),
   commit: (input: {
     repo_path: string;
     message: string;

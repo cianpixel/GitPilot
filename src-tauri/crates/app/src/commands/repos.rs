@@ -197,6 +197,153 @@ pub async fn unstage(input: StageInput) -> CommandResult<()> {
     Ok(())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DiscardInput {
+    pub repo_path: String,
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub is_staged: bool,
+}
+
+#[tauri::command]
+pub async fn discard_changes(input: DiscardInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::ops::discard_changes(&handle, &input.paths, input.is_staged)?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IgnoreInput {
+    pub repo_path: String,
+    pub pattern: String,
+}
+
+#[tauri::command]
+pub async fn ignore_path(input: IgnoreInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::ops::ignore_path(&handle, &input.pattern)?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteFilesInput {
+    pub repo_path: String,
+    pub paths: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn delete_files(input: DeleteFilesInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    gc::ops::delete_files(&handle, &input.paths)?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpenFileManagerInput {
+    pub repo_path: String,
+    pub rel_path: Option<String>,
+}
+
+#[tauri::command]
+pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<()> {
+    let base = PathBuf::from(&input.repo_path);
+    let mut target = if let Some(ref rel) = input.rel_path {
+        if rel.is_empty() {
+            base.clone()
+        } else {
+            base.join(rel)
+        }
+    } else {
+        base.clone()
+    };
+
+    let is_file_to_select = target.exists() && target.is_file();
+    if !target.exists() {
+        let mut cur = target.as_path();
+        while let Some(parent) = cur.parent() {
+            if parent.exists() {
+                target = parent.to_path_buf();
+                break;
+            }
+            cur = parent;
+        }
+        if !target.exists() {
+            target = base;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let clean_path = target.to_string_lossy().replace('/', "\\");
+        if is_file_to_select {
+            let _ = gc::silent_command("explorer.exe")
+                .raw_arg(format!("/select,\"{clean_path}\""))
+                .spawn();
+        } else {
+            let _ = gc::silent_command("explorer.exe")
+                .raw_arg(format!("\"{clean_path}\""))
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if is_file_to_select {
+            let _ = gc::silent_command("open")
+                .arg("-R")
+                .arg(&target)
+                .spawn();
+        } else {
+            let _ = gc::silent_command("open")
+                .arg(&target)
+                .spawn();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dir = if is_file_to_select {
+            target.parent().unwrap_or(&target)
+        } else {
+            &target
+        };
+        let _ = gc::silent_command("xdg-open")
+            .arg(dir)
+            .spawn();
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpenEditorInput {
+    pub repo_path: String,
+    pub rel_path: String,
+}
+
+#[tauri::command]
+pub async fn open_in_editor(input: OpenEditorInput) -> CommandResult<()> {
+    let full = PathBuf::from(&input.repo_path).join(&input.rel_path);
+    #[cfg(target_os = "windows")]
+    {
+        let clean_path = full.to_string_lossy().replace('/', "\\");
+        let _ = gc::silent_command("cmd")
+            .args(["/c", "start", "", &clean_path])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = gc::silent_command("open")
+            .arg(&full)
+            .spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = gc::silent_command("xdg-open")
+            .arg(&full)
+            .spawn();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn commit(input: CommitInput) -> CommandResult<String> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
