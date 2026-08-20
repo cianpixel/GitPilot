@@ -340,6 +340,16 @@ export function DiffPane({
     };
   }, [repoPath, activeFileDiff, target, refreshKey, commitContext]);
 
+  const originalLineEnding = useMemo(() => {
+    if (!originalContent) return null;
+    return originalContent.includes("\r\n") ? "CRLF" : originalContent.includes("\n") ? "LF" : null;
+  }, [originalContent]);
+
+  const modifiedLineEnding = useMemo(() => {
+    if (!modifiedContent) return null;
+    return modifiedContent.includes("\r\n") ? "CRLF" : modifiedContent.includes("\n") ? "LF" : null;
+  }, [modifiedContent]);
+
   // Stage / Unstage actions
   async function stage(file: ipc.FileDiff) {
     if (!repoPath) return;
@@ -394,49 +404,111 @@ export function DiffPane({
     modified: monaco.editor.ITextModel | null;
   }>({ original: null, modified: null });
 
-  // Update Diff Models safely and navigate to first diff
-  const updateModels = useCallback((orig: string, mod: string, lang: string) => {
+  // Function to safely jump to first diff and focus cursor on target line
+  const jumpToFirstDiff = useCallback(() => {
     const editor = diffEditorRef.current;
-    if (!editor) return;
+    if (!editor) return false;
 
-    const oldOriginal = modelsRef.current.original;
-    const oldModified = modelsRef.current.modified;
+    try {
+      const changes = editor.getLineChanges();
+      if (changes && changes.length > 0) {
+        const firstChange = changes[0];
+        const targetLine =
+          firstChange.modifiedStartLineNumber > 0
+            ? firstChange.modifiedStartLineNumber
+            : firstChange.originalStartLineNumber > 0
+              ? firstChange.originalStartLineNumber
+              : 1;
 
-    const newOriginal = monaco.editor.createModel(orig, lang);
-    const newModified = monaco.editor.createModel(mod, lang);
+        const modifiedEditor = editor.getModifiedEditor();
+        const originalEditor = editor.getOriginalEditor();
 
-    modelsRef.current = {
-      original: newOriginal,
-      modified: newModified,
-    };
-
-    editor.setModel({
-      original: newOriginal,
-      modified: newModified,
-    });
-
-    // Safely dispose previous models AFTER new model is attached
-    if (oldOriginal) {
-      oldOriginal.dispose();
-    }
-    if (oldModified) {
-      oldModified.dispose();
-    }
-
-    // Auto-jump to first diff
-    const timer = setTimeout(() => {
-      try {
-        const changes = editor.getLineChanges();
-        if (changes && changes.length > 0) {
-          editor.goToDiff("next");
+        if (modifiedEditor) {
+          modifiedEditor.revealLineInCenter(targetLine, monaco.editor.ScrollType.Smooth);
+          modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
+          modifiedEditor.focus();
         }
-      } catch {
-        // ignore
+        if (originalEditor && firstChange.originalStartLineNumber > 0) {
+          originalEditor.revealLineInCenter(firstChange.originalStartLineNumber, monaco.editor.ScrollType.Smooth);
+          originalEditor.setPosition({ lineNumber: firstChange.originalStartLineNumber, column: 1 });
+        }
+        editor.goToDiff("next");
+        return true;
       }
-    }, 60);
-
-    return () => clearTimeout(timer);
+    } catch {
+      // ignore
+    }
+    return false;
   }, []);
+
+  // Update Diff Models safely and navigate to first diff
+  const updateModels = useCallback(
+    (orig: string, mod: string, lang: string) => {
+      const editor = diffEditorRef.current;
+      if (!editor) return;
+
+      const oldOriginal = modelsRef.current.original;
+      const oldModified = modelsRef.current.modified;
+
+      const newOriginal = monaco.editor.createModel(orig, lang);
+      const newModified = monaco.editor.createModel(mod, lang);
+
+      modelsRef.current = {
+        original: newOriginal,
+        modified: newModified,
+      };
+
+      editor.setModel({
+        original: newOriginal,
+        modified: newModified,
+      });
+
+      // Safely dispose previous models AFTER new model is attached
+      if (oldOriginal) {
+        oldOriginal.dispose();
+      }
+      if (oldModified) {
+        oldModified.dispose();
+      }
+
+      // Auto-jump to first diff using event listener + retries
+      let didJump = jumpToFirstDiff();
+      if (!didJump) {
+        const disposable = editor.onDidUpdateDiff(() => {
+          if (!didJump) {
+            didJump = jumpToFirstDiff();
+            if (didJump) disposable.dispose();
+          }
+        });
+        const t1 = setTimeout(() => {
+          if (!didJump) {
+            didJump = jumpToFirstDiff();
+            if (didJump) disposable.dispose();
+          }
+        }, 80);
+        const t2 = setTimeout(() => {
+          if (!didJump) {
+            didJump = jumpToFirstDiff();
+            if (didJump) disposable.dispose();
+          }
+        }, 250);
+        const t3 = setTimeout(() => {
+          if (!didJump) {
+            didJump = jumpToFirstDiff();
+            if (didJump) disposable.dispose();
+          }
+        }, 500);
+
+        return () => {
+          disposable.dispose();
+          clearTimeout(t1);
+          clearTimeout(t2);
+          clearTimeout(t3);
+        };
+      }
+    },
+    [jumpToFirstDiff],
+  );
 
   const contentRef = useRef({ original: originalContent, modified: modifiedContent, lang: fileLang });
   useEffect(() => {
@@ -524,6 +596,40 @@ export function DiffPane({
   useEffect(() => {
     updateModels(originalContent, modifiedContent, fileLang);
   }, [originalContent, modifiedContent, fileLang, updateModels]);
+
+  // Whenever user picks a file or focusPath changes, ensure first diff is jumped to & focused
+  useEffect(() => {
+    if (!activeFileDiff) return;
+    const editor = diffEditorRef.current;
+    if (!editor) return;
+
+    let didJump = jumpToFirstDiff();
+    if (!didJump) {
+      const disposable = editor.onDidUpdateDiff(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      });
+      const t1 = setTimeout(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      }, 100);
+      const t2 = setTimeout(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      }, 300);
+      return () => {
+        disposable.dispose();
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    }
+  }, [focusPath, activeFileDiff?.path, originalContent, modifiedContent, jumpToFirstDiff]);
 
   const nextDiff = () => {
     const editor = diffEditorRef.current;
@@ -766,6 +872,13 @@ export function DiffPane({
             </button>
           </div>
 
+          {/* Line ending badge (Unified mode) */}
+          {!isSideBySide && modifiedLineEnding && (
+            <span className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold bg-muted/80 text-muted-foreground border border-border/50">
+              {modifiedLineEnding}
+            </span>
+          )}
+
           {/* Stage / Unstage Quick Action (Only for working tree diffs) */}
           {!commitContext && (
             <button
@@ -800,31 +913,57 @@ export function DiffPane({
       {/* Revision Subheaders (IntelliJ Style) */}
       {isSideBySide && (
         <div className="grid grid-cols-2 border-b border-border/40 bg-muted/10 px-3 py-1 font-mono text-[11px] text-muted-foreground">
-          <div className="flex items-center gap-2 border-r border-border/30 pr-2">
-            <span className="font-semibold text-foreground/80">
-              {commitContext
-                ? commitContext.parentId
-                  ? `Base (${commitContext.parentId.slice(0, 7)})`
-                  : "Root commit"
-                : t("diff.baseRev", "Base (HEAD)")}
-            </span>
-            {activeFileDiff.status === "untracked" || activeFileDiff.status === "added" ? (
-              <span className="text-[10px] italic text-muted-foreground/70">
-                ({t("diff.untrackedHint", "Newly created file")})
+          <div className="flex items-center justify-between border-r border-border/30 pr-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-foreground/80">
+                {commitContext
+                  ? commitContext.parentId
+                    ? `Base (${commitContext.parentId.slice(0, 7)})`
+                    : "Root commit"
+                  : t("diff.baseRev", "Base (HEAD)")}
               </span>
-            ) : null}
+              {activeFileDiff.status === "untracked" || activeFileDiff.status === "added" ? (
+                <span className="text-[10px] italic text-muted-foreground/70">
+                  ({t("diff.untrackedHint", "Newly created file")})
+                </span>
+              ) : null}
+            </div>
+            {originalLineEnding && (
+              <span className="shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
+                {originalLineEnding}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-2 pl-3">
-            <span className="font-semibold text-foreground/80">
-              {commitContext
-                ? `Commit (${commitContext.commitId.slice(0, 7)})`
-                : t("diff.workingTreeRev", "Working Tree")}
-            </span>
-            {activeFileDiff.status === "deleted" ? (
-              <span className="text-[10px] italic text-red-500/80">
-                ({t("diff.emptyDeleted", "File deleted")})
+          <div className="flex items-center justify-between pl-3 pr-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-foreground/80">
+                {commitContext
+                  ? `Commit (${commitContext.commitId.slice(0, 7)})`
+                  : t("diff.workingTreeRev", "Working Tree")}
               </span>
-            ) : null}
+              {activeFileDiff.status === "deleted" ? (
+                <span className="text-[10px] italic text-red-500/80">
+                  ({t("diff.emptyDeleted", "File deleted")})
+                </span>
+              ) : null}
+            </div>
+            {modifiedLineEnding && (
+              <span
+                className={cn(
+                  "shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold border",
+                  originalLineEnding && originalLineEnding !== modifiedLineEnding
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                    : "bg-muted/80 text-muted-foreground/90 border-border/50",
+                )}
+                title={
+                  originalLineEnding && originalLineEnding !== modifiedLineEnding
+                    ? `Line endings changed from ${originalLineEnding} to ${modifiedLineEnding}`
+                    : undefined
+                }
+              >
+                {modifiedLineEnding}
+              </span>
+            )}
           </div>
         </div>
       )}
