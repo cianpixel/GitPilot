@@ -44,6 +44,7 @@ export default {
     close: "Close",
     browse: "Browse…",
     refresh: "Refresh",
+    removeAllRepos: "Remove all repositories",
   },
   accounts: {
     title: "Accounts",
@@ -63,6 +64,12 @@ export default {
     waiting: "Waiting for authorization…",
     switcherHint: "Switch account quickly:",
     shortcutHint: "⌘⇧A / Ctrl+Shift+A",
+    setAsDefault: "Set as default account",
+    unsetDefault: "Unset default account",
+    defaultBadge: "Default",
+    confirmDeleteTitle: "Remove account",
+    confirmDelete: 'Remove account "{{name}}"? Stored credentials in OS keyring will also be deleted.',
+    removed: "Account removed",
   },
   commit: {
     title: "Commit Changes",
@@ -97,6 +104,7 @@ export default {
     noLink: "— No link —",
     linkedHint:
       "When you commit with this identity, also switch the active GitHub/GitLab account.",
+    confirmDeleteTitle: "Remove identity",
     confirmDelete: 'Remove identity "{{name}}"?',
     managerTitle: "Git identities",
     managerSearch: "Search by name, email, or provider…",
@@ -109,6 +117,9 @@ export default {
     managerOpenTooltip: "Open the git identities manager",
     repoAuthorHint: "From repo config: {{name}} <{{email}}>",
     saveImplicit: "Save as a curated identity",
+    setAsDefault: "Set as default identity",
+    unsetDefault: "Unset default identity",
+    defaultBadge: "Default",
   },
   diff: {
     stagedChanges: "Staged",
@@ -126,6 +137,7 @@ export default {
     prevFile: "Previous file",
     fileIndex: "File {{current}} of {{total}}",
     ignoreWhitespace: "Ignore whitespace",
+    wordWrap: "Toggle word wrap",
     baseRev: "Base (HEAD)",
     workingTreeRev: "Working Tree",
     binaryFile: "Binary file cannot be displayed",
@@ -320,6 +332,7 @@ export default {
     someReposFailed: "{{count}} folders could not be added (already added or invalid path)",
     repoCloned: "Repository cloned",
     repoRemoved: "Removed",
+    allReposRemoved: "All repositories removed",
     refreshed: "Refreshed",
     stagedAll: "All changes staged",
     unstagedAll: "All changes unstaged",
@@ -405,6 +418,10 @@ export default {
   },
   confirm: {
     removeRepo: 'Remove "{{name}}" from GitPilot?',
+    removeRepoTitle: "Remove repository",
+    removeRepoDesc: 'Remove "{{name}}" from GitPilot? Your files on disk will not be deleted.',
+    removeAllReposTitle: "Remove all repositories",
+    removeAllReposDesc: "Remove all {{count}} repositories from GitPilot? Your local files and Git history on disk will not be deleted.",
   },
   errors: {
     notARepo: "Not a git repository",

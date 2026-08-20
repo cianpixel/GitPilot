@@ -361,14 +361,7 @@ export function RepoManageDialog({
                               className="size-7 shrink-0 rounded-full"
                             />
                           ) : (
-                            <span
-                              className={cn(
-                                "flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-xs",
-                                a.provider === "github"
-                                  ? "bg-provider-github/20 text-provider-github"
-                                  : "bg-provider-gitlab/20 text-provider-gitlab",
-                              )}
-                            >
+                            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted border border-border/60 font-mono text-xs font-semibold">
                               {a.username[0]?.toUpperCase()}
                             </span>
                           )}
@@ -379,13 +372,13 @@ export function RepoManageDialog({
                               </span>
                               <span
                                 className={cn(
-                                  "shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px]",
+                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] border",
                                   a.provider === "github"
-                                    ? "bg-provider-github/15 text-provider-github"
-                                    : "bg-provider-gitlab/15 text-provider-gitlab",
+                                    ? "border-border/70 bg-muted/70 text-foreground"
+                                    : "border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400",
                                 )}
                               >
-                                {a.provider}
+                                {a.provider === "github" ? "GitHub" : "GitLab"}
                               </span>
                             </div>
                             <div className="truncate font-mono text-xs text-muted-foreground">

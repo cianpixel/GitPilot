@@ -19,6 +19,7 @@ pub struct AddAccountInput {
     /// PAT / OAuth access token. Stored in the OS keyring; never persisted
     /// to SQLite or returned over IPC after creation.
     pub token: String,
+    pub is_default: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -28,6 +29,7 @@ pub struct UpdateAccountInput {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub token: Option<String>,
+    pub is_default: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +43,7 @@ pub struct AccountView {
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// Convenience flag: true if this is the most recently used account.
     pub is_current: bool,
+    pub is_default: bool,
 }
 
 #[tauri::command]
@@ -57,6 +60,7 @@ pub async fn list_accounts(state: State<'_, AppState>) -> CommandResult<Vec<Acco
             display_name: a.display_name,
             avatar_url: a.avatar_url,
             created_at: a.created_at,
+            is_default: a.is_default,
         })
         .collect())
 }
@@ -66,13 +70,16 @@ pub async fn add_account(
     state: State<'_, AppState>,
     input: AddAccountInput,
 ) -> CommandResult<AccountView> {
-    let account = Account::new(
+    let mut account = Account::new(
         input.provider,
         input.username.clone(),
         input.email.clone(),
         input.display_name.clone(),
         input.avatar_url.clone(),
     );
+    if let Some(is_def) = input.is_default {
+        account.is_default = is_def;
+    }
 
     // 1. Store the token in the OS keyring.
     let store = KeyringStore::new();
@@ -98,6 +105,7 @@ pub async fn add_account(
         display_name: account.display_name,
         avatar_url: account.avatar_url,
         created_at: account.created_at,
+        is_default: account.is_default,
     })
 }
 
@@ -116,6 +124,7 @@ pub async fn update_account(
             email: input.email,
             display_name: input.display_name,
             avatar_url: input.avatar_url.map(Some),
+            is_default: input.is_default,
         },
     )?;
 
@@ -143,7 +152,17 @@ pub async fn update_account(
         display_name: acc.display_name,
         avatar_url: acc.avatar_url,
         created_at: acc.created_at,
+        is_default: acc.is_default,
     })
+}
+
+#[tauri::command]
+pub async fn set_default_account(
+    state: State<'_, AppState>,
+    id: Option<Uuid>,
+) -> CommandResult<()> {
+    db::accounts::set_default(&state.db, id)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -172,6 +191,7 @@ pub async fn current_account(state: State<'_, AppState>) -> CommandResult<Option
         display_name: a.display_name,
         avatar_url: a.avatar_url,
         created_at: a.created_at,
+        is_default: a.is_default,
     }))
 }
 

@@ -16,6 +16,7 @@ import { cn, formatRelativeTime } from "@/lib/utils";
 import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
 import { RepoManageDialog } from "@/features/repos/RepoManageDialog";
 import { notify } from "@/lib/toast";
+import { confirmAction } from "@/lib/confirm";
 import { t as tr } from "i18next";
 
 interface Props {
@@ -25,8 +26,15 @@ interface Props {
 
 export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const { t } = useTranslation();
-  const { repos, activeRepoId, selectRepo, removeRepo, loadRepos, reorderRepos } =
-    useRepoStore();
+  const {
+    repos,
+    activeRepoId,
+    selectRepo,
+    removeRepo,
+    removeAllRepos,
+    loadRepos,
+    reorderRepos,
+  } = useRepoStore();
   const [busy, setBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -56,11 +64,45 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   }
 
   async function remove(id: string, name: string) {
-    if (!confirm(tr("confirm.removeRepo", `Remove "${name}" from GitPilot?`)))
-      return;
+    const ok = await confirmAction({
+      title: t("confirm.removeRepoTitle", "Remove repository"),
+      description: t(
+        "confirm.removeRepoDesc",
+        `Remove "${name}" from GitPilot? Your files on disk will not be deleted.`,
+        { name },
+      ),
+      confirmText: t("actions.remove", "Remove"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
     try {
       await removeRepo(id);
       notify.success(tr("toast.repoRemoved", "Removed"));
+      onRepoMutated?.();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  }
+
+  async function removeAll() {
+    if (repos.length === 0) return;
+    const ok = await confirmAction({
+      title: t("confirm.removeAllReposTitle", "Remove all repositories"),
+      description: t(
+        "confirm.removeAllReposDesc",
+        `Remove all ${repos.length} repositories from GitPilot? Your local files and Git history on disk will not be deleted.`,
+        { count: repos.length },
+      ),
+      confirmText: t("actions.removeAllRepos", "Remove all"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    try {
+      await removeAllRepos();
+      notify.success(tr("toast.allReposRemoved", "All repositories removed"));
+      onRepoMutated?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     }
@@ -90,6 +132,16 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
           >
             <Plus className="size-4" />
           </button>
+          {repos.length > 0 && (
+            <button
+              onClick={removeAll}
+              className="rounded-md p-1 text-muted-foreground/70 hover:bg-accent hover:text-destructive transition-colors"
+              title={t("actions.removeAllRepos", "Remove all repositories")}
+              aria-label="Remove all repositories"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
         </div>
       </header>
 

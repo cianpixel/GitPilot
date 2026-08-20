@@ -8,7 +8,9 @@ interface RepoState {
   setIsPushing: (pushing: boolean) => void;
   loadRepos: () => Promise<void>;
   addRepo: (path: string) => Promise<ipc.RepoRecord>;
+  addRepos: (paths: string[]) => Promise<ipc.RepoRecord[]>;
   removeRepo: (id: string) => Promise<void>;
+  removeAllRepos: () => Promise<void>;
   selectRepo: (id: string | null) => void;
   reorderRepos: (newOrder: ipc.RepoRecord[]) => void;
 }
@@ -45,6 +47,24 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     set({ activeRepoId: repo.id });
     return repo;
   },
+  async addRepos(paths) {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleanPaths.length === 0) return [];
+    const added: ipc.RepoRecord[] = [];
+    for (const p of cleanPaths) {
+      try {
+        const repo = await ipc.repos.add(p);
+        added.push(repo);
+      } catch (err) {
+        console.error(`Failed to add repo at ${p}:`, err);
+      }
+    }
+    await get().loadRepos();
+    if (added.length > 0) {
+      set({ activeRepoId: added[0].id });
+    }
+    return added;
+  },
   async removeRepo(id) {
     await ipc.repos.remove(id);
     const next = get().repos.filter((r) => r.id !== id);
@@ -52,6 +72,14 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       repos: next,
       activeRepoId:
         get().activeRepoId === id ? next[0]?.id ?? null : get().activeRepoId,
+    });
+  },
+  async removeAllRepos() {
+    await ipc.repos.removeAll();
+    localStorage.removeItem("gitpilot.repos.order");
+    set({
+      repos: [],
+      activeRepoId: null,
     });
   },
   selectRepo(id) {

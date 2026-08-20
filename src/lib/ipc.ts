@@ -28,6 +28,7 @@ export interface AccountView {
   avatar_url: string | null;
   created_at: string;
   is_current: boolean;
+  is_default: boolean;
 }
 
 export interface AddAccountInput {
@@ -37,6 +38,7 @@ export interface AddAccountInput {
   display_name: string;
   avatar_url: string | null;
   token: string;
+  is_default?: boolean | null;
 }
 
 export interface UpdateAccountInput {
@@ -45,6 +47,7 @@ export interface UpdateAccountInput {
   display_name?: string;
   avatar_url?: string | null;
   token?: string;
+  is_default?: boolean | null;
 }
 
 export const accounts = {
@@ -53,6 +56,8 @@ export const accounts = {
     tauriInvoke<AccountView>("add_account", { input }),
   update: (id: string, input: UpdateAccountInput) =>
     tauriInvoke<AccountView>("update_account", { id, input }),
+  setDefault: (id: string | null) =>
+    tauriInvoke<void>("set_default_account", { id }),
   remove: (id: string) => tauriInvoke<void>("remove_account", { id }),
   current: () => tauriInvoke<AccountView | null>("current_account"),
   /** Touch last_used_at so the next app launch restores this account. */
@@ -165,6 +170,7 @@ export const repos = {
   add: (path: string) =>
     tauriInvoke<RepoRecord>("add_repo", { input: { path } }),
   remove: (id: string) => tauriInvoke<void>("remove_repo", { id }),
+  removeAll: () => tauriInvoke<void>("remove_all_repos"),
   init: (path: string) => tauriInvoke<void>("git_init", { repoPath: path }),
   isRepo: (path: string) => tauriInvoke<boolean>("is_git_repo", { path }),
   scanStatus: (repoPath: string) =>
@@ -541,6 +547,7 @@ export interface GitIdentityView {
   linked_account_id: string | null;
   last_used_at: string | null;
   created_at: string;
+  is_default: boolean;
 }
 
 export interface UpsertGitIdentityInput {
@@ -550,12 +557,15 @@ export interface UpsertGitIdentityInput {
   avatar_url: string | null;
   provider: string | null;
   linked_account_id: string | null;
+  is_default?: boolean | null;
 }
 
 export const gitIdentities = {
   list: () => tauriInvoke<GitIdentityView[]>("list_git_identities"),
   upsert: (input: UpsertGitIdentityInput) =>
     tauriInvoke<GitIdentityView>("upsert_git_identity", { input }),
+  setDefault: (id: string | null) =>
+    tauriInvoke<void>("set_default_git_identity", { id }),
   delete: (id: string) =>
     tauriInvoke<void>("delete_git_identity", { id }),
   touch: (id: string) => tauriInvoke<void>("touch_git_identity", { id }),

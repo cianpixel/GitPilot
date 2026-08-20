@@ -6,6 +6,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useThemeStore } from "@/app/theme";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
+import { confirmAction } from "@/lib/confirm";
 import { t as tr } from "i18next";
 
 /**
@@ -80,6 +81,36 @@ export function useCommandBridge() {
             });
           } catch (e) {
             notify.error(notify.fromError(e));
+          }
+        },
+      }),
+      register({
+        id: "repos.removeAll",
+        label: tr("cmd.removeAllRepos", "Remove all repositories"),
+        group: "Repository",
+        perform: async () => {
+          const count = useRepoStore.getState().repos.length;
+          if (count === 0) {
+            notify.info(tr("empty.noRepos", "No repositories to remove"));
+            return;
+          }
+          const ok = await confirmAction({
+            title: tr("confirm.removeAllReposTitle", "Remove all repositories"),
+            description: tr(
+              "confirm.removeAllReposDesc",
+              `Remove all ${count} repositories from GitPilot? Your local files and Git history on disk will not be deleted.`,
+              { count },
+            ),
+            confirmText: tr("actions.removeAllRepos", "Remove all"),
+            cancelText: tr("actions.cancel", "Cancel"),
+            variant: "danger",
+          });
+          if (!ok) return;
+          try {
+            await useRepoStore.getState().removeAllRepos();
+            notify.success(tr("toast.allReposRemoved", "All repositories removed"));
+          } catch (e) {
+            notify.error(notify.humanize(notify.fromError(e)));
           }
         },
       }),

@@ -7,6 +7,7 @@ import {
   X,
   Bookmark,
   GitBranch,
+  Star,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -93,9 +94,20 @@ export function GitIdentityPicker({
   // Resolve what the chip button should display.
   // Priority: curated row matching `value` > caller-supplied current
   // selection (selected) > repo implicit identity > fallback chain.
-  const selected =
-    identities.find((i) => i.id === value) ??
-    (value === null ? { id: null, name: fallbackName, email: fallbackEmail } : null);
+  const curated = identities.find((i) => i.id === value);
+  const effectiveName =
+    curated?.name ||
+    (value === null ? fallbackName : "") ||
+    implicit?.name ||
+    (repoIdentity?.name ?? "");
+  const effectiveEmail =
+    curated?.email ||
+    (value === null ? fallbackEmail : "") ||
+    implicit?.email ||
+    (repoIdentity?.email ?? "");
+
+  const displayName = effectiveName.trim() || "—";
+  const displayEmail = effectiveEmail.trim();
 
   function pick(i: ipc.GitIdentityView) {
     onChange({ id: i.id, name: i.name, email: i.email });
@@ -151,11 +163,11 @@ export function GitIdentityPicker({
         <UserCircle2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs leading-tight">
           <span className="break-all font-medium">
-            {selected?.name ?? "—"}
+            {displayName}
           </span>
-          {selected?.email && (
+          {displayEmail && (
             <span className="break-all text-muted-foreground">
-              &lt;{selected.email}&gt;
+              &lt;{displayEmail}&gt;
             </span>
           )}
         </span>
@@ -178,7 +190,7 @@ export function GitIdentityPicker({
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent",
                     value === null &&
-                      selected?.email === implicit.email &&
+                      displayEmail === implicit.email &&
                       "bg-accent",
                   )}
                 >
@@ -241,7 +253,12 @@ export function GitIdentityPicker({
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">{i.name}</div>
+                      <div className="flex items-center gap-1.5 truncate">
+                        <span className="truncate font-medium">{i.name}</span>
+                        {i.is_default && (
+                          <Star className="size-2.5 shrink-0 fill-amber-500 text-amber-500" />
+                        )}
+                      </div>
                       <div className="truncate text-muted-foreground">
                         {i.email}
                       </div>

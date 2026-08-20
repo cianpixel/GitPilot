@@ -22,6 +22,8 @@ pub struct BackupIdentityItem {
     pub email: String,
     pub avatar_url: Option<String>,
     pub provider: Option<String>,
+    #[serde(default)]
+    pub is_default: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,6 +126,7 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
             email: i.email,
             avatar_url: i.avatar_url,
             provider: i.provider,
+            is_default: Some(i.is_default),
         })
         .collect();
 
@@ -155,9 +158,8 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
 
 /// Validate a backup JSON string and return its summary.
 pub fn validate_backup(json_str: &str) -> DbResult<BackupSummary> {
-    let data: BackupDataV1 = serde_json::from_str(json_str).map_err(|e| {
-        DbError::Migration(format!("Invalid backup JSON format: {e}"))
-    })?;
+    let data: BackupDataV1 = serde_json::from_str(json_str)
+        .map_err(|e| DbError::Migration(format!("Invalid backup JSON format: {e}")))?;
 
     if data.version != 1 {
         return Err(DbError::Migration(format!(
@@ -204,8 +206,8 @@ pub fn import_backup(
 
     let now = Utc::now().timestamp();
 
-    db.with_conn(|conn| {
-        let tx = conn.transaction()?;
+    db.with_conn(|c| {
+        let tx = c.unchecked_transaction()?;
 
         // 1. Repositories
         if options.include_repos {
@@ -223,12 +225,13 @@ pub fn import_backup(
 
             for r in backup.repos {
                 let id = Uuid::new_v4().to_string();
-                let settings_json = serde_json::to_string(&r.settings).unwrap_or_else(|_| "{}".to_string());
+                let settings_str = serde_json::to_string(&r.settings)
+                    .unwrap_or_else(|_| "{}".to_string());
                 insert_repo_stmt.execute(params![
                     id,
                     r.path,
                     r.name,
-                    settings_json,
+                    settings_str,
                     now
                 ])?;
                 report.repos_imported += 1;
@@ -242,22 +245,25 @@ pub fn import_backup(
             }
 
             let mut insert_id_stmt = tx.prepare(
-                "INSERT INTO git_identities (id, name, email, avatar_url, provider, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO git_identities (id, name, email, avatar_url, provider, created_at, is_default)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(name, email) DO UPDATE SET
                     avatar_url = excluded.avatar_url,
-                    provider = excluded.provider",
+                    provider = excluded.provider,
+                    is_default = excluded.is_default",
             )?;
 
             for i in backup.git_identities {
                 let id = Uuid::new_v4().to_string();
+                let is_def = if i.is_default == Some(true) { 1 } else { 0 };
                 insert_id_stmt.execute(params![
                     id,
                     i.name,
                     i.email,
                     i.avatar_url,
                     i.provider,
-                    now
+                    now,
+                    is_def,
                 ])?;
                 report.identities_imported += 1;
             }
@@ -329,6 +335,7 @@ mod tests {
                 avatar_url: None,
                 provider: None,
                 linked_account_id: None,
+                is_default: None,
             },
         )
         .unwrap();
@@ -350,13 +357,8 @@ mod tests {
 
         // Test import in memory
         let db2 = Db::open_in_memory().unwrap();
-        let report = import_backup(
-            &db2,
-            backup,
-            ImportMode::Merge,
-            ImportOptions::default(),
-        )
-        .unwrap();
+        let report =
+            import_backup(&db2, backup, ImportMode::Merge, ImportOptions::default()).unwrap();
 
         assert_eq!(report.repos_imported, 1);
         assert_eq!(report.identities_imported, 1);

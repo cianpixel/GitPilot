@@ -1,4 +1,4 @@
-﻿//! Repository records. Accounts live elsewhere (in `gitpilot-accounts`); this
+//! Repository records. Accounts live elsewhere (in `gitpilot-accounts`); this
 //! module only deals with the user-added repo list and per-repo preferences.
 
 use crate::{Db, DbResult};
@@ -98,6 +98,13 @@ pub fn remove(db: &Db, id: Uuid) -> DbResult<()> {
         if n == 0 {
             return Err(crate::DbError::NotFound);
         }
+        Ok(())
+    })
+}
+
+pub fn remove_all(db: &Db) -> DbResult<()> {
+    db.with_conn(|c| {
+        c.execute("DELETE FROM repos", [])?;
         Ok(())
     })
 }

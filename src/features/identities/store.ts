@@ -6,6 +6,7 @@ interface GitIdentityState {
   loading: boolean;
   load: () => Promise<void>;
   upsert: (input: ipc.UpsertGitIdentityInput) => Promise<ipc.GitIdentityView>;
+  setDefault: (id: string | null) => Promise<void>;
   remove: (id: string) => Promise<void>;
   touch: (id: string) => Promise<void>;
 }
@@ -24,9 +25,13 @@ export const useGitIdentityStore = create<GitIdentityState>((set, get) => ({
   },
   async upsert(input) {
     const saved = await ipc.gitIdentities.upsert(input);
-    // Reload to keep ORDER BY last_used_at consistent without in-memory sort.
+    // Reload to keep ORDER BY is_default, last_used_at consistent without in-memory sort.
     await get().load();
     return saved;
+  },
+  async setDefault(id) {
+    await ipc.gitIdentities.setDefault(id);
+    await get().load();
   },
   async remove(id) {
     await ipc.gitIdentities.delete(id);

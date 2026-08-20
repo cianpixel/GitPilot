@@ -22,6 +22,7 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [linkedAccountId, setLinkedAccountId] = useState<string | null>(null);
+  const [isDefault, setIsDefault] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -29,6 +30,7 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
     setName(editing?.name ?? "");
     setEmail(editing?.email ?? "");
     setLinkedAccountId(editing?.linked_account_id ?? null);
+    setIsDefault(editing?.is_default ?? false);
   }, [open, editing]);
 
   async function save() {
@@ -45,6 +47,7 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
         avatar_url: editing?.avatar_url ?? null,
         provider,
         linked_account_id: linkedAccountId,
+        is_default: isDefault,
       });
       onClose();
     } finally {
@@ -153,6 +156,18 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
                   </p>
                 </div>
               )}
+
+              <label className="flex items-center gap-2 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => setIsDefault(e.target.checked)}
+                  className="rounded border-border size-3.5 text-primary accent-primary"
+                />
+                <span className="text-xs font-medium text-foreground">
+                  {t("identities.setAsDefault", "Set as default git identity")}
+                </span>
+              </label>
             </div>
 
             <div className="mt-5 flex items-center justify-between gap-2">

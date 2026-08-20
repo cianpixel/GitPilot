@@ -14,6 +14,7 @@ interface AccountState {
   switcherOpen: boolean;
   load: () => Promise<void>;
   add: (input: ipc.AddAccountInput) => Promise<ipc.AccountView>;
+  setDefault: (id: string | null) => Promise<void>;
   remove: (id: string) => Promise<void>;
   setSwitcherOpen: (open: boolean) => void;
   toggleSwitcher: () => void;
@@ -36,15 +37,20 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       ipc.accounts.list(),
       ipc.accounts.current(),
     ]);
+    const defaultAcct = accounts.find((a) => a.is_default);
     set({
       accounts,
-      globalCurrent: current ?? null,
+      globalCurrent: current ?? defaultAcct ?? null,
     });
   },
   async add(input) {
     const acct = await ipc.accounts.add(input);
     await get().load();
     return acct;
+  },
+  async setDefault(id) {
+    await ipc.accounts.setDefault(id);
+    await get().load();
   },
   async remove(id) {
     await ipc.accounts.remove(id);
@@ -84,7 +90,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 /**
  * Resolve the account to use for a given repository's remote operations.
  * Priority: per-repo DB preference (`preferred_account_id` on the repo) →
- * globalCurrent. Returns `null` if neither is set.
+ * globalCurrent → default account (is_default). Returns `null` if none set.
  */
 export function useAccountForRepo(
   repoId: string | null | undefined,
@@ -97,7 +103,7 @@ export function useAccountForRepo(
     if (prefId) {
       return s.accounts.find((a) => a.id === prefId) ?? null;
     }
-    return s.globalCurrent;
+    return s.globalCurrent ?? s.accounts.find((a) => a.is_default) ?? null;
   });
   return account;
 }

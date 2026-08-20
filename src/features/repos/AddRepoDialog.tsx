@@ -17,30 +17,46 @@ interface Props {
 export function AddRepoDialog({ open, onClose, onAdded }: Props) {
   const { t } = useTranslation();
   const addRepo = useRepoStore((s) => s.addRepo);
+  const addRepos = useRepoStore((s) => s.addRepos);
   const [url, setUrl] = useState("");
   const [dest, setDest] = useState("");
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"local" | "clone">("local");
 
   async function pickFolder() {
-    const picked = await openDialog({ directory: true, multiple: false });
+    const picked = await openDialog({ directory: true, multiple: true });
     if (typeof picked === "string") {
       setDest(picked);
     } else if (Array.isArray(picked)) {
-      const arr = picked as string[];
-      if (arr.length > 0) setDest(arr[0]!);
+      const arr = (picked as string[]).filter(Boolean);
+      if (arr.length === 1) {
+        setDest(arr[0]!);
+      } else if (arr.length > 1) {
+        setDest(arr.join("; "));
+      }
     }
   }
 
   async function addLocal() {
-    if (!dest.trim()) {
+    const raw = dest.trim();
+    if (!raw) {
       notify.warning(t("empty.destHint", "Pick a folder first"));
       return;
     }
     setBusy(true);
     try {
-      await addRepo(dest.trim());
-      notify.success(t("toast.repoAdded", "Repository added"));
+      const paths = raw.split(/[;\n]/).map((p) => p.trim()).filter(Boolean);
+      if (paths.length > 1) {
+        const added = await addRepos(paths);
+        if (added.length > 0) {
+          notify.success(
+            t("toast.multipleReposAdded", `Added ${added.length} repositories`),
+          );
+        }
+      } else if (paths.length === 1) {
+        await addRepo(paths[0]!);
+        notify.success(t("toast.repoAdded", "Repository added"));
+      }
       onAdded?.();
       onClose();
       setDest("");
@@ -59,9 +75,8 @@ export function AddRepoDialog({ open, onClose, onAdded }: Props) {
     setBusy(true);
     try {
       await ipc.repos.clone(url.trim(), dest.trim());
+      await addRepo(dest.trim());
       notify.success(t("toast.repoCloned", "Repository cloned"));
-      // After clone, register the new repo by reloading.
-      await useRepoStore.getState().loadRepos();
       onAdded?.();
       onClose();
       setUrl("");

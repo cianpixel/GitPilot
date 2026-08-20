@@ -39,8 +39,9 @@ pub async fn save_backup_to_file(
     preferences: Option<serde_json::Value>,
 ) -> CommandResult<()> {
     let backup = export_backup(&state.db, preferences)?;
-    let json_str = serde_json::to_string_pretty(&backup)
-        .map_err(|e| crate::commands::CommandError::Internal(format!("JSON serialization error: {e}")))?;
+    let json_str = serde_json::to_string_pretty(&backup).map_err(|e| {
+        crate::commands::CommandError::Internal(format!("JSON serialization error: {e}"))
+    })?;
     std::fs::write(&file_path, json_str)?;
     Ok(())
 }

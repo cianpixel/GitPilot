@@ -247,24 +247,52 @@ export function ChangesPane({
   useEffect(() => {
     if (!repo) return;
     let cancelled = false;
-    loadIdentities();
-    ipc.git
-      .identity(repo.path)
-      .then((id) => {
-        if (cancelled) return;
-        const ri = {
-          name: id.name ?? "",
-          email: id.email ?? "",
-        };
-        setRepoIdentity(ri);
-        // Reset ad-hoc selection unless the user explicitly picked one.
-        if (!identityDirty) {
-          setSelectedIdentityId(null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setRepoIdentity(null);
-      });
+    loadIdentities().then(() => {
+      if (cancelled) return;
+      ipc.git
+        .identity(repo.path)
+        .then(async (id) => {
+          if (cancelled) return;
+          let name = id.name ?? "";
+          let email = id.email ?? "";
+          if (!name || !email) {
+            try {
+              const globalId = await ipc.git.globalIdentity();
+              if (!name && globalId.name) name = globalId.name;
+              if (!email && globalId.email) email = globalId.email;
+            } catch {
+              /* ignore */
+            }
+          }
+          const hasRepoUser = Boolean(name.trim() && email.trim());
+          const ri = hasRepoUser ? { name, email } : null;
+          setRepoIdentity(ri);
+
+          // If user hasn't explicitly modified identity for this session:
+          if (!identityDirty) {
+            const currentIdentities = useGitIdentityStore.getState().identities;
+            if (hasRepoUser) {
+              const match = currentIdentities.find(
+                (i) => i.email.toLowerCase() === email.toLowerCase(),
+              );
+              setSelectedIdentityId(match ? match.id : null);
+            } else {
+              // Repo has no git user: fallback to default curated identity if set!
+              const defaultIdentity = currentIdentities.find((i) => i.is_default);
+              setSelectedIdentityId(defaultIdentity ? defaultIdentity.id : null);
+            }
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRepoIdentity(null);
+            if (!identityDirty) {
+              const defaultIdentity = useGitIdentityStore.getState().identities.find((i) => i.is_default);
+              setSelectedIdentityId(defaultIdentity ? defaultIdentity.id : null);
+            }
+          }
+        });
+    });
     return () => {
       cancelled = true;
     };
@@ -288,7 +316,8 @@ export function ChangesPane({
    * Priority:
    *   1. Curated identity picked by user (and present in store).
    *   2. `repoIdentity` from `git config user.{name,email}` for this repo.
-   *   3. Global git config as a last resort.
+   *   3. Default curated identity from store (if configured).
+   *   4. Global git config as a last resort.
    * Returns null if nothing usable — caller surfaces an error toast.
    */
   async function resolveAuthor(): Promise<{ name: string; email: string } | null> {
@@ -309,7 +338,12 @@ export function ChangesPane({
         /* ignore */
       }
     }
-    // 3. Global config.
+    // 3. Default curated identity.
+    const defaultIdentity = identities.find((i) => i.is_default);
+    if (defaultIdentity) {
+      return { name: defaultIdentity.name, email: defaultIdentity.email };
+    }
+    // 4. Global config.
     try {
       const g = await ipc.git.globalIdentity();
       if (g.name && g.email) return { name: g.name, email: g.email };

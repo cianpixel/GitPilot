@@ -21,6 +21,7 @@ pub struct GitIdentityView {
     pub linked_account_id: Option<Uuid>,
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    pub is_default: bool,
 }
 
 impl From<db::git_identities::GitIdentity> for GitIdentityView {
@@ -34,6 +35,7 @@ impl From<db::git_identities::GitIdentity> for GitIdentityView {
             linked_account_id: g.linked_account_id,
             last_used_at: g.last_used_at,
             created_at: g.created_at,
+            is_default: g.is_default,
         }
     }
 }
@@ -48,6 +50,7 @@ pub struct UpsertIdentityInput {
     /// "github" | "gitlab" | NULL
     pub provider: Option<String>,
     pub linked_account_id: Option<Uuid>,
+    pub is_default: Option<bool>,
 }
 
 #[tauri::command]
@@ -76,9 +79,19 @@ pub async fn upsert_git_identity(
             avatar_url: input.avatar_url.as_deref(),
             provider: provider_norm.as_deref(),
             linked_account_id: input.linked_account_id,
+            is_default: input.is_default,
         },
     )?;
     Ok(row.into())
+}
+
+#[tauri::command]
+pub async fn set_default_git_identity(
+    state: State<'_, AppState>,
+    id: Option<Uuid>,
+) -> CommandResult<()> {
+    db::git_identities::set_default(&state.db, id)?;
+    Ok(())
 }
 
 #[tauri::command]

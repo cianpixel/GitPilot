@@ -8,7 +8,7 @@ use rusqlite::{params, OptionalExtension};
 pub fn list(db: &Db) -> DbResult<Vec<Account>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at FROM accounts ORDER BY last_used_at DESC",
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at, is_default FROM accounts ORDER BY is_default DESC, last_used_at DESC",
         )?;
         let rows = stmt.query_map([], row_to_account)?;
         let mut out = Vec::new();
@@ -22,7 +22,7 @@ pub fn list(db: &Db) -> DbResult<Vec<Account>> {
 pub fn get(db: &Db, id: uuid::Uuid) -> DbResult<Option<Account>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at FROM accounts WHERE id = ?1",
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at, is_default FROM accounts WHERE id = ?1",
         )?;
         let row = stmt
             .query_row(params![id.to_string()], row_to_account)
@@ -31,11 +31,30 @@ pub fn get(db: &Db, id: uuid::Uuid) -> DbResult<Option<Account>> {
     })
 }
 
+pub fn set_default(db: &Db, id: Option<uuid::Uuid>) -> DbResult<()> {
+    db.with_conn(|c| {
+        let tx = c.unchecked_transaction()?;
+        tx.execute("UPDATE accounts SET is_default = 0", [])?;
+        if let Some(target_id) = id {
+            tx.execute(
+                "UPDATE accounts SET is_default = 1 WHERE id = ?1",
+                params![target_id.to_string()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 pub fn insert(db: &Db, account: &Account) -> DbResult<()> {
     db.with_conn(|c| {
+        if account.is_default {
+            c.execute("UPDATE accounts SET is_default = 0", [])?;
+        }
+        let is_def_val = if account.is_default { 1 } else { 0 };
         c.execute(
-            "INSERT INTO accounts (id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO accounts (id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at, is_default)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 account.id.to_string(),
                 account.provider.as_str(),
@@ -46,6 +65,7 @@ pub fn insert(db: &Db, account: &Account) -> DbResult<()> {
                 account.keyring_key,
                 account.created_at.timestamp(),
                 account.last_used_at.timestamp(),
+                is_def_val,
             ],
         )?;
         Ok(())
@@ -71,10 +91,15 @@ pub struct UpdateAccountInput {
     pub email: Option<String>,
     pub display_name: Option<String>,
     pub avatar_url: Option<Option<String>>,
+    pub is_default: Option<bool>,
 }
 
 pub fn update(db: &Db, id: uuid::Uuid, input: UpdateAccountInput) -> DbResult<()> {
     db.with_conn(|c| {
+        if input.is_default == Some(true) {
+            c.execute("UPDATE accounts SET is_default = 0", [])?;
+        }
+
         let mut parts = Vec::new();
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -100,6 +125,10 @@ pub fn update(db: &Db, id: uuid::Uuid, input: UpdateAccountInput) -> DbResult<()
                     parts.push("avatar_url = NULL");
                 }
             }
+        }
+        if let Some(is_default) = input.is_default {
+            parts.push("is_default = ?");
+            params_vec.push(Box::new(if is_default { 1 } else { 0 }));
         }
 
         if parts.is_empty() {
@@ -130,15 +159,13 @@ pub fn touch(db: &Db, id: uuid::Uuid) -> DbResult<()> {
     })
 }
 
-/// Return the account with the highest `last_used_at`. When no account has
-/// been "touched" yet (all have `last_used_at == created_at`), this falls
-/// back to the most recently created — the behaviour before this column existed.
+/// Return the default account if set, otherwise the account with the highest `last_used_at`.
 pub fn most_recent(db: &Db) -> DbResult<Option<Account>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at
+            "SELECT id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at, is_default
              FROM accounts
-             ORDER BY last_used_at DESC
+             ORDER BY is_default DESC, last_used_at DESC
              LIMIT 1",
         )?;
         let row = stmt
@@ -170,6 +197,7 @@ fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     };
     let created_at_ts: i64 = row.get(7)?;
     let last_used_at_ts: i64 = row.get(8)?;
+    let is_default_raw: i64 = row.get(9).unwrap_or(0);
     Ok(Account {
         id,
         provider,
@@ -180,6 +208,7 @@ fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         keyring_key: row.get(6)?,
         created_at: DateTime::<Utc>::from_timestamp(created_at_ts, 0).unwrap_or_else(Utc::now),
         last_used_at: DateTime::<Utc>::from_timestamp(last_used_at_ts, 0).unwrap_or_else(Utc::now),
+        is_default: is_default_raw != 0,
     })
 }
 
@@ -279,5 +308,30 @@ mod tests {
             updated.last_used_at >= initial.last_used_at,
             "last_used_at should not regress after touch"
         );
+    }
+
+    #[test]
+    fn set_default_account_test() {
+        let db = fresh_db();
+        let a = sample(Provider::Github, "account-a");
+        let b = sample(Provider::Gitlab, "account-b");
+        insert(&db, &a).unwrap();
+        insert(&db, &b).unwrap();
+
+        set_default(&db, Some(a.id)).unwrap();
+        let acct_a = get(&db, a.id).unwrap().unwrap();
+        let acct_b = get(&db, b.id).unwrap().unwrap();
+        assert!(acct_a.is_default);
+        assert!(!acct_b.is_default);
+
+        // a should be returned by most_recent as default
+        let recent = most_recent(&db).unwrap().unwrap();
+        assert_eq!(recent.id, a.id);
+
+        set_default(&db, Some(b.id)).unwrap();
+        let acct_a2 = get(&db, a.id).unwrap().unwrap();
+        let acct_b2 = get(&db, b.id).unwrap().unwrap();
+        assert!(!acct_a2.is_default);
+        assert!(acct_b2.is_default);
     }
 }

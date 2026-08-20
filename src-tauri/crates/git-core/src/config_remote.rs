@@ -18,25 +18,71 @@ pub struct GitIdentity {
 /// Returns `(None, None)` if neither is set. `Some("")` if a key exists but
 /// is empty (UI should treat that as "unset" for editing).
 pub fn identity(repo: &RepoHandle) -> GitResult<GitIdentity> {
-    repo.with(|r| {
-        let mut cfg = r.config()?;
-        let snapshot = cfg
-            .snapshot()
-            .map_err(|e| GitError::Invalid(format!("config snapshot: {e}")))?;
+    let mut name = None;
+    let mut email = None;
 
-        let name = snapshot
-            .get_string("user.name")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let email = snapshot
-            .get_string("user.email")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        if let Ok(output) = crate::silent_command("git")
+            .args(["config", "user.name"])
+            .current_dir(&workdir)
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(s) = String::from_utf8(output.stdout) {
+                    let trimmed = s.trim().to_string();
+                    if !trimmed.is_empty() {
+                        name = Some(trimmed);
+                    }
+                }
+            }
+        }
+        if let Ok(output) = crate::silent_command("git")
+            .args(["config", "user.email"])
+            .current_dir(&workdir)
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(s) = String::from_utf8(output.stdout) {
+                    let trimmed = s.trim().to_string();
+                    if !trimmed.is_empty() {
+                        email = Some(trimmed);
+                    }
+                }
+            }
+        }
+    }
 
-        Ok(GitIdentity { name, email })
-    })
+    if name.is_none() || email.is_none() {
+        let libgit2_res = repo.with(|r| {
+            let mut cfg = r.config()?;
+            let snapshot = cfg
+                .snapshot()
+                .map_err(|e| GitError::Invalid(format!("config snapshot: {e}")))?;
+
+            let n = snapshot
+                .get_string("user.name")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let e = snapshot
+                .get_string("user.email")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            Ok((n, e))
+        });
+        if let Ok((n, e)) = libgit2_res {
+            if name.is_none() {
+                name = n;
+            }
+            if email.is_none() {
+                email = e;
+            }
+        }
+    }
+
+    Ok(GitIdentity { name, email })
 }
 
 /// Set or clear `user.name` / `user.email` at the repo-local level.

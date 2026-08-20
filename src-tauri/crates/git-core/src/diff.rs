@@ -193,7 +193,9 @@ fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDi
 
                         let need_new_hunk = match fd.hunks.last() {
                             None => true,
-                            Some(last) => last.old_start != old_start || last.new_start != new_start,
+                            Some(last) => {
+                                last.old_start != old_start || last.new_start != new_start
+                            }
                         };
                         if need_new_hunk {
                             fd.hunks.push(Hunk {
@@ -330,7 +332,10 @@ pub fn read_file_content(
             repo.with(|r| {
                 let obj = match r.revparse_single(rev) {
                     Ok(o) => o,
-                    Err(e) if e.code() == git2::ErrorCode::NotFound || e.code() == git2::ErrorCode::UnbornBranch => {
+                    Err(e)
+                        if e.code() == git2::ErrorCode::NotFound
+                            || e.code() == git2::ErrorCode::UnbornBranch =>
+                    {
                         return Ok(FileContent {
                             content: String::new(),
                             is_binary: false,
@@ -413,7 +418,10 @@ mod tests {
         let fd = &diffs[0];
         assert_eq!(fd.path, "hello.txt");
         assert_eq!(fd.status, DiffStatus::Untracked);
-        assert!(!fd.hunks.is_empty(), "Untracked file should have hunks with content");
+        assert!(
+            !fd.hunks.is_empty(),
+            "Untracked file should have hunks with content"
+        );
         assert_eq!(fd.hunks[0].lines.len(), 3);
         assert_eq!(fd.hunks[0].lines[0].content, "line 1");
         assert_eq!(fd.hunks[0].lines[1].content, "line 2");
@@ -451,7 +459,8 @@ mod tests {
         let sig = git2::Signature::now("Test", "test@test.com").unwrap();
         let tree_id = index.write_tree().unwrap();
         let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[]).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
 
         // Modify line 2 and line 28 (far apart -> two distinct hunks)
         let mut modified = initial.replace("line 2\n", "line 2 modified\n");
@@ -478,7 +487,8 @@ mod tests {
         let sig = git2::Signature::now("Test", "test@test.com").unwrap();
         let tree_id = index.write_tree().unwrap();
         let tree = repo.find_tree(tree_id).unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "v1", &tree, &[]).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "v1", &tree, &[])
+            .unwrap();
 
         // Write v2 in working tree (not staged)
         std::fs::write(&file_path, "console.log('v2');\n").unwrap();

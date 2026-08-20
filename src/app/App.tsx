@@ -155,10 +155,12 @@ export default function App() {
       let addedCount = 0;
       let errorCount = 0;
       let lastError: unknown = null;
+      let firstAddedRepoId: string | null = null;
 
       for (const p of paths) {
         try {
-          await ipc.repos.add(p);
+          const repo = await ipc.repos.add(p);
+          if (!firstAddedRepoId) firstAddedRepoId = repo.id;
           addedCount++;
         } catch (err) {
           errorCount++;
@@ -177,6 +179,9 @@ export default function App() {
           );
         }
         await loadRepos();
+        if (firstAddedRepoId) {
+          useRepoStore.getState().selectRepo(firstAddedRepoId);
+        }
       }
 
       if (errorCount > 0) {
@@ -328,11 +333,11 @@ export default function App() {
             {current ? (
               <>
                 {current.provider === "github" ? (
-                  <Github className="size-3.5 text-provider-github" />
+                  <Github className="size-3.5 text-foreground" />
                 ) : (
-                  <Search className="size-3.5 text-provider-gitlab" />
+                  <span className="size-2 rounded-full bg-orange-500" />
                 )}
-                <span className="max-w-[12rem] truncate">
+                <span className="max-w-[12rem] truncate font-medium">
                   {current.display_name}
                 </span>
               </>
@@ -559,9 +564,8 @@ export default function App() {
       <Toaster
         position="bottom-right"
         theme={isDark ? "dark" : "light"}
-        richColors
         closeButton
-        duration={5000}
+        duration={4000}
       />
     </div>
   );

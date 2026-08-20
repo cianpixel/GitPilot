@@ -127,6 +127,12 @@ pub async fn remove_repo(state: State<'_, AppState>, id: Uuid) -> CommandResult<
 }
 
 #[tauri::command]
+pub async fn remove_all_repos(state: State<'_, AppState>) -> CommandResult<()> {
+    db::repos::remove_all(&state.db)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn git_init(repo_path: String) -> CommandResult<()> {
     gc::RepoHandle::init(&repo_path)?;
     Ok(())
@@ -289,14 +295,9 @@ pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<
     #[cfg(target_os = "macos")]
     {
         if is_file_to_select {
-            let _ = gc::silent_command("open")
-                .arg("-R")
-                .arg(&target)
-                .spawn();
+            let _ = gc::silent_command("open").arg("-R").arg(&target).spawn();
         } else {
-            let _ = gc::silent_command("open")
-                .arg(&target)
-                .spawn();
+            let _ = gc::silent_command("open").arg(&target).spawn();
         }
     }
     #[cfg(target_os = "linux")]
@@ -306,9 +307,7 @@ pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<
         } else {
             &target
         };
-        let _ = gc::silent_command("xdg-open")
-            .arg(dir)
-            .spawn();
+        let _ = gc::silent_command("xdg-open").arg(dir).spawn();
     }
     Ok(())
 }
@@ -331,15 +330,11 @@ pub async fn open_in_editor(input: OpenEditorInput) -> CommandResult<()> {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = gc::silent_command("open")
-            .arg(&full)
-            .spawn();
+        let _ = gc::silent_command("open").arg(&full).spawn();
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = gc::silent_command("xdg-open")
-            .arg(&full)
-            .spawn();
+        let _ = gc::silent_command("xdg-open").arg(&full).spawn();
     }
     Ok(())
 }

@@ -54,6 +54,7 @@ pub struct Account {
     /// Set when the user switches to this account; used to restore the
     /// active selection after an app restart.
     pub last_used_at: DateTime<Utc>,
+    pub is_default: bool,
 }
 
 impl Account {
@@ -76,6 +77,7 @@ impl Account {
             keyring_key: format!("gitpilot:{}:{}", provider.as_str(), id),
             created_at: now,
             last_used_at: now,
+            is_default: false,
         }
     }
 

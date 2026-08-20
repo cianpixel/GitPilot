@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Github, KeyRound, X } from "lucide-react";
+import { Github, KeyRound, X, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAccountStore } from "@/features/accounts/store";
 import type { AddAccountInput, Provider, AccountView, UpdateAccountInput } from "@/lib/ipc";
 import { notify } from "@/lib/toast";
+import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -18,8 +19,17 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
   const { t } = useTranslation();
   const add = useAccountStore((s) => s.add);
   const update = useAccountStore((s) => s.update);
+  const remove = useAccountStore((s) => s.remove);
 
   const isEdit = !!account;
+
+  const [provider, setProvider] = useState<Provider>(account?.provider ?? "github");
+  const [username, setUsername] = useState(account?.username ?? "");
+  const [email, setEmail] = useState(account?.email ?? "");
+  const [displayName, setDisplayName] = useState(account?.display_name ?? "");
+  const [isDefault, setIsDefault] = useState(account?.is_default ?? false);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (account) {
@@ -27,27 +37,23 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
       setUsername(account.username);
       setEmail(account.email);
       setDisplayName(account.display_name);
+      setIsDefault(account.is_default);
     } else {
       setProvider("github");
       setUsername("");
       setEmail("");
       setDisplayName("");
+      setIsDefault(false);
     }
     setToken("");
   }, [account]);
-
-  const [provider, setProvider] = useState<Provider>(account?.provider ?? "github");
-  const [username, setUsername] = useState(account?.username ?? "");
-  const [email, setEmail] = useState(account?.email ?? "");
-  const [displayName, setDisplayName] = useState(account?.display_name ?? "");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
 
   function reset() {
     setProvider(account?.provider ?? "github");
     setUsername(account?.username ?? "");
     setEmail(account?.email ?? "");
     setDisplayName(account?.display_name ?? "");
+    setIsDefault(account?.is_default ?? false);
     setToken("");
   }
 
@@ -70,6 +76,7 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
           email: email.trim(),
           display_name: displayName.trim() || username.trim(),
           avatar_url: account.avatar_url,
+          is_default: isDefault,
           ...(token.trim() ? { token: token.trim() } : {}),
         };
         await update(account.id, input);
@@ -82,11 +89,38 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
           display_name: displayName.trim() || username.trim(),
           avatar_url: null,
           token: token.trim(),
+          is_default: isDefault,
         };
         await add(input);
         notify.success(t("accounts.added", "Account added"));
       }
       reset();
+      onClose();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function del() {
+    if (!account) return;
+    const ok = await confirmAction({
+      title: t("accounts.confirmDeleteTitle", "Remove account"),
+      description: t(
+        "accounts.confirmDelete",
+        `Remove account "${account.display_name || account.username}"? Stored credentials in OS keyring will also be deleted.`,
+        { name: account.display_name || account.username },
+      ),
+      confirmText: t("actions.remove", "Remove"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await remove(account.id);
+      notify.success(t("accounts.removed", "Account removed"));
       onClose();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -197,22 +231,49 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
                   "Stored in OS keyring; never persisted to SQLite.",
                 )}
               />
+
+              <label className="flex items-center gap-2 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={isDefault}
+                  onChange={(e) => setIsDefault(e.target.checked)}
+                  className="rounded border-border size-3.5 text-primary accent-primary"
+                />
+                <span className="text-xs font-medium text-foreground">
+                  {t("accounts.setAsDefault", "Set as default account")}
+                </span>
+              </label>
             </div>
 
-            <footer className="flex items-center justify-end gap-2 border-t bg-muted/30 px-5 py-3">
-              <button
-                onClick={onClose}
-                className="rounded-md px-3 py-1.5 text-sm hover:bg-accent"
-              >
-                {t("actions.cancel")}
-              </button>
-              <button
-                onClick={submit}
-                disabled={busy}
-                className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {isEdit ? t("actions.save") : t("actions.add")}
-              </button>
+            <footer className="flex items-center justify-between border-t bg-muted/30 px-5 py-3">
+              <div>
+                {isEdit && (
+                  <button
+                    type="button"
+                    onClick={del}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50 transition-colors"
+                  >
+                    <Trash2 className="size-3.5" />
+                    {t("actions.remove", "Remove")}
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={onClose}
+                  className="rounded-md px-3 py-1.5 text-sm hover:bg-accent"
+                >
+                  {t("actions.cancel")}
+                </button>
+                <button
+                  onClick={submit}
+                  disabled={busy}
+                  className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {isEdit ? t("actions.save") : t("actions.add")}
+                </button>
+              </div>
             </footer>
           </motion.div>
         </motion.div>

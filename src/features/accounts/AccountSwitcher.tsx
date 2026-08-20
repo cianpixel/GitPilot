@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, Github, Plus, Pencil } from "lucide-react";
+import { Github, Plus, Pencil, Star, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
+import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -26,6 +27,8 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
     load,
     setGlobalCurrent,
     setForRepo,
+    setDefault,
+    remove,
     globalCurrent,
   } = useAccountStore();
   const activeRepoId = useRepoStore((s) => s.activeRepoId);
@@ -119,7 +122,7 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
               </div>
             )}
 
-            <ul className="max-h-80 overflow-y-auto p-2 scrollbar-thin">
+            <ul className="max-h-80 overflow-y-auto p-2 scrollbar-thin space-y-1.5">
               {filtered.length === 0 ? (
                 <li className="px-3 py-6 text-center text-sm text-muted-foreground">
                   {t("empty.noAccounts")}
@@ -129,58 +132,118 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
                   <li
                     key={a.id}
                     className={cn(
-                      "group flex items-center gap-3 rounded-lg px-3 py-2 transition-colors",
+                      "group flex items-center gap-3 rounded-lg border px-3 py-2 transition-all",
                       checkedId === a.id
-                        ? "bg-accent"
-                        : "hover:bg-accent",
+                        ? "border-primary/50 bg-primary/10 shadow-xs"
+                        : "border-border/60 bg-card/60 hover:border-border hover:bg-accent/60",
                     )}
                   >
                     <div
                       onClick={() => handleSelect(a)}
-                      className="flex flex-1 cursor-pointer items-center gap-3"
+                      className="flex flex-1 cursor-pointer items-center gap-3 min-w-0"
                     >
-                      <div
-                        className={cn(
-                          "size-8 shrink-0 rounded-full",
-                          a.provider === "github"
-                            ? "bg-provider-github/20 text-provider-github"
-                            : "bg-provider-gitlab/20 text-provider-gitlab",
-                        )}
-                      >
+                      <div className="relative size-8 shrink-0 rounded-full bg-muted border border-border/60 flex items-center justify-center text-foreground font-medium overflow-hidden">
                         {a.avatar_url ? (
                           <img
                             src={a.avatar_url}
                             alt={a.username}
-                            className="size-8 rounded-full"
+                            className="size-full object-cover"
                           />
                         ) : (
-                          <span className="flex size-full items-center justify-center font-mono text-sm">
+                          <span className="font-mono text-xs font-semibold">
                             {a.username[0]?.toUpperCase()}
                           </span>
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium">
-                          {a.display_name}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate text-sm font-medium">
+                            {a.display_name}
+                          </span>
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono border shrink-0",
+                              a.provider === "github"
+                                ? "border-border/70 bg-muted/70 text-foreground"
+                                : "border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400",
+                            )}
+                          >
+                            {a.provider === "github" ? (
+                              <Github className="size-2.5" />
+                            ) : (
+                              <span className="size-1.5 rounded-full bg-orange-500" />
+                            )}
+                            {a.provider === "github" ? "GitHub" : "GitLab"}
+                          </span>
+                          {a.is_default && (
+                            <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
+                              <Star className="size-2.5 fill-amber-500 text-amber-500" />
+                              {t("accounts.defaultBadge", "Default")}
+                            </span>
+                          )}
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {a.email}
                         </div>
                       </div>
-                      {checkedId === a.id && (
-                        <Check className="size-4 text-primary" />
-                      )}
                     </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditAccount(a);
-                      }}
-                      className="size-7 rounded-md p-1.5 opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100"
-                      aria-label="Edit account"
-                    >
-                      <Pencil className="size-3" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDefault(a.is_default ? null : a.id);
+                        }}
+                        className={cn(
+                          "size-7 rounded-md p-1.5 transition-colors hover:bg-background/80",
+                          a.is_default
+                            ? "text-amber-500"
+                            : "text-muted-foreground/60 hover:text-amber-500",
+                        )}
+                        title={
+                          a.is_default
+                            ? t("accounts.unsetDefault", "Unset as default account")
+                            : t("accounts.setAsDefault", "Set as default account")
+                        }
+                        aria-label="Toggle default account"
+                      >
+                        <Star className={cn("size-3.5", a.is_default && "fill-amber-500")} />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditAccount(a);
+                        }}
+                        className="size-7 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-background/80 hover:text-foreground"
+                        title={t("actions.edit", "Edit")}
+                        aria-label="Edit account"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          const ok = await confirmAction({
+                            title: t("accounts.confirmDeleteTitle", "Remove account"),
+                            description: t(
+                              "accounts.confirmDelete",
+                              `Remove account "${a.display_name || a.username}"? Stored credentials in OS keyring will also be deleted.`,
+                              { name: a.display_name || a.username },
+                            ),
+                            confirmText: t("actions.remove", "Remove"),
+                            cancelText: t("actions.cancel", "Cancel"),
+                            variant: "danger",
+                          });
+                          if (ok) {
+                            remove(a.id);
+                          }
+                        }}
+                        className="size-7 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-background/80 hover:text-destructive"
+                        title={t("actions.remove", "Remove")}
+                        aria-label="Remove account"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
                   </li>
                 ))
               )}

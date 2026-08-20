@@ -303,13 +303,15 @@ pub fn discard_changes(repo: &RepoHandle, paths: &[String], is_staged: bool) -> 
             let mut tracked_paths = Vec::new();
             for p in paths {
                 let full = workdir.join(p);
-                let is_untracked = repo.with(|r| {
-                    if let Ok(status) = r.status_file(std::path::Path::new(p)) {
-                        Ok(status.contains(git2::Status::WT_NEW))
-                    } else {
-                        Ok(false)
-                    }
-                }).unwrap_or(false);
+                let is_untracked = repo
+                    .with(|r| {
+                        if let Ok(status) = r.status_file(std::path::Path::new(p)) {
+                            Ok(status.contains(git2::Status::WT_NEW))
+                        } else {
+                            Ok(false)
+                        }
+                    })
+                    .unwrap_or(false);
 
                 if is_untracked {
                     if full.is_dir() {
@@ -335,19 +337,27 @@ pub fn discard_changes(repo: &RepoHandle, paths: &[String], is_staged: bool) -> 
                 }
                 if let Ok(out) = cmd.output() {
                     if out.status.success() {
-                        tracing::info!("[GitPilot BE] ✅ Discard completed via Native Git CLI in {:?}", start_time.elapsed());
+                        tracing::info!(
+                            "[GitPilot BE] ✅ Discard completed via Native Git CLI in {:?}",
+                            start_time.elapsed()
+                        );
                         return Ok(());
                     }
                 }
 
                 let mut checkout_cmd = crate::silent_command("git");
-                checkout_cmd.args(["checkout", "HEAD", "--"]).current_dir(&workdir);
+                checkout_cmd
+                    .args(["checkout", "HEAD", "--"])
+                    .current_dir(&workdir);
                 for p in &tracked_paths {
                     checkout_cmd.arg(p);
                 }
                 if let Ok(out) = checkout_cmd.output() {
                     if out.status.success() {
-                        tracing::info!("[GitPilot BE] ✅ Discard completed via Git checkout fallback in {:?}", start_time.elapsed());
+                        tracing::info!(
+                            "[GitPilot BE] ✅ Discard completed via Git checkout fallback in {:?}",
+                            start_time.elapsed()
+                        );
                         return Ok(());
                     }
                 }
@@ -371,7 +381,7 @@ pub fn discard_changes(repo: &RepoHandle, paths: &[String], is_staged: bool) -> 
             let mut index = r.index()?;
             for p in paths {
                 let _ = index.remove_path(std::path::Path::new(p));
-                if let Ok(_) = head_tree.get_path(std::path::Path::new(p)) {
+                if head_tree.get_path(std::path::Path::new(p)).is_ok() {
                     let _ = index.add_path(std::path::Path::new(p));
                 }
             }

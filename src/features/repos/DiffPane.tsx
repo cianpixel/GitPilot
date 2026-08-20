@@ -19,6 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GitCommit,
+  Space,
   X,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
@@ -709,14 +710,15 @@ export function DiffPane({
           <button
             onClick={toggleIgnoreWhitespace}
             className={cn(
-              "flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-mono transition-colors",
+              "rounded p-1 transition-colors border",
               ignoreWhitespace
-                ? "border-primary/60 bg-primary/10 text-primary font-semibold"
+                ? "border-primary/60 bg-primary/10 text-primary"
                 : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
             title={t("diff.ignoreWhitespace", "Ignore whitespace")}
+            aria-label={t("diff.ignoreWhitespace", "Ignore whitespace")}
           >
-            {t("diff.ignoreWhitespace", "Ignore whitespace")}
+            <Space className="size-3.5" />
           </button>
 
           {/* Word Wrap Toggle */}
@@ -728,7 +730,8 @@ export function DiffPane({
                 ? "border-primary/60 bg-primary/10 text-primary"
                 : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
-            title="Toggle word wrap"
+            title={t("diff.wordWrap", "Toggle word wrap")}
+            aria-label={t("diff.wordWrap", "Toggle word wrap")}
           >
             <WrapText className="size-3.5" />
           </button>
@@ -738,28 +741,28 @@ export function DiffPane({
             <button
               onClick={() => toggleSideBySide(true)}
               className={cn(
-                "flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-mono transition-colors",
+                "rounded p-1 transition-colors",
                 isSideBySide
-                  ? "bg-background text-foreground shadow-xs font-semibold"
+                  ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
               )}
               title={t("diff.sideBySide", "Side by Side")}
+              aria-label={t("diff.sideBySide", "Side by Side")}
             >
-              <Columns className="size-3" />
-              <span>{t("diff.sideBySide", "2-Sided")}</span>
+              <Columns className="size-3.5" />
             </button>
             <button
               onClick={() => toggleSideBySide(false)}
               className={cn(
-                "flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-mono transition-colors",
+                "rounded p-1 transition-colors",
                 !isSideBySide
-                  ? "bg-background text-foreground shadow-xs font-semibold"
+                  ? "bg-background text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
               )}
               title={t("diff.unified", "Unified")}
+              aria-label={t("diff.unified", "Unified")}
             >
-              <Square className="size-3" />
-              <span>{t("diff.unified", "Unified")}</span>
+              <Square className="size-3.5" />
             </button>
           </div>
 
