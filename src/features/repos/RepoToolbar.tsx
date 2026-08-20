@@ -482,7 +482,8 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             setPushMenuOpen((v) => !v);
           }}
           disabled={busy}
-          title="Push options"
+          title={tr("toolbar.pushOptions", "Push options")}
+          aria-label={tr("toolbar.pushOptions", "Push options")}
         >
           <ChevronDown className="size-3 text-muted-foreground" />
         </button>

@@ -144,7 +144,19 @@ pub async fn is_git_repo(path: String) -> CommandResult<bool> {
 }
 
 #[tauri::command]
+pub async fn is_git_cli_available() -> CommandResult<bool> {
+    let output = gc::silent_command("git").arg("--version").output();
+    match output {
+        Ok(out) => Ok(out.status.success()),
+        Err(_) => Ok(false),
+    }
+}
+
+#[tauri::command]
 pub async fn scan_status(repo_path: String) -> CommandResult<gc::WorkingTreeStatus> {
+    if !gc::RepoHandle::is_repo(&repo_path) {
+        return Ok(gc::status::scan_uninitialized_directory(&repo_path)?);
+    }
     let handle = gc::RepoHandle::open(&repo_path)?;
     Ok(gc::status::scan(&handle)?)
 }
@@ -170,6 +182,9 @@ pub async fn commit_log(
 
 #[tauri::command]
 pub async fn diff(repo_path: String, target: Option<String>) -> CommandResult<Vec<gc::FileDiff>> {
+    if !gc::RepoHandle::is_repo(&repo_path) {
+        return Ok(gc::diff::diff_uninitialized_directory(&repo_path)?);
+    }
     let handle = gc::RepoHandle::open(&repo_path)?;
     let target = match target.as_deref() {
         Some("index_vs_head") => gc::diff::DiffTarget::IndexVsHead,
@@ -185,6 +200,13 @@ pub async fn read_file_content(
     path: String,
     revision: Option<String>,
 ) -> CommandResult<gc::FileContent> {
+    if !gc::RepoHandle::is_repo(&repo_path) {
+        return Ok(gc::diff::read_file_content_direct(
+            &repo_path,
+            &path,
+            revision.as_deref(),
+        )?);
+    }
     let handle = gc::RepoHandle::open(&repo_path)?;
     Ok(gc::read_file_content(&handle, &path, revision.as_deref())?)
 }

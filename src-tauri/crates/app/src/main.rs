@@ -96,6 +96,7 @@ fn main() {
             commands::repos::set_repo_preferred_account,
             commands::repos::git_init,
             commands::repos::is_git_repo,
+            commands::repos::is_git_cli_available,
             commands::repos::list_tags,
             commands::repos::create_tag,
             commands::repos::delete_tag,

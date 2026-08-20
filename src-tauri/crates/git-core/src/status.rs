@@ -189,6 +189,81 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
     })
 }
 
+/// Recursively scan a plain folder that is not yet a git repository, returning
+/// all files as `Untracked` status entries so users can browse and view files before `git init`.
+///
+/// Uses parallel multi-threaded directory traversal (`ignore::WalkBuilder`), respects `.gitignore`
+/// if present, and avoids redundant `stat()` syscalls by inspecting `DirEntry::file_type()` directly.
+pub fn scan_uninitialized_directory(
+    root_path: impl AsRef<std::path::Path>,
+) -> GitResult<WorkingTreeStatus> {
+    let root = root_path.as_ref();
+    if !root.exists() || !root.is_dir() {
+        return Ok(WorkingTreeStatus {
+            entries: Vec::new(),
+            staged_count: 0,
+            unstaged_count: 0,
+            untracked_count: 0,
+        });
+    }
+
+    let entries = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let root_path_buf = root.to_path_buf();
+
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .filter_entry(|entry| {
+            // Never traverse into .git directory internals
+            entry.file_name() != ".git"
+        })
+        .build_parallel();
+
+    walker.run(|| {
+        let entries = std::sync::Arc::clone(&entries);
+        let root = root_path_buf.clone();
+        Box::new(move |result| {
+            if let Ok(entry) = result {
+                if let Some(ft) = entry.file_type() {
+                    if ft.is_file() {
+                        if let Ok(rel) = entry.path().strip_prefix(&root) {
+                            let rel_str = rel.to_string_lossy().replace('\\', "/");
+                            if !rel_str.is_empty() {
+                                if let Ok(mut lock) = entries.lock() {
+                                    lock.push(StatusEntry {
+                                        path: rel_str,
+                                        status: FileStatus::Untracked,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ignore::WalkState::Continue
+        })
+    });
+
+    let mut final_entries = match std::sync::Arc::try_unwrap(entries) {
+        Ok(mutex) => mutex.into_inner().unwrap_or_default(),
+        Err(arc) => arc.lock().map(|g| g.clone()).unwrap_or_default(),
+    };
+
+    // Sort entries alphabetically for deterministic order
+    final_entries.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let untracked_count = final_entries.len();
+    Ok(WorkingTreeStatus {
+        entries: final_entries,
+        staged_count: 0,
+        unstaged_count: 0,
+        untracked_count,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +313,20 @@ mod tests {
         assert_eq!(status.untracked_count, 1);
         assert_eq!(status.entries[0].path, "hello.txt");
         assert_eq!(status.entries[0].status, FileStatus::Untracked);
+    }
+
+    #[test]
+    fn scan_uninitialized_directory_lists_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<h1>Hello</h1>").unwrap();
+        let sub = dir.path().join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("app.js"), "console.log('hi')").unwrap();
+
+        let status = scan_uninitialized_directory(dir.path()).unwrap();
+        assert_eq!(status.untracked_count, 2);
+        assert_eq!(status.entries.len(), 2);
+        assert_eq!(status.entries[0].path, "index.html");
+        assert_eq!(status.entries[1].path, "src/app.js");
     }
 }

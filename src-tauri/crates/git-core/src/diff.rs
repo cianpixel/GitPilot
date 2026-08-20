@@ -241,6 +241,31 @@ pub struct FileContent {
     pub is_binary: bool,
     pub size: usize,
     pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+}
+
+pub fn image_mime_type(path: &str) -> Option<&'static str> {
+    let lower = path.to_lowercase();
+    if lower.ends_with(".png") {
+        Some("image/png")
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        Some("image/jpeg")
+    } else if lower.ends_with(".gif") {
+        Some("image/gif")
+    } else if lower.ends_with(".webp") {
+        Some("image/webp")
+    } else if lower.ends_with(".svg") {
+        Some("image/svg+xml")
+    } else if lower.ends_with(".ico") {
+        Some("image/x-icon")
+    } else if lower.ends_with(".bmp") {
+        Some("image/bmp")
+    } else if lower.ends_with(".avif") {
+        Some("image/avif")
+    } else {
+        None
+    }
 }
 
 pub fn read_file_content(
@@ -261,22 +286,69 @@ pub fn read_file_content(
                         is_binary: false,
                         size: 0,
                         exists: false,
+                        data_url: None,
                     });
                 };
                 let full_path = workdir.join(clean_path);
-                if !full_path.exists() || full_path.is_dir() {
+                let metadata = match std::fs::metadata(&full_path) {
+                    Ok(m) if m.is_file() => m,
+                    _ => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                            data_url: None,
+                        });
+                    }
+                };
+
+                let size = metadata.len() as usize;
+                let is_img = image_mime_type(clean_path);
+
+                // Fast Probe: Open file and read first 8192 bytes
+                use std::io::Read;
+                let mut file = match std::fs::File::open(&full_path) {
+                    Ok(f) => f,
+                    Err(_) => {
+                        return Ok(FileContent {
+                            content: String::new(),
+                            is_binary: false,
+                            size: 0,
+                            exists: false,
+                            data_url: None,
+                        });
+                    }
+                };
+
+                let mut header = [0u8; 8192];
+                let n = file.read(&mut header).unwrap_or(0);
+                let has_null_byte = header[..n].contains(&0);
+                let is_binary = is_img.is_some() || has_null_byte;
+
+                // If it's a non-image binary file, avoid allocating and reading huge files into memory
+                if is_binary && is_img.is_none() {
                     return Ok(FileContent {
                         content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
+                        is_binary: true,
+                        size,
+                        exists: true,
+                        data_url: None,
                     });
                 }
+
+                // For images or text files, read the full content
                 match std::fs::read(&full_path) {
                     Ok(bytes) => {
-                        let size = bytes.len();
-                        let is_binary = bytes.iter().take(8000).any(|&b| b == 0);
-                        let content = if is_binary {
+                        let data_url = is_img.map(|mime| {
+                            use base64::Engine;
+                            format!(
+                                "data:{};base64,{}",
+                                mime,
+                                base64::engine::general_purpose::STANDARD.encode(&bytes)
+                            )
+                        });
+                        let content = if is_binary && !clean_path.ends_with(".svg") {
                             String::new()
                         } else {
                             String::from_utf8_lossy(&bytes).to_string()
@@ -286,6 +358,7 @@ pub fn read_file_content(
                             is_binary,
                             size,
                             exists: true,
+                            data_url,
                         })
                     }
                     Err(_) => Ok(FileContent {
@@ -293,6 +366,7 @@ pub fn read_file_content(
                         is_binary: false,
                         size: 0,
                         exists: false,
+                        data_url: None,
                     }),
                 }
             })
@@ -305,8 +379,19 @@ pub fn read_file_content(
                     let blob = r.find_blob(entry.id)?;
                     let bytes = blob.content();
                     let size = bytes.len();
-                    let is_binary = blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
-                    let content = if is_binary {
+                    let is_img = image_mime_type(clean_path);
+                    let is_binary = is_img.is_some()
+                        || blob.is_binary()
+                        || bytes.iter().take(8000).any(|&b| b == 0);
+                    let data_url = is_img.map(|mime| {
+                        use base64::Engine;
+                        format!(
+                            "data:{};base64,{}",
+                            mime,
+                            base64::engine::general_purpose::STANDARD.encode(bytes)
+                        )
+                    });
+                    let content = if is_binary && !clean_path.ends_with(".svg") {
                         String::new()
                     } else {
                         String::from_utf8_lossy(bytes).to_string()
@@ -316,6 +401,7 @@ pub fn read_file_content(
                         is_binary,
                         size,
                         exists: true,
+                        data_url,
                     })
                 } else {
                     Ok(FileContent {
@@ -323,6 +409,7 @@ pub fn read_file_content(
                         is_binary: false,
                         size: 0,
                         exists: false,
+                        data_url: None,
                     })
                 }
             })
@@ -341,6 +428,7 @@ pub fn read_file_content(
                             is_binary: false,
                             size: 0,
                             exists: false,
+                            data_url: None,
                         });
                     }
                     Err(e) => return Err(e.into()),
@@ -353,6 +441,7 @@ pub fn read_file_content(
                             is_binary: false,
                             size: 0,
                             exists: false,
+                            data_url: None,
                         });
                     }
                 };
@@ -364,6 +453,7 @@ pub fn read_file_content(
                             is_binary: false,
                             size: 0,
                             exists: false,
+                            data_url: None,
                         });
                     }
                 };
@@ -375,13 +465,25 @@ pub fn read_file_content(
                             is_binary: false,
                             size: 0,
                             exists: false,
+                            data_url: None,
                         });
                     }
                 };
                 let bytes = blob.content();
                 let size = bytes.len();
-                let is_binary = blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
-                let content = if is_binary {
+                let is_img = image_mime_type(clean_path);
+                let is_binary = is_img.is_some()
+                    || blob.is_binary()
+                    || bytes.iter().take(8000).any(|&b| b == 0);
+                let data_url = is_img.map(|mime| {
+                    use base64::Engine;
+                    format!(
+                        "data:{};base64,{}",
+                        mime,
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    )
+                });
+                let content = if is_binary && !clean_path.ends_with(".svg") {
                     String::new()
                 } else {
                     String::from_utf8_lossy(bytes).to_string()
@@ -391,10 +493,140 @@ pub fn read_file_content(
                     is_binary,
                     size,
                     exists: true,
+                    data_url,
                 })
             })
         }
     }
+}
+
+/// Read file content directly from a filesystem folder without requiring an initialized git repository.
+pub fn read_file_content_direct(
+    dir_path: impl AsRef<std::path::Path>,
+    path: &str,
+    revision: Option<&str>,
+) -> GitResult<FileContent> {
+    let clean_path = path.trim().replace('\\', "/");
+    let clean_path = clean_path.trim_start_matches('/');
+
+    match revision {
+        None | Some("working_tree") | Some("workdir") | Some("index") | Some("staged") => {
+            let full_path = dir_path.as_ref().join(clean_path);
+            let metadata = match std::fs::metadata(&full_path) {
+                Ok(m) if m.is_file() => m,
+                _ => {
+                    return Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                        data_url: None,
+                    });
+                }
+            };
+
+            let size = metadata.len() as usize;
+            let is_img = image_mime_type(clean_path);
+
+            // Fast Probe: Open file and read first 8192 bytes
+            use std::io::Read;
+            let mut file = match std::fs::File::open(&full_path) {
+                Ok(f) => f,
+                Err(_) => {
+                    return Ok(FileContent {
+                        content: String::new(),
+                        is_binary: false,
+                        size: 0,
+                        exists: false,
+                        data_url: None,
+                    });
+                }
+            };
+
+            let mut header = [0u8; 8192];
+            let n = file.read(&mut header).unwrap_or(0);
+            let has_null_byte = header[..n].contains(&0);
+            let is_binary = is_img.is_some() || has_null_byte;
+
+            // If it's a non-image binary file, avoid allocating and reading huge files into memory
+            if is_binary && is_img.is_none() {
+                return Ok(FileContent {
+                    content: String::new(),
+                    is_binary: true,
+                    size,
+                    exists: true,
+                    data_url: None,
+                });
+            }
+
+            // For images or text files, read the full content
+            match std::fs::read(&full_path) {
+                Ok(bytes) => {
+                    let data_url = is_img.map(|mime| {
+                        use base64::Engine;
+                        format!(
+                            "data:{};base64,{}",
+                            mime,
+                            base64::engine::general_purpose::STANDARD.encode(&bytes)
+                        )
+                    });
+                    let content = if is_binary && !clean_path.ends_with(".svg") {
+                        String::new()
+                    } else {
+                        String::from_utf8_lossy(&bytes).to_string()
+                    };
+                    Ok(FileContent {
+                        content,
+                        is_binary,
+                        size,
+                        exists: true,
+                        data_url,
+                    })
+                }
+                Err(_) => Ok(FileContent {
+                    content: String::new(),
+                    is_binary: false,
+                    size: 0,
+                    exists: false,
+                    data_url: None,
+                }),
+            }
+        }
+        _ => {
+            // Revisions like "HEAD", commit SHA, etc. do not exist in uninitialized folders
+            Ok(FileContent {
+                content: String::new(),
+                is_binary: false,
+                size: 0,
+                exists: false,
+                data_url: None,
+            })
+        }
+    }
+}
+
+/// Generate FileDiff list for an uninitialized folder so users can browse diff/preview.
+pub fn diff_uninitialized_directory(
+    root_path: impl AsRef<std::path::Path>,
+) -> GitResult<Vec<FileDiff>> {
+    let root = root_path.as_ref();
+    if !root.exists() || !root.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let status = crate::status::scan_uninitialized_directory(root)?;
+    let mut diffs = Vec::with_capacity(status.entries.len());
+
+    for entry in status.entries {
+        diffs.push(FileDiff {
+            path: entry.path,
+            old_path: None,
+            status: DiffStatus::Untracked,
+            hunks: Vec::new(),
+        });
+    }
+
+    Ok(diffs)
 }
 
 #[cfg(test)]
@@ -508,5 +740,38 @@ mod tests {
         let none = read_file_content(&handle, "missing.js", Some("HEAD")).unwrap();
         assert!(!none.exists);
         assert_eq!(none.content, "");
+    }
+
+    #[test]
+    fn test_read_file_content_direct_and_diff_uninitialized() {
+        let tmp = TempDir::new().unwrap();
+        let file_path = tmp.path().join("index.ts");
+        std::fs::write(&file_path, "export const a = 1;\n").unwrap();
+
+        let diffs = diff_uninitialized_directory(tmp.path()).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].path, "index.ts");
+
+        let wt = read_file_content_direct(tmp.path(), "index.ts", None).unwrap();
+        assert!(wt.exists);
+        assert_eq!(wt.content, "export const a = 1;\n");
+
+        let head = read_file_content_direct(tmp.path(), "index.ts", Some("HEAD")).unwrap();
+        assert!(!head.exists);
+        assert_eq!(head.content, "");
+    }
+
+    #[test]
+    fn test_read_image_file() {
+        let tmp = TempDir::new().unwrap();
+        let img_path = tmp.path().join("icon.png");
+        // Simple 4-byte mock image header
+        std::fs::write(&img_path, [0x89, 0x50, 0x4E, 0x47]).unwrap();
+
+        let wt = read_file_content_direct(tmp.path(), "icon.png", None).unwrap();
+        assert!(wt.exists);
+        assert!(wt.is_binary);
+        assert!(wt.data_url.is_some());
+        assert!(wt.data_url.unwrap().starts_with("data:image/png;base64,"));
     }
 }

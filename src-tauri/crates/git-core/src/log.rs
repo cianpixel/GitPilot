@@ -52,62 +52,52 @@ impl Default for LogOptions {
 /// Decorate each commit with the list of refs that point to it. Called once
 /// after walking so we only inspect refs for commits that survived the
 /// skip/limit window.
-#[allow(clippy::ptr_arg)]
 fn decorate_refs(r: &git2::Repository, commits: &mut Vec<CommitInfo>) -> GitResult<()> {
     if commits.is_empty() {
         return Ok(());
     }
-    let mut branches: Vec<(String, git2::Oid)> = Vec::new();
+    let mut ref_map: std::collections::HashMap<git2::Oid, Vec<String>> =
+        std::collections::HashMap::new();
+
     if let Ok(iter) = r.branches(Some(git2::BranchType::Local)) {
         for b in iter.flatten() {
-            // `b.0` is the Branch; `b.1` is BranchType. `branch.name()`
-            // returns `Option<Result<&str>>` — flatten to `Option<String>`.
-            let name = b.0.name().ok().flatten().map(str::to_string);
             if let Some(target) = b.0.get().target() {
-                if let Some(name) = name {
-                    branches.push((name, target));
+                if let Ok(Some(name)) = b.0.name() {
+                    ref_map.entry(target).or_default().push(name.to_string());
                 }
             }
         }
     }
     if let Ok(iter) = r.branches(Some(git2::BranchType::Remote)) {
         for b in iter.flatten() {
-            let name = b.0.name().ok().flatten().map(str::to_string);
             if let Some(target) = b.0.get().target() {
-                if let Some(name) = name {
-                    branches.push((name, target));
+                if let Ok(Some(name)) = b.0.name() {
+                    ref_map.entry(target).or_default().push(name.to_string());
                 }
             }
         }
     }
-    let tags: Vec<(String, git2::Oid)> = r
-        .tag_names(Some("*"))?
-        .iter()
-        .filter_map(|name| {
-            name.and_then(|n| {
-                r.resolve_reference_from_short_name(n)
-                    .ok()
-                    .and_then(|r| r.peel_to_commit().ok())
-                    .map(|c| (n.to_string(), c.id()))
-            })
-        })
-        .collect();
-    for c in commits.iter_mut() {
-        let oid = git2::Oid::from_str(&c.id).ok();
-        let Some(oid) = oid else { continue };
-        let mut labels: Vec<String> = branches
-            .iter()
-            .filter(|(_, target)| *target == oid)
-            .map(|(n, _)| n.to_string())
-            .collect();
-        for (n, target) in tags.iter() {
-            if *target == oid {
-                labels.push(n.to_string());
+    if let Ok(tag_names) = r.tag_names(Some("*")) {
+        for name in tag_names.iter().flatten() {
+            if let Ok(reference) = r.resolve_reference_from_short_name(name) {
+                if let Ok(commit) = reference.peel_to_commit() {
+                    ref_map
+                        .entry(commit.id())
+                        .or_default()
+                        .push(name.to_string());
+                }
             }
         }
-        labels.sort();
-        labels.dedup();
-        c.refs = labels;
+    }
+
+    for c in commits.iter_mut() {
+        if let Ok(oid) = git2::Oid::from_str(&c.id) {
+            if let Some(labels) = ref_map.get_mut(&oid) {
+                labels.sort();
+                labels.dedup();
+                c.refs = labels.clone();
+            }
+        }
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useThemeStore } from "@/app/theme";
 import { useGitIdentityStore } from "@/features/identities/store";
+import { useRepoStore } from "@/features/repos/store";
 import { GitIdentityManagerDialog } from "@/features/identities/GitIdentityManagerDialog";
 import { BackupSettingsSection } from "@/features/settings/BackupSettingsSection";
 import { cn } from "@/lib/utils";
@@ -199,6 +200,8 @@ export function SettingsDialog({ open, onClose }: Props) {
 
   const themeMode = useThemeStore((s) => s.mode);
   const setTheme = useThemeStore((s) => s.set);
+  const browseUninitialized = useRepoStore((s) => s.browseUninitialized);
+  const setBrowseUninitialized = useRepoStore((s) => s.setBrowseUninitialized);
   const identityCount = useGitIdentityStore((s) => s.identities.length);
   const loadIdentities = useGitIdentityStore((s) => s.load);
   const [managerOpen, setManagerOpen] = useState(false);
@@ -532,6 +535,43 @@ export function SettingsDialog({ open, onClose }: Props) {
                   <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                 </div>
               </button>
+            </Section>
+
+            {/* Workspace & Repositories section */}
+            <Section title={t("settings.workspace.title", "Workspace")}>
+              <div className="flex items-center justify-between gap-4 rounded-md border bg-background px-3 py-2.5">
+                <div className="flex flex-col min-w-0">
+                  <span className="text-sm font-medium text-foreground">
+                    {t(
+                      "settings.workspace.browseUninitialized",
+                      "Browse files in uninitialized folders",
+                    )}
+                  </span>
+                  <span className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                    {t(
+                      "settings.workspace.browseUninitializedDesc",
+                      "Show file list and code preview when opening folders that are not yet Git repositories. Turn off to display the classic centered Git init screen.",
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={browseUninitialized}
+                  onClick={() => setBrowseUninitialized(!browseUninitialized)}
+                  className={cn(
+                    "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                    browseUninitialized ? "bg-primary" : "bg-muted",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                      browseUninitialized ? "translate-x-4" : "translate-x-0",
+                    )}
+                  />
+                </button>
+              </div>
             </Section>
 
             {/* AI section */}

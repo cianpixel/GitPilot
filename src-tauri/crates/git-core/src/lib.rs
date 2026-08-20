@@ -21,7 +21,10 @@ pub use config_remote::{
     add_remote, identity, list_remotes, remove_remote, set_identity, set_remote_url, GitIdentity,
     RemoteInfo,
 };
-pub use diff::{read_file_content, FileContent, FileDiff};
+pub use diff::{
+    diff_uninitialized_directory, read_file_content, read_file_content_direct, FileContent,
+    FileDiff,
+};
 pub use history_ops::{
     checkout_file_from_commit, cherry_pick as cherry_pick_commit, reset_to as history_ops_reset_to,
     revert as revert_commit, CherryPickResult, RevertResult,
@@ -34,7 +37,7 @@ pub use ops::{
     UpdatedRef,
 };
 pub use show::{show as show_commit, CommitDetail};
-pub use status::{FileStatus, StatusEntry, WorkingTreeStatus};
+pub use status::{scan_uninitialized_directory, FileStatus, StatusEntry, WorkingTreeStatus};
 
 /// Create a std::process::Command with CREATE_NO_WINDOW on Windows OS so background operations never pop up console windows.
 pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {

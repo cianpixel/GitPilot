@@ -5,7 +5,9 @@ interface RepoState {
   repos: ipc.RepoRecord[];
   activeRepoId: string | null;
   isPushing: boolean;
+  browseUninitialized: boolean;
   setIsPushing: (pushing: boolean) => void;
+  setBrowseUninitialized: (enabled: boolean) => void;
   loadRepos: () => Promise<void>;
   addRepo: (path: string) => Promise<ipc.RepoRecord>;
   addRepos: (paths: string[]) => Promise<ipc.RepoRecord[]>;
@@ -19,7 +21,12 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   repos: [],
   activeRepoId: null,
   isPushing: false,
+  browseUninitialized: localStorage.getItem("gitpilot.uninitialized.browseFiles") === "true",
   setIsPushing: (pushing) => set({ isPushing: pushing }),
+  setBrowseUninitialized: (enabled) => {
+    localStorage.setItem("gitpilot.uninitialized.browseFiles", String(enabled));
+    set({ browseUninitialized: enabled });
+  },
   async loadRepos() {
     const repos = await ipc.repos.list();
     const savedOrderStr = localStorage.getItem("gitpilot.repos.order");

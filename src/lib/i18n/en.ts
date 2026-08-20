@@ -45,6 +45,7 @@ export default {
     browse: "Browse…",
     refresh: "Refresh",
     removeAllRepos: "Remove all repositories",
+    moreActions: "More actions",
   },
   accounts: {
     title: "Accounts",
@@ -142,9 +143,31 @@ export default {
     workingTreeRev: "Working Tree",
     binaryFile: "Binary file cannot be displayed",
     untrackedHint: "Untracked file (newly created)",
+    returnWorkingTree: "Return to Working Tree diff",
+    copyPath: "Copy path",
+  },
+  imageDiff: {
+    zoomOut: "Zoom out",
+    resetZoom: "Click to reset zoom",
+    zoomIn: "Zoom in",
+  },
+  init: {
+    notRepo: "This folder is not a Git repository",
+    hint: "Initialize Git to start tracking changes and commit your work",
+    button: "Initialize Git Repository",
+    loading: "Initializing…",
+    success: "Git repository initialized",
+    error: "Failed to initialize",
+    switchToClassic: "Classic Init View",
+    switchToBrowse: "Browse Files",
+  },
+  header: {
+    gitCliMissing: "Install Git CLI to boost performance and enable full features.",
+    downloadGit: "Download Git",
   },
   history: {
     empty: "No commits yet",
+    selectPrompt: "Select a commit on the left to view details and changed files",
     searchPlaceholder: "Search history…",
     showAllBranches: "All branches",
     dockBottom: "Move history to bottom",
@@ -153,6 +176,10 @@ export default {
     dockFullWidth: "Span history across full bottom width",
     collapse: "Collapse history",
     expand: "Expand history",
+    copySha: "Copy SHA",
+    copyFullSha: "Copy full SHA",
+    copyPath: "Copy relative file path",
+    resetBranch: "Reset branch to this commit",
     detail: {
       loading: "Loading commit…",
       noSummary: "(no message)",
@@ -199,6 +226,7 @@ export default {
   palette: {
     title: "Command palette",
     search: "Search",
+    tooltip: "Command Palette (⌘/Ctrl+K)",
     placeholder: "Type a command…",
     noResults: "No matching commands",
   },
@@ -324,6 +352,11 @@ export default {
       importSuccess: "Restored {{repos}} repos, {{ids}} identities, {{ai}} AI configs!",
       importError: "Failed to restore backup.",
     },
+    workspace: {
+      title: "Workspace",
+      browseUninitialized: "Browse files in uninitialized folders",
+      browseUninitializedDesc: "Show file list and code preview when opening folders that are not yet Git repositories. Turn off to display the classic centered Git init screen.",
+    },
     language: "Language",
   },
   toast: {
@@ -339,6 +372,7 @@ export default {
     committed: "Committed",
   },
   toolbar: {
+    pushOptions: "Push options",
     notRepo: "This folder is not a Git repository",
     noRemotes: "No remotes configured for this repository",
     noBranch: "No branch to operate on",

@@ -9,6 +9,9 @@ import {
   Github,
   Search,
   Upload,
+  AlertTriangle,
+  ExternalLink,
+  X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
@@ -69,6 +72,18 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
+  const [hasGitCli, setHasGitCli] = useState<boolean | null>(null);
+  const [gitCliDismissed, setGitCliDismissed] = useState(() => {
+    return sessionStorage.getItem("gitpilot.gitCliDismissed") === "true";
+  });
+
+  useEffect(() => {
+    ipc.repos.isGitCliAvailable().then((available) => {
+      setHasGitCli(available);
+    }).catch(() => {
+      setHasGitCli(false);
+    });
+  }, []);
 
   // Pane layout states (with localStorage persistence)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -139,7 +154,8 @@ export default function App() {
   // source of truth: any child using `isRepoReady` is implicitly
   // guarded against the wrong repo, even on the very first render
   // after a switch.
-  const isRepoReady = probedRepoId === activeRepoId && isGitRepo;
+  const isProbed = probedRepoId === activeRepoId;
+  const isRepoReady = isProbed && isGitRepo;
 
   useEffect(() => {
     loadRepos();
@@ -282,11 +298,48 @@ export default function App() {
       {/* Top bar - Global actions only */}
       <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-card/40 px-4">
         {/* Left: Logo */}
-        <div className="flex items-center gap-3">
-          <span className="font-semibold tracking-tight">{t("app.name")}</span>
-          <span className="hidden text-xs text-muted-foreground sm:inline">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="font-semibold tracking-tight shrink-0">{t("app.name")}</span>
+          <span className="hidden text-xs text-muted-foreground sm:inline shrink-0">
             {t("app.tagline")}
           </span>
+
+          {/* Missing Git CLI banner: colored text only, no bg, no border, with download link and X dismiss */}
+          {hasGitCli === false && !gitCliDismissed && (
+            <div className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 font-medium min-w-0 pl-1">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span className="truncate">
+                {t("header.gitCliMissing", "Install Git CLI to boost performance and enable full features.")}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const { open } = await import("@tauri-apps/plugin-shell");
+                    await open("https://git-scm.com");
+                  } catch {
+                    window.open("https://git-scm.com", "_blank");
+                  }
+                }}
+                className="underline hover:text-amber-700 dark:hover:text-amber-300 ml-0.5 inline-flex items-center gap-0.5 shrink-0 font-semibold cursor-pointer"
+              >
+                <span>{t("header.downloadGit", "Download Git")}</span>
+                <ExternalLink className="size-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGitCliDismissed(true);
+                  sessionStorage.setItem("gitpilot.gitCliDismissed", "true");
+                }}
+                title={t("common.close", "Close")}
+                aria-label={t("common.close", "Close")}
+                className="ml-0.5 rounded p-0.5 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 transition-colors"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Right: Actions */}
@@ -294,7 +347,7 @@ export default function App() {
           <button
             onClick={() => setPaletteOpen(true)}
             className="inline-flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            title="Command Palette (⌘/Ctrl+K)"
+            title={t("palette.tooltip", "Command Palette (⌘/Ctrl+K)")}
           >
             <Search className="size-3.5" />
             <span className="hidden sm:inline">
@@ -484,7 +537,7 @@ export default function App() {
                     }}
                     commitContext={commitDiffContext}
                     onClearCommitContext={() => setCommitDiffContext(null)}
-                    isRepoReady={isRepoReady}
+                    isRepoReady={isProbed}
                   />
                 </div>
 

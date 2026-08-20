@@ -163,6 +163,7 @@ export interface FileContent {
   is_binary: boolean;
   size: number;
   exists: boolean;
+  data_url?: string | null;
 }
 
 export const repos = {
@@ -237,6 +238,7 @@ export const repos = {
     tauriInvoke<void>("clone", { input: { url, dest } }),
   branchInfo: (repoPath: string) =>
     tauriInvoke<BranchInfo>("branch_info", { repoPath }),
+  isGitCliAvailable: () => tauriInvoke<boolean>("is_git_cli_available"),
   /** Persist which account is preferred for a specific repo. */
   setPreferredAccount: (repoId: string, accountId: string | null) =>
     tauriInvoke<void>("set_repo_preferred_account", { repoId, accountId }),

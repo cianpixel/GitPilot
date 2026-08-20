@@ -67,8 +67,9 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): Map<string, Graph
     for (const c of commits) commitMap.set(c.id, c);
 
     const queue = Array.from(remoteCommitIds);
-    while (queue.length > 0) {
-      const id = queue.shift()!;
+    let qHead = 0;
+    while (qHead < queue.length) {
+      const id = queue[qHead++];
       if (pushedSet.has(id)) continue;
       pushedSet.add(id);
       const c = commitMap.get(id);

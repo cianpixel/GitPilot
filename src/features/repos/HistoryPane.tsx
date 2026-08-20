@@ -266,8 +266,8 @@ export function HistoryPane({
             onClick={refresh}
             disabled={loading}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-            aria-label="Refresh history"
-            title="Refresh"
+            aria-label={t("actions.refresh", "Refresh")}
+            title={t("actions.refresh", "Refresh")}
           >
             <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -399,7 +399,7 @@ export function HistoryPane({
                               copySha(c.id);
                             }}
                             className="inline-flex items-center gap-1 rounded font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground shrink-0"
-                            title="Copy SHA"
+                            title={t("history.copySha", "Copy SHA")}
                           >
                             {c.short_id}
                             <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
@@ -540,7 +540,7 @@ export function HistoryPane({
                               copySha(c.id);
                             }}
                             className="inline-flex items-center gap-1 rounded font-mono text-xs text-muted-foreground transition-colors hover:text-foreground shrink-0"
-                            title="Copy SHA"
+                            title={t("history.copySha", "Copy SHA")}
                           >
                             {c.short_id}
                             <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
@@ -906,7 +906,8 @@ function CommitDetailPanel({
             <button
               onClick={onClose}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors shrink-0"
-              title="Close"
+              title={t("common.close", "Close")}
+              aria-label={t("common.close", "Close")}
             >
               <X className="size-3.5" />
             </button>
@@ -1023,7 +1024,7 @@ function CommitDetailPanel({
                   "inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50",
                   resetMenuOpen && "bg-accent border-primary/40",
                 )}
-                title="Reset branch to this commit"
+                title={t("history.resetBranch", "Reset branch to this commit")}
               >
                 {busy && busy.startsWith("reset-") ? (
                   <RefreshCw className="size-3 animate-spin" />
@@ -1066,7 +1067,7 @@ function CommitDetailPanel({
             <button
               onClick={copyFull}
               className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors ml-auto"
-              title="Copy Full SHA"
+              title={t("history.copyFullSha", "Copy full SHA")}
             >
               {copiedSha ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
               <span>SHA</span>
@@ -1295,7 +1296,7 @@ function FileGroupList({
                       copyPath(f.path);
                     }}
                     className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                    title="Copy relative file path"
+                    title={t("history.copyPath", "Copy relative file path")}
                   >
                     {copiedPath === f.path ? (
                       <Check className="size-3 text-emerald-500" />
