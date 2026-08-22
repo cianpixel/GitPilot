@@ -165,17 +165,17 @@ pub async fn share_repo(
         private: input.new_repo_private,
     };
 
-    // Create repo on the provider
-    let _remote_repo: RemoteRepo = match acct.provider {
+    // Try to create repo on the provider (if it doesn't already exist)
+    let _ = match acct.provider {
         AccountProvider::Github => {
             gitpilot_git_providers::GitHubProvider::new()
                 .create_repo(&secret_for_api, create_input)
-                .await?
+                .await
         }
         AccountProvider::Gitlab => {
             gitpilot_git_providers::GitLabProvider::gitlab_com()
                 .create_repo(&secret_for_api, create_input)
-                .await?
+                .await
         }
     };
 

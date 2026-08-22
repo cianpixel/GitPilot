@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Globe, Lock, LockOpen, Search, X, GitBranch, AlertCircle } from "lucide-react";
+import { Globe, Lock, LockOpen, Search, X, GitBranch, AlertCircle, Loader2, CheckCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
@@ -75,7 +75,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
   // Reset state on open, clear cache on close
   useEffect(() => {
     if (open) {
-      setStep(currentAccount ? "select" : "account");
+      setStep(currentAccount ? "create" : "account");
       setSelectedAccountId(currentAccount?.id ?? null);
       setFilter("");
       setBusy(false);
@@ -94,12 +94,12 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
     }
   }, [open, effectiveRepoPath, currentAccount, repoDefaultName]);
 
-  // Load repos when on select tab
+  // Load remote repos in background as soon as dialog is open and account is selected
   useEffect(() => {
-    if (open && step === "select" && selectedAccountId) {
+    if (open && selectedAccountId) {
       loadRemoteRepos();
     }
-  }, [open, step, selectedAccountId, loadRemoteRepos]);
+  }, [open, selectedAccountId, loadRemoteRepos]);
 
   const filteredRepos = useMemo(() => {
     if (!filter) return remoteRepos;
@@ -114,22 +114,46 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
 
   async function handleSelectExisting(repo: ipc.RemoteRepoView) {
     if (!selectedAccountId) return;
-    setBusy(true);
+
+    // Close modal immediately so user returns to workspace while push progresses
+    onClose();
+
+    useRepoStore.getState().setIsPushing(true);
     try {
-      await ipc.share.shareRepo({
-        repo_path: effectiveRepoPath,
-        account_id: selectedAccountId,
-        remote_name: "origin",
-        new_repo_name: repo.name,
-        new_repo_description: null,
-        new_repo_private: repo.is_private,
-      });
-      notify.success(t("share.pushed", `Pushed to ${repo.full_name}`));
+      const remoteUrl = repo.html_url.endsWith(".git")
+        ? repo.html_url
+        : `${repo.html_url}.git`;
+
+      const remotes = await ipc.git.remotes(effectiveRepoPath).catch(() => []);
+      if (!remotes.some((r) => r.name === "origin")) {
+        await ipc.git.addRemote(effectiveRepoPath, "origin", remoteUrl).catch(() => {});
+      } else {
+        await ipc.git.setRemoteUrl(effectiveRepoPath, "origin", remoteUrl, null).catch(() => {});
+      }
+
+      const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+      const branchName = branchInfo?.name || "main";
+
+      await notify.promise(
+        ipc.remote.push({
+          repo_path: effectiveRepoPath,
+          remote: "origin",
+          branch: branchName,
+          force: false,
+          account_id: selectedAccountId,
+        }),
+        {
+          loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
+          success: t("share.pushed", `Pushed to ${repo.full_name}`),
+          error: (err) =>
+            `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.humanize(notify.fromError(err))}`,
+        },
+      );
       onPushed?.();
-      onClose();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
-      setBusy(false);
+    } finally {
+      useRepoStore.getState().setIsPushing(false);
     }
   }
 
@@ -321,38 +345,36 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
 
             {/* Tabs */}
             <div className="flex gap-1 border-b bg-muted/30 px-5 pt-3">
-              {(!hasRemote || step === "create") && (
-                <button
-                  onClick={() => setStep("create")}
-                  className={cn(
-                    "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
-                    step === "create"
-                      ? "border-b-2 border-primary text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t("share.tabCreate", "Create New")}
-                </button>
-              )}
+              <button
+                onClick={() => setStep("create")}
+                className={cn(
+                  "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  step === "create"
+                    ? "border-b-2 border-primary text-foreground font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t("share.tabCreate", "Create New")}
+              </button>
               <button
                 onClick={() => setStep("select")}
                 className={cn(
-                  "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
+                  "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
                   step === "select"
-                    ? "border-b-2 border-primary text-foreground"
+                    ? "border-b-2 border-primary text-foreground font-semibold"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {t("share.tabExisting", "Existing Repository")}
               </button>
-              {hasRemote && step !== "create" && (
+              {hasRemote && (
                 <button
                   onClick={() => {
                     setStep("account");
                     setHasRemote(false);
                   }}
                   className={cn(
-                    "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
+                    "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
                     "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -384,14 +406,26 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
                       placeholder="my-awesome-project"
                       className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
                     />
-                    {newRepoName.trim() && remoteRepos.some(
-                      (r) => r.name.toLowerCase() === newRepoName.trim().toLowerCase()
-                    ) && (
-                      <p className="text-xs text-destructive flex items-center gap-1">
-                        <AlertCircle className="size-3" />
-                        {t("share.repoExists", "A repository with this name already exists")}
+                    {loadingRepos ? (
+                      <p className="text-xs text-muted-foreground flex items-center gap-1.5 animate-pulse font-mono">
+                        <Loader2 className="size-3 animate-spin text-primary" />
+                        <span>{t("share.checkingRepo", "Checking repository availability...")}</span>
                       </p>
-                    )}
+                    ) : newRepoName.trim() ? (
+                      remoteRepos.some(
+                        (r) => r.name.toLowerCase() === newRepoName.trim().toLowerCase()
+                      ) ? (
+                        <p className="text-xs text-destructive flex items-center gap-1 font-mono">
+                          <AlertCircle className="size-3" />
+                          <span>{t("share.repoExists", "A repository with this name already exists")}</span>
+                        </p>
+                      ) : (
+                        <p className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-mono">
+                          <CheckCircle className="size-3" />
+                          <span>{t("share.repoAvailable", "Repository name is available")}</span>
+                        </p>
+                      )
+                    ) : null}
                   </div>
 
                   <div className="space-y-2">

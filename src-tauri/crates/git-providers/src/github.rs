@@ -333,7 +333,7 @@ impl Provider for GitHubProvider {
             "main".to_string()
         }
 
-        let resp: CreateResp = self
+        let resp = self
             .http
             .post("https://api.github.com/user/repos")
             .bearer_auth(token.expose_secret())
@@ -344,10 +344,41 @@ impl Provider for GitHubProvider {
                 is_private: input.private,
             })
             .send()
-            .await?
-            .error_for_status()?
-            .json()
             .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            #[derive(Deserialize)]
+            struct GhError {
+                message: Option<String>,
+                errors: Option<Vec<GhErrorItem>>,
+            }
+            #[derive(Deserialize)]
+            struct GhErrorItem {
+                message: Option<String>,
+            }
+            if let Ok(err_json) = serde_json::from_str::<GhError>(&body) {
+                if let Some(errs) = err_json.errors {
+                    let details: Vec<String> = errs.into_iter().filter_map(|e| e.message).collect();
+                    if !details.is_empty() {
+                        return Err(ProviderError::Provider(format!(
+                            "{}: {}",
+                            err_json.message.unwrap_or_else(|| "GitHub error".into()),
+                            details.join(", ")
+                        )));
+                    }
+                }
+                if let Some(msg) = err_json.message {
+                    return Err(ProviderError::Provider(format!("{msg} ({status})")));
+                }
+            }
+            return Err(ProviderError::Provider(format!(
+                "GitHub returned {status}: {body}"
+            )));
+        }
+
+        let resp: CreateResp = resp.json().await?;
 
         Ok(RemoteRepo {
             id: resp.id.to_string(),

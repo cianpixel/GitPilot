@@ -1229,6 +1229,8 @@ function HistoryTreeRow({
   getStatusBadge: (status: FileStatus) => React.ReactNode;
   t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
 }) {
+  const [childLimit, setChildLimit] = useState<number>(50);
+
   if (!node.isFolder && node.file) {
     const isSelected = selectedPath === node.file.path;
     return (
@@ -1295,7 +1297,6 @@ function HistoryTreeRow({
     );
   }
 
-  const [childLimit, setChildLimit] = useState<number>(50);
   const isCollapsed = Boolean(collapsedFolders[node.path]);
   const childrenToDisplay = node.children.slice(0, childLimit);
   const hasMoreChildren = node.children.length > childLimit;

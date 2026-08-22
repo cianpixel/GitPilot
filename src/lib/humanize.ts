@@ -101,6 +101,17 @@ export const humanizeRemote = (raw: string): string => {
       "Remote not found (404). Check the remote URL and that the account has access to the repository.",
     );
   }
+  if (
+    lower.includes("notfastforward") ||
+    lower.includes("non-fast-forward") ||
+    lower.includes("not present locally") ||
+    lower.includes("push rejected")
+  ) {
+    return tr(
+      "err.notFastForward",
+      "Push rejected (Non-fast-forward): Remote repository contains commits that are not present locally. Pull/Fetch first, or use Force Push to overwrite.",
+    );
+  }
   if (lower.includes("resolve host") || lower.includes("network")) {
     return tr(
       "err.net",

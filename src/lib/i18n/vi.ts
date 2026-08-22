@@ -283,10 +283,16 @@ export default {
     net: "Lỗi mạng — không thể kết nối tới máy chủ remote. Vui lòng kiểm tra kết nối internet.",
     ai404: "Không tìm thấy model hoặc endpoint AI (404). Vui lòng kiểm tra tên model và nhà cung cấp trong Cài đặt → AI.",
     aiAuth: "API key AI không hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra lại API key trong Cài đặt → AI.",
+    notFastForward: "Push bị từ chối (Non-fast-forward): Remote chứa các commit chưa có ở máy bạn. Vui lòng Pull trước hoặc dùng Force Push nếu muốn ghi đè lên remote.",
   },
   repos: {
     searchPlaceholder: "Tìm kiếm repository...",
     noMatching: 'Không tìm thấy repository nào khớp với "{{query}}"',
+  },
+  share: {
+    checkingRepo: "Đang kiểm tra tên repository...",
+    repoExists: "Một repository với tên này đã tồn tại trên tài khoản của bạn",
+    repoAvailable: "Tên repository khả dụng",
   },
   changes: {
     searchPlaceholder: "Tìm kiếm file (ví dụ: .tsx, src/)...",

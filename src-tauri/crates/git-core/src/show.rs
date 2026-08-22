@@ -76,10 +76,8 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
                     } else {
                         Some(body_raw)
                     };
-                    let parent_ids: Vec<String> = parts[9]
-                        .split_whitespace()
-                        .map(|s| s.to_string())
-                        .collect();
+                    let parent_ids: Vec<String> =
+                        parts[9].split_whitespace().map(|s| s.to_string()).collect();
 
                     let raw_refs = if parts.len() > 10 {
                         parts[10].trim()

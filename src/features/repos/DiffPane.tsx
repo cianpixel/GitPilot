@@ -782,6 +782,18 @@ export function DiffPane({
               <Copy className="size-3" />
             )}
           </button>
+          {isLineEndingsOnly && (
+            <span
+              className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300 shrink-0"
+              title={t(
+                "diff.lineEndingsDesc",
+                "The text content is identical to the repository version, but uses different line endings (CRLF vs LF) or file permissions.",
+              )}
+            >
+              <Info className="size-3 shrink-0 text-amber-500" />
+              <span>{t("diff.lineEndingsOnly", "Only line endings (CRLF / LF) or file attributes differ")}</span>
+            </span>
+          )}
         </div>
 
         {/* Right: Diff Controls */}
@@ -995,23 +1007,6 @@ export function DiffPane({
         </div>
       )}
 
-      {/* Special Banner: CRLF / Line endings differences only */}
-      {isLineEndingsOnly && (
-        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-mono text-amber-700 dark:text-amber-300">
-          <Info className="size-4 shrink-0 text-amber-500" />
-          <div className="flex flex-col">
-            <span className="font-semibold">
-              {t("diff.lineEndingsOnly", "Only line endings (CRLF / LF) or file attributes differ")}
-            </span>
-            <span className="text-[11px] text-amber-600/90 dark:text-amber-400/90">
-              {t(
-                "diff.lineEndingsDesc",
-                "The text content is identical to the repository version, but uses different line endings (CRLF vs LF) or file permissions.",
-              )}
-            </span>
-          </div>
-        </div>
-      )}
 
       {/* Image Preview / Diff vs Binary File vs Monaco Diff Editor */}
       {isImageFile && (originalDataUrl || modifiedDataUrl) ? (

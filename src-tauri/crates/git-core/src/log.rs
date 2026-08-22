@@ -52,7 +52,7 @@ impl Default for LogOptions {
 /// Decorate each commit with the list of refs that point to it. Called once
 /// after walking so we only inspect refs for commits that survived the
 /// skip/limit window.
-fn decorate_refs(r: &git2::Repository, commits: &mut Vec<CommitInfo>) -> GitResult<()> {
+fn decorate_refs(r: &git2::Repository, commits: &mut [CommitInfo]) -> GitResult<()> {
     if commits.is_empty() {
         return Ok(());
     }

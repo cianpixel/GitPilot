@@ -276,10 +276,16 @@ export default {
     net: "Network error — cannot reach the remote host. Check your internet connection.",
     ai404: "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
     aiAuth: "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
+    notFastForward: "Push rejected (Non-fast-forward): Remote repository contains commits that are not present locally. Pull/Fetch first, or use Force Push to overwrite.",
   },
   repos: {
     searchPlaceholder: "Search repositories...",
     noMatching: 'No repositories match "{{query}}"',
+  },
+  share: {
+    checkingRepo: "Checking repository availability...",
+    repoExists: "A repository with this name already exists",
+    repoAvailable: "Repository name is available",
   },
   changes: {
     searchPlaceholder: "Search files (e.g. .tsx, src/)...",

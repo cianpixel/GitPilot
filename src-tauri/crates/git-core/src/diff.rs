@@ -515,12 +515,39 @@ fn read_disk_file(full_path: &std::path::Path, clean_path: &str) -> FileContent 
     }
 }
 
+/// Checks if Git's smudge filter should convert LF to CRLF for working tree representation.
+fn should_smudge_crlf(repo: Option<&git2::Repository>, _clean_path: &str) -> bool {
+    let Some(r) = repo else { return false };
+    if let Ok(cfg) = r.config() {
+        if let Ok(autocrlf) = cfg.get_string("core.autocrlf") {
+            let val = autocrlf.trim().to_lowercase();
+            if val == "true" || val == "auto" {
+                return true;
+            }
+        }
+        if let Ok(eol) = cfg.get_string("core.eol") {
+            let val = eol.trim().to_lowercase();
+            if val == "crlf" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Parse Git blob data into FileContent with image data URL and binary detection.
-fn parse_blob_content(blob: &git2::Blob, clean_path: &str) -> FileContent {
+/// When repo is provided and core.autocrlf is enabled, applies Git smudge filter (LF -> CRLF)
+/// so the content matches what Git expects when checking out to the working tree.
+fn parse_blob_content(
+    repo: Option<&git2::Repository>,
+    blob: &git2::Blob,
+    clean_path: &str,
+) -> FileContent {
     let bytes = blob.content();
     let size = bytes.len();
     let is_img = image_mime_type(clean_path);
-    let is_binary = is_img.is_some() || blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
+    let is_binary =
+        is_img.is_some() || blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
     let data_url = is_img.map(|mime| {
         use base64::Engine;
         format!(
@@ -532,7 +559,12 @@ fn parse_blob_content(blob: &git2::Blob, clean_path: &str) -> FileContent {
     let content = if is_binary && !clean_path.ends_with(".svg") {
         String::new()
     } else {
-        String::from_utf8_lossy(bytes).to_string()
+        let s = String::from_utf8_lossy(bytes);
+        if should_smudge_crlf(repo, clean_path) && !s.contains("\r\n") {
+            s.replace('\n', "\r\n")
+        } else {
+            s.to_string()
+        }
     };
     FileContent {
         content,
@@ -568,7 +600,7 @@ pub fn read_file_content(
                 let index = r.index()?;
                 if let Some(entry) = index.get_path(std::path::Path::new(clean_path), 0) {
                     let blob = r.find_blob(entry.id)?;
-                    Ok(parse_blob_content(&blob, clean_path))
+                    Ok(parse_blob_content(Some(r), &blob, clean_path))
                 } else {
                     Ok(FileContent::empty())
                 }
@@ -599,7 +631,7 @@ pub fn read_file_content(
                     Ok(b) => b,
                     Err(_) => return Ok(FileContent::empty()),
                 };
-                Ok(parse_blob_content(&blob, clean_path))
+                Ok(parse_blob_content(Some(r), &blob, clean_path))
             })
         }
     }
@@ -755,7 +787,7 @@ mod tests {
         // Read HEAD
         let head = read_file_content(&handle, "code.js", Some("HEAD")).unwrap();
         assert!(head.exists);
-        assert_eq!(head.content, "console.log('v1');\n");
+        assert_eq!(head.content.replace("\r\n", "\n"), "console.log('v1');\n");
 
         // Read non-existent file
         let none = read_file_content(&handle, "missing.js", Some("HEAD")).unwrap();
