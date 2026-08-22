@@ -266,6 +266,20 @@ export default {
     saving: "Saving…",
     expandAll: "Expand all",
     collapseAll: "Collapse all",
+    clearSearch: "Clear search",
+  },
+  err: {
+    notGitRepo: "This folder is not a Git repository. Click \"Initialize Git Repository\" in the Changes pane to start tracking changes.",
+    401: "GitHub rejected the token (401). The personal access token may be expired, revoked, or missing the 'repo' scope. Re-add it from Settings → Accounts.",
+    403: "Access forbidden (403). Rate-limited, SSO-restricted, or the token lacks required scopes.",
+    404: "Remote not found (404). Check the remote URL and that the account has access to the repository.",
+    net: "Network error — cannot reach the remote host. Check your internet connection.",
+    ai404: "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
+    aiAuth: "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
+  },
+  repos: {
+    searchPlaceholder: "Search repositories...",
+    noMatching: 'No repositories match "{{query}}"',
   },
   changes: {
     searchPlaceholder: "Search files (e.g. .tsx, src/)...",

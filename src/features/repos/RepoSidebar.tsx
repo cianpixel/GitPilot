@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import {
   FolderGit2,
@@ -9,6 +9,8 @@ import {
   MoreHorizontal,
   FolderCog,
   GripVertical,
+  Search,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useRepoStore } from "@/features/repos/store";
@@ -39,9 +41,21 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const [addOpen, setAddOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [manageFor, setManageFor] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+
   const manageRepo = manageFor
     ? repos.find((r) => r.id === manageFor) ?? null
     : null;
+
+  const filteredRepos = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return repos;
+    return repos.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.path.toLowerCase().includes(q),
+    );
+  }, [repos, searchQuery]);
 
   // Close row menu on outside click.
   useEffect(() => {
@@ -110,13 +124,22 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
 
   return (
     <aside className="flex h-full w-full flex-col bg-card/40">
-      <header className="flex items-center justify-between border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">{t("nav.repos")}</h2>
+      <header className="flex items-center justify-between border-b px-4 py-3 shrink-0">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-sm font-semibold">{t("nav.repos")}</h2>
+          {repos.length > 0 && (
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+              {filteredRepos.length !== repos.length
+                ? `${filteredRepos.length}/${repos.length}`
+                : repos.length}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-0.5">
           <button
             onClick={refresh}
             disabled={busy}
-            className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+            className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 cursor-pointer"
             title={t("actions.refresh", "Refresh")}
             aria-label="Refresh"
           >
@@ -126,7 +149,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
           </button>
           <button
             onClick={() => setAddOpen(true)}
-            className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
             title={t("actions.add")}
             aria-label="Add repository"
           >
@@ -135,7 +158,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
           {repos.length > 0 && (
             <button
               onClick={removeAll}
-              className="rounded-md p-1 text-muted-foreground/70 hover:bg-accent hover:text-destructive transition-colors"
+              className="rounded-md p-1 text-muted-foreground/70 hover:bg-accent hover:text-destructive transition-colors cursor-pointer"
               title={t("actions.removeAllRepos", "Remove all repositories")}
               aria-label="Remove all repositories"
             >
@@ -145,10 +168,39 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
         </div>
       </header>
 
+      {/* Repository Quick Search */}
+      {repos.length > 0 && (
+        <div className="px-3 pt-2 pb-1 shrink-0 border-b border-border/30">
+          <div className="relative flex items-center">
+            <Search className="absolute left-2.5 size-3 text-muted-foreground/60 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t("repos.searchPlaceholder", "Search repositories...")}
+              className="w-full rounded-md border border-input/60 bg-muted/20 pl-7 pr-7 py-1 text-xs outline-none ring-ring focus:ring-1 focus:bg-background transition-colors placeholder:text-muted-foreground/60"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                title={t("common.clear", "Clear")}
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <Reorder.Group
         axis="y"
-        values={repos}
-        onReorder={(newOrder) => reorderRepos(newOrder)}
+        values={searchQuery ? filteredRepos : repos}
+        onReorder={(newOrder) => {
+          if (!searchQuery) {
+            reorderRepos(newOrder);
+          }
+        }}
         className="flex-1 overflow-y-auto p-2 scrollbar-thin space-y-1"
       >
         <AnimatePresence initial={false}>
@@ -164,7 +216,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
               <p>{t("empty.noRepos")}</p>
               <button
                 onClick={() => setAddOpen(true)}
-                className="mt-1 inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+                className="mt-1 inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 cursor-pointer"
               >
                 <Plus className="size-3" />
                 {t("empty.addRepoCta", "Add your first repo")}
@@ -173,20 +225,48 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                 {t("empty.addRepoHint")}
               </p>
             </motion.div>
+          ) : filteredRepos.length === 0 ? (
+            <motion.div
+              key="empty-search"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-col items-center gap-1.5 px-3 py-8 text-center text-xs text-muted-foreground"
+            >
+              <Search className="size-5 opacity-40" />
+              <p>
+                {t("repos.noMatching", 'No repositories match "{{query}}"', {
+                  query: searchQuery,
+                })}
+              </p>
+              <button
+                onClick={() => setSearchQuery("")}
+                className="text-primary hover:underline font-medium text-xs mt-1 cursor-pointer"
+              >
+                {t("common.clearSearch", "Clear search")}
+              </button>
+            </motion.div>
           ) : (
-            repos.map((r) => (
+            filteredRepos.map((r) => (
               <Reorder.Item
                 key={r.id}
                 value={r}
+                dragListener={!searchQuery}
                 onClick={() => selectRepo(r.id)}
                 className={cn(
-                  "group relative flex cursor-grab active:cursor-grabbing items-start gap-2 rounded-md p-2 transition-colors select-none",
+                  "group relative flex items-start gap-2 rounded-md p-2 transition-colors select-none",
+                  searchQuery ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
                   activeRepoId === r.id
                     ? "bg-accent"
                     : "hover:bg-accent/60",
                 )}
               >
-                <div className="mt-0.5 flex shrink-0 items-center justify-center text-muted-foreground/40 group-hover:text-muted-foreground transition-colors">
+                <div
+                  className={cn(
+                    "mt-0.5 flex shrink-0 items-center justify-center text-muted-foreground/40 group-hover:text-muted-foreground transition-colors",
+                    searchQuery && "opacity-20 cursor-default"
+                  )}
+                >
                   <GripVertical className="size-3.5" />
                 </div>
                 <FolderGit2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -199,7 +279,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                         setMenuFor(menuFor === r.id ? null : r.id);
                       }}
                       className={cn(
-                        "rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-background/40 hover:text-foreground",
+                        "rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-background/40 hover:text-foreground cursor-pointer",
                         (menuFor === r.id || activeRepoId === r.id) &&
                           "opacity-100",
                         "group-hover:opacity-100",
@@ -234,7 +314,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                             setMenuFor(null);
                             setManageFor(r.id);
                           }}
-                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
                         >
                           <FolderCog className="size-3" />
                           {t("actions.manage", "Manage")}
@@ -244,7 +324,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                             setMenuFor(null);
                             remove(r.id, r.name);
                           }}
-                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-accent"
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-accent cursor-pointer"
                         >
                           <Trash2 className="size-3" />
                           {t("actions.remove")}

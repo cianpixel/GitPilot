@@ -273,6 +273,20 @@ export default {
     saving: "Đang lưu…",
     expandAll: "Mở rộng tất cả",
     collapseAll: "Thu gọn tất cả",
+    clearSearch: "Xóa bộ lọc",
+  },
+  err: {
+    notGitRepo: "Thư mục này không phải là Git repository. Nhấn \"Khởi tạo Git Repository\" trong mục Thay đổi để bắt đầu theo dõi.",
+    401: "GitHub đã từ chối token (401). Personal access token có thể đã hết hạn, bị thu hồi hoặc thiếu quyền 'repo'. Hãy thêm lại trong Cài đặt → Tài khoản.",
+    403: "Truy cập bị từ chối (403). Bị giới hạn tốc độ (rate-limit), hạn chế SSO hoặc token thiếu quyền cần thiết.",
+    404: "Không tìm thấy remote (404). Hãy kiểm tra URL remote và đảm bảo tài khoản có quyền truy cập repository.",
+    net: "Lỗi mạng — không thể kết nối tới máy chủ remote. Vui lòng kiểm tra kết nối internet.",
+    ai404: "Không tìm thấy model hoặc endpoint AI (404). Vui lòng kiểm tra tên model và nhà cung cấp trong Cài đặt → AI.",
+    aiAuth: "API key AI không hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra lại API key trong Cài đặt → AI.",
+  },
+  repos: {
+    searchPlaceholder: "Tìm kiếm repository...",
+    noMatching: 'Không tìm thấy repository nào khớp với "{{query}}"',
   },
   changes: {
     searchPlaceholder: "Tìm kiếm file (ví dụ: .tsx, src/)...",

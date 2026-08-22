@@ -53,6 +53,36 @@ export const humanizeNotRepo = (raw: string): string => {
  */
 export const humanizeRemote = (raw: string): string => {
   const lower = raw.toLowerCase();
+
+  // If this is an AI / LLM engine error, do not misclassify as a Git remote error.
+  if (
+    lower.includes("gemini") ||
+    lower.includes("ollama") ||
+    lower.includes("openai") ||
+    lower.includes("anthropic") ||
+    lower.includes("llm") ||
+    lower.includes("ai_engine")
+  ) {
+    if (lower.includes("404")) {
+      return tr(
+        "err.ai404",
+        "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
+      );
+    }
+    if (
+      lower.includes("401") ||
+      lower.includes("403") ||
+      lower.includes("unauthorized") ||
+      lower.includes("api key")
+    ) {
+      return tr(
+        "err.aiAuth",
+        "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
+      );
+    }
+    return raw;
+  }
+
   if (lower.includes("401") || lower.includes("unauthorized")) {
     return tr(
       "err.401",
