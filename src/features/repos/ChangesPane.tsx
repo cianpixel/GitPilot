@@ -875,13 +875,9 @@ export function ChangesPane({
       setSubject("");
       setBody("");
       setShowBody(false);
-
-      const tRef = performance.now();
-      await refresh();
-      const refreshMs = Math.round(performance.now() - tRef);
+      setChecked(new Set());
 
       console.log(`[GitPilot FE] ✅ Commit created ${sha.slice(0, 7)} in ${commitMs}ms`);
-      console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
       console.groupEnd();
 
       onCommitted?.(sha);

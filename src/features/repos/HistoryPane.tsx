@@ -20,6 +20,11 @@ import {
   X,
   User,
   GitFork,
+  FolderTree,
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  List,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -1104,6 +1109,291 @@ interface FileGroupListProps {
   t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
 }
 
+interface CompactFileTreeNode {
+  id: string;
+  name: string;
+  path: string;
+  isFolder: boolean;
+  file?: ipc.FileDiff;
+  children: CompactFileTreeNode[];
+  allPaths: string[];
+}
+
+function buildCompactFileTree(files: ipc.FileDiff[]): CompactFileTreeNode[] {
+  interface RawNode {
+    name: string;
+    path: string;
+    isFolder: boolean;
+    file?: ipc.FileDiff;
+    childrenMap: Map<string, RawNode>;
+  }
+
+  const rootMap = new Map<string, RawNode>();
+
+  for (const file of files) {
+    const parts = file.path.split(/[/\\]/);
+    let currentMap = rootMap;
+    let currentPath = "";
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const isFile = i === parts.length - 1;
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
+
+      let node = currentMap.get(part);
+      if (!node) {
+        node = {
+          name: part,
+          path: currentPath,
+          isFolder: !isFile,
+          file: isFile ? file : undefined,
+          childrenMap: new Map(),
+        };
+        currentMap.set(part, node);
+      }
+      if (!isFile) {
+        currentMap = node.childrenMap;
+      }
+    }
+  }
+
+  function convertAndCompact(rawNodes: RawNode[]): CompactFileTreeNode[] {
+    const result: CompactFileTreeNode[] = [];
+
+    for (const rawNode of rawNodes) {
+      let current = rawNode;
+      let compactedName = current.name;
+
+      while (current.isFolder && current.childrenMap.size === 1) {
+        const singleChild = Array.from(current.childrenMap.values())[0];
+        if (!singleChild.isFolder) break;
+        compactedName = `${compactedName}/${singleChild.name}`;
+        current = singleChild;
+      }
+
+      const children = convertAndCompact(Array.from(current.childrenMap.values()));
+      const allPaths: string[] = [];
+      if (current.file) {
+        allPaths.push(current.file.path);
+      }
+      for (const child of children) {
+        allPaths.push(...child.allPaths);
+      }
+
+      result.push({
+        id: current.path,
+        name: compactedName,
+        path: current.path,
+        isFolder: current.isFolder,
+        file: current.file,
+        children,
+        allPaths,
+      });
+    }
+
+    result.sort((a, b) => {
+      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return result;
+  }
+
+  return convertAndCompact(Array.from(rootMap.values()));
+}
+
+function HistoryTreeRow({
+  node,
+  depth = 0,
+  selectedPath,
+  collapsedFolders,
+  onToggleFolder,
+  onSelectFile,
+  onCheckout,
+  copiedPath,
+  onCopyPath,
+  busy,
+  getStatusBadge,
+  t,
+}: {
+  node: CompactFileTreeNode;
+  depth?: number;
+  selectedPath?: string | null;
+  collapsedFolders: Record<string, boolean>;
+  onToggleFolder: (path: string) => void;
+  onSelectFile?: (file: ipc.FileDiff) => void;
+  onCheckout: (path: string) => void;
+  copiedPath: string | null;
+  onCopyPath: (p: string) => void;
+  busy: string | null;
+  getStatusBadge: (status: FileStatus) => React.ReactNode;
+  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+}) {
+  if (!node.isFolder && node.file) {
+    const isSelected = selectedPath === node.file.path;
+    return (
+      <li
+        style={{ paddingLeft: `${depth * 12 + 12}px` }}
+        onClick={() => onSelectFile?.(node.file!)}
+        className={cn(
+          "group flex items-center justify-between gap-2 pr-3 py-1 text-xs transition-colors cursor-pointer select-none",
+          isSelected
+            ? "bg-primary/15 font-medium border-l-2 border-primary"
+            : "hover:bg-accent/60",
+        )}
+      >
+        <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
+          {getStatusBadge(node.file.status as FileStatus)}
+          <span
+            className={cn(
+              "font-medium truncate",
+              isSelected ? "text-primary font-bold" : "text-foreground",
+            )}
+          >
+            {node.name}
+          </span>
+          {node.file.old_path && node.file.old_path !== node.file.path && (
+            <span className="text-[10px] text-muted-foreground/60 truncate">
+              (← {node.file.old_path})
+            </span>
+          )}
+        </div>
+
+        {/* Hover actions */}
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onCopyPath(node.file!.path);
+            }}
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+            title={t("history.copyPath", "Copy relative file path")}
+          >
+            {copiedPath === node.file.path ? (
+              <Check className="size-3 text-emerald-500" />
+            ) : (
+              <Copy className="size-3" />
+            )}
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onCheckout(node.file!.path);
+            }}
+            disabled={busy !== null}
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+            title={t("history.detail.revertToWorking", "Restore file to working tree")}
+          >
+            {busy === `file-${node.file.path}` ? (
+              <RefreshCw className="size-3 animate-spin" />
+            ) : (
+              <RotateCcw className="size-3" />
+            )}
+          </button>
+        </div>
+      </li>
+    );
+  }
+
+  const [childLimit, setChildLimit] = useState<number>(50);
+  const isCollapsed = Boolean(collapsedFolders[node.path]);
+  const childrenToDisplay = node.children.slice(0, childLimit);
+  const hasMoreChildren = node.children.length > childLimit;
+
+  return (
+    <div className="flex flex-col">
+      <div
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        className="group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-3 text-xs hover:bg-accent/40 transition-colors select-none"
+        onClick={() => onToggleFolder(node.path)}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFolder(node.path);
+          }}
+          className="flex size-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer"
+        >
+          <ChevronRight className={cn("size-3 transition-transform", !isCollapsed && "rotate-90")} />
+        </button>
+
+        {isCollapsed ? (
+          <Folder className="size-3.5 text-amber-500/80 shrink-0" />
+        ) : (
+          <FolderOpen className="size-3.5 text-amber-500 shrink-0" />
+        )}
+
+        <span className="font-mono text-xs font-medium truncate flex-1 text-foreground/90">
+          {node.name}
+        </span>
+
+        <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1 rounded shrink-0">
+          {node.allPaths.length}
+        </span>
+      </div>
+
+      {!isCollapsed && (
+        <div className="flex flex-col">
+          {childrenToDisplay.map((child) => (
+            <HistoryTreeRow
+              key={child.id}
+              node={child}
+              depth={depth + 1}
+              selectedPath={selectedPath}
+              collapsedFolders={collapsedFolders}
+              onToggleFolder={onToggleFolder}
+              onSelectFile={onSelectFile}
+              onCheckout={onCheckout}
+              copiedPath={copiedPath}
+              onCopyPath={onCopyPath}
+              busy={busy}
+              getStatusBadge={getStatusBadge}
+              t={t}
+            />
+          ))}
+
+          {hasMoreChildren && (
+            <div
+              style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+              className="flex items-center justify-between py-1 pr-2 text-[10px] text-muted-foreground font-mono bg-muted/20 my-0.5 rounded"
+            >
+              <span>
+                {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
+                  count: childrenToDisplay.length,
+                  total: node.children.length,
+                })}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit((c) => c + 50);
+                  }}
+                  className="text-primary hover:underline font-medium cursor-pointer"
+                >
+                  {t("changes.showMore", "Show {{count}} more...", { count: 50 })}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit(node.children.length);
+                  }}
+                  className="text-primary hover:underline font-medium cursor-pointer"
+                >
+                  {t("changes.showAll", "Show all {{count}} files", { count: node.children.length })}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function FileGroupList({
   files,
   onCheckout,
@@ -1114,6 +1404,20 @@ function FileGroupList({
 }: FileGroupListProps) {
   const [filter, setFilter] = useState("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [limitCount, setLimitCount] = useState(100);
+  const [viewMode, setViewMode] = useState<"list" | "tree">(() => {
+    return (localStorage.getItem("gitpilot.history.viewMode") as "list" | "tree") || "list";
+  });
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setLimitCount(100);
+  }, [files]);
+
+  const toggleViewMode = (mode: "list" | "tree") => {
+    localStorage.setItem("gitpilot.history.viewMode", mode);
+    setViewMode(mode);
+  };
 
   const filteredFiles = useMemo(() => {
     if (!filter.trim()) return files;
@@ -1124,6 +1428,15 @@ function FileGroupList({
         (f.old_path && f.old_path.toLowerCase().includes(q)),
     );
   }, [files, filter]);
+
+  const displayedFiles = useMemo(() => {
+    return filteredFiles.slice(0, limitCount);
+  }, [filteredFiles, limitCount]);
+
+  const treeNodes = useMemo(() => {
+    if (viewMode !== "tree") return [];
+    return buildCompactFileTree(filteredFiles);
+  }, [filteredFiles, viewMode]);
 
   const stats = useMemo(() => {
     let added = 0;
@@ -1183,7 +1496,7 @@ function FileGroupList({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-background">
-      {/* Header bar: Changed files summary & stats */}
+      {/* Header bar: Changed files summary & stats & view mode switcher */}
       <div className="flex items-center justify-between border-b border-border/50 bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground shrink-0">
         <div className="flex items-center gap-1.5">
           <span className="font-semibold text-foreground">
@@ -1214,6 +1527,68 @@ function FileGroupList({
             )}
           </div>
         </div>
+
+        {/* View mode toggle (List / Tree) */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+            <button
+              onClick={() => toggleViewMode("list")}
+              className={cn(
+                "rounded px-1.5 py-0.5 transition-colors cursor-pointer",
+                viewMode === "list"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title={t("changes.listView", "View as list")}
+              aria-label={t("changes.listView", "View as list")}
+            >
+              <List className="size-3" />
+            </button>
+            <button
+              onClick={() => toggleViewMode("tree")}
+              className={cn(
+                "rounded px-1.5 py-0.5 transition-colors cursor-pointer",
+                viewMode === "tree"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title={t("changes.treeView", "View as tree")}
+              aria-label={t("changes.treeView", "View as tree")}
+            >
+              <FolderTree className="size-3" />
+            </button>
+          </div>
+
+          {viewMode === "tree" && (
+            <div className="flex items-center gap-1 text-[10px]">
+              <button
+                onClick={() => setCollapsedFolders({})}
+                className="text-muted-foreground hover:text-foreground underline cursor-pointer"
+              >
+                {t("common.expandAll", "Expand all")}
+              </button>
+              <span className="text-muted-foreground/40">•</span>
+              <button
+                onClick={() => {
+                  const allFolderPaths: Record<string, boolean> = {};
+                  const collect = (nodes: CompactFileTreeNode[]) => {
+                    for (const n of nodes) {
+                      if (n.isFolder) {
+                        allFolderPaths[n.path] = true;
+                        collect(n.children);
+                      }
+                    }
+                  };
+                  collect(treeNodes);
+                  setCollapsedFolders(allFolderPaths);
+                }}
+                className="text-muted-foreground hover:text-foreground underline cursor-pointer"
+              >
+                {t("common.collapseAll", "Collapse all")}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Filter search bar when > 4 files */}
@@ -1239,95 +1614,144 @@ function FileGroupList({
         </div>
       )}
 
-      {/* File items list */}
-      <ul className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-border/20">
+      {/* File items list / Tree */}
+      <div className="flex-1 overflow-y-auto scrollbar-thin">
         {filteredFiles.length === 0 ? (
-          <li className="px-3 py-4 text-center text-xs text-muted-foreground">
+          <div className="px-3 py-4 text-center text-xs text-muted-foreground">
             No matching files
-          </li>
+          </div>
+        ) : viewMode === "tree" ? (
+          <div className="p-1 flex flex-col gap-0.5">
+            {treeNodes.slice(0, limitCount).map((node) => (
+              <HistoryTreeRow
+                key={node.id}
+                node={node}
+                depth={0}
+                selectedPath={selectedPath}
+                collapsedFolders={collapsedFolders}
+                onToggleFolder={(path) =>
+                  setCollapsedFolders((p) => ({ ...p, [path]: !p[path] }))
+                }
+                onSelectFile={onSelectFile}
+                onCheckout={onCheckout}
+                copiedPath={copiedPath}
+                onCopyPath={copyPath}
+                busy={busy}
+                getStatusBadge={getStatusBadge}
+                t={t}
+              />
+            ))}
+            {treeNodes.length > limitCount && (
+              <div className="p-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => setLimitCount((prev) => prev + 100)}
+                  className="text-xs text-primary font-medium hover:underline py-1 px-3 rounded bg-muted/40 hover:bg-muted/80 transition-colors cursor-pointer"
+                >
+                  {t("common.showMoreFiles", "Show more ({{remaining}} remaining)", {
+                    remaining: treeNodes.length - limitCount,
+                  })}
+                </button>
+              </div>
+            )}
+          </div>
         ) : (
-          filteredFiles.map((f) => {
-            const lastSlash = f.path.lastIndexOf("/");
-            const dir = lastSlash >= 0 ? f.path.slice(0, lastSlash + 1) : "";
-            const filename = lastSlash >= 0 ? f.path.slice(lastSlash + 1) : f.path;
-            const isSelected = selectedPath === f.path;
+          <ul className="divide-y divide-border/20">
+            {displayedFiles.map((f) => {
+              const lastSlash = f.path.lastIndexOf("/");
+              const dir = lastSlash >= 0 ? f.path.slice(0, lastSlash + 1) : "";
+              const filename = lastSlash >= 0 ? f.path.slice(lastSlash + 1) : f.path;
+              const isSelected = selectedPath === f.path;
 
-            return (
-              <li
-                key={`${f.old_path ?? f.path}-${f.status}`}
-                onClick={() => onSelectFile?.(f)}
-                className={cn(
-                  "group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors cursor-pointer select-none",
-                  isSelected
-                    ? "bg-primary/15 font-medium border-l-2 border-primary"
-                    : "hover:bg-accent/60",
-                )}
-              >
-                <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
-                  {getStatusBadge(f.status as FileStatus)}
+              return (
+                <li
+                  key={`${f.old_path ?? f.path}-${f.status}`}
+                  onClick={() => onSelectFile?.(f)}
+                  className={cn(
+                    "group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors cursor-pointer select-none",
+                    isSelected
+                      ? "bg-primary/15 font-medium border-l-2 border-primary"
+                      : "hover:bg-accent/60",
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
+                    {getStatusBadge(f.status as FileStatus)}
 
-                  <div className="truncate flex items-baseline gap-1.5 min-w-0">
-                    <span
-                      className={cn(
-                        "font-medium shrink-0",
-                        isSelected ? "text-primary font-bold" : "text-foreground",
+                    <div className="truncate flex items-baseline gap-1.5 min-w-0">
+                      <span
+                        className={cn(
+                          "font-medium shrink-0",
+                          isSelected ? "text-primary font-bold" : "text-foreground",
+                        )}
+                      >
+                        {filename}
+                      </span>
+                      {dir && (
+                        <span className="text-[10px] text-muted-foreground/60 truncate font-mono">
+                          {dir}
+                        </span>
+                      )}
+                      {f.old_path && f.old_path !== f.path && (
+                        <span className="text-[10px] text-muted-foreground/60 truncate">
+                          (← {f.old_path})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hover actions */}
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        copyPath(f.path);
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                      title={t("history.copyPath", "Copy relative file path")}
+                    >
+                      {copiedPath === f.path ? (
+                        <Check className="size-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="size-3" />
+                      )}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCheckout(f.path);
+                      }}
+                      disabled={busy !== null}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+                      title={t(
+                        "history.detail.revertToWorking",
+                        "Restore file to working tree",
                       )}
                     >
-                      {filename}
-                    </span>
-                    {dir && (
-                      <span className="text-[10px] text-muted-foreground/60 truncate font-mono">
-                        {dir}
-                      </span>
-                    )}
-                    {f.old_path && f.old_path !== f.path && (
-                      <span className="text-[10px] text-muted-foreground/60 truncate">
-                        (← {f.old_path})
-                      </span>
-                    )}
+                      {busy === `file-${f.path}` ? (
+                        <RefreshCw className="size-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="size-3" />
+                      )}
+                    </button>
                   </div>
-                </div>
-
-                {/* Hover actions */}
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      copyPath(f.path);
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                    title={t("history.copyPath", "Copy relative file path")}
-                  >
-                    {copiedPath === f.path ? (
-                      <Check className="size-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="size-3" />
-                    )}
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCheckout(f.path);
-                    }}
-                    disabled={busy !== null}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-                    title={t(
-                      "history.detail.revertToWorking",
-                      "Restore file to working tree",
-                    )}
-                  >
-                    {busy === `file-${f.path}` ? (
-                      <RefreshCw className="size-3 animate-spin" />
-                    ) : (
-                      <RotateCcw className="size-3" />
-                    )}
-                  </button>
-                </div>
+                </li>
+              );
+            })}
+            {filteredFiles.length > limitCount && (
+              <li className="p-2.5 text-center bg-muted/10">
+                <button
+                  onClick={() => setLimitCount((prev) => prev + 200)}
+                  className="text-xs text-primary font-medium hover:underline py-1 px-3 rounded bg-muted/40 hover:bg-muted/80 transition-colors cursor-pointer"
+                >
+                  {t("common.showMoreFiles", "Show more ({{remaining}} remaining)", {
+                    remaining: filteredFiles.length - limitCount,
+                  })}
+                </button>
               </li>
-            );
-          })
+            )}
+          </ul>
         )}
-      </ul>
+      </div>
     </div>
   );
 }

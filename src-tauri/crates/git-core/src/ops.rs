@@ -459,18 +459,22 @@ pub fn commit(repo: &RepoHandle, opts: CommitOptions) -> GitResult<String> {
 
         if let Ok(out) = cmd.output() {
             if out.status.success() {
-                if let Ok(Some(head_sha)) = repo.with(|r| {
-                    Ok(r.head()
-                        .ok()
-                        .and_then(|h| h.peel_to_commit().ok())
-                        .map(|c| c.id().to_string()))
-                }) {
-                    tracing::info!(
-                        "[GitPilot BE] ✅ Commit created via Native Git CLI: sha={} in {:?}",
-                        head_sha,
-                        start_time.elapsed()
-                    );
-                    return Ok(head_sha);
+                if let Ok(sha_out) = crate::silent_command("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(&workdir)
+                    .output()
+                {
+                    if sha_out.status.success() {
+                        let head_sha = String::from_utf8_lossy(&sha_out.stdout).trim().to_string();
+                        if !head_sha.is_empty() {
+                            tracing::info!(
+                                "[GitPilot BE] ✅ Commit created via Native Git CLI: sha={} in {:?}",
+                                head_sha,
+                                start_time.elapsed()
+                            );
+                            return Ok(head_sha);
+                        }
+                    }
                 }
             }
         }
