@@ -1,10 +1,25 @@
-import { useState } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FolderGit2, X } from "lucide-react";
+import {
+  FolderGit2,
+  X,
+  Globe,
+  Lock,
+  Search,
+  RefreshCw,
+  GitBranch,
+  Loader2,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+  User,
+} from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
+import { useAccountStore } from "@/features/accounts/store";
+import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
@@ -12,18 +27,171 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onAdded?: () => void;
+  initialTab?: "local" | "clone" | "account";
+  initialAccountId?: string | null;
 }
 
-export function AddRepoDialog({ open, onClose, onAdded }: Props) {
+export function AddRepoDialog({
+  open,
+  onClose,
+  onAdded,
+  initialTab,
+  initialAccountId,
+}: Props) {
   const { t } = useTranslation();
   const addRepo = useRepoStore((s) => s.addRepo);
   const addRepos = useRepoStore((s) => s.addRepos);
-  const [url, setUrl] = useState("");
-  const [dest, setDest] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"local" | "clone">("local");
+  const { accounts, globalCurrent, load: loadAccounts } = useAccountStore();
 
-  async function pickFolder() {
+  const [tab, setTab] = useState<"local" | "clone" | "account">(
+    initialTab ?? "local",
+  );
+  const [busy, setBusy] = useState(false);
+
+  // Local folder tab state
+  const [dest, setDest] = useState("");
+
+  // Clone URL tab state
+  const [url, setUrl] = useState("");
+  const [cloneUrlAccountId, setCloneUrlAccountId] = useState<string | null>(null);
+
+  // Account tab state
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [remoteRepos, setRemoteRepos] = useState<ipc.RemoteRepoView[]>([]);
+  const cachedReposRef = useRef<Record<string, ipc.RemoteRepoView[]>>({});
+  const [loadingRepos, setLoadingRepos] = useState(false);
+  const [searchFilter, setSearchFilter] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState<
+    "all" | "public" | "private"
+  >("all");
+  const [selectedRepo, setSelectedRepo] = useState<ipc.RemoteRepoView | null>(
+    null,
+  );
+  const [baseDir, setBaseDir] = useState<string>(() => {
+    return localStorage.getItem("gitpilot.clone.baseDir") || "";
+  });
+  const [accountDest, setAccountDest] = useState("");
+  const [setAsPreferred, setSetAsPreferred] = useState(true);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+
+  // Use a ref to ensure initialization runs ONLY ONCE per modal open
+  const openRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !openRef.current) {
+      openRef.current = true;
+      loadAccounts();
+      if (initialTab) {
+        setTab(initialTab);
+      }
+      const initialAcc =
+        initialAccountId ??
+        globalCurrent?.id ??
+        accounts[0]?.id ??
+        null;
+      setSelectedAccountId(initialAcc);
+      setCloneUrlAccountId(initialAcc);
+      setSearchFilter("");
+      setSelectedRepo(null);
+      setAccountDest("");
+      setBusy(false);
+    } else if (!open) {
+      openRef.current = false;
+    }
+  }, [open, initialTab, initialAccountId, globalCurrent?.id, accounts, loadAccounts]);
+
+  // Keep selectedAccountId valid if accounts list loads after modal open
+  useEffect(() => {
+    if (open && !selectedAccountId && accounts.length > 0) {
+      const defaultId = globalCurrent?.id ?? accounts[0]?.id ?? null;
+      setSelectedAccountId(defaultId);
+      setCloneUrlAccountId(defaultId);
+    }
+  }, [open, selectedAccountId, accounts, globalCurrent?.id]);
+
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
+  );
+
+  // Fetch remote repos for the active account
+  const fetchRemoteRepos = useCallback(
+    async (accountId: string, force = false) => {
+      if (!accountId) return;
+      if (!force && cachedReposRef.current[accountId]) {
+        setRemoteRepos(cachedReposRef.current[accountId]!);
+        return;
+      }
+
+      setLoadingRepos(true);
+      try {
+        const list = await ipc.share.listRemoteRepos(accountId);
+        cachedReposRef.current[accountId] = list;
+        setRemoteRepos(list);
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      } finally {
+        setLoadingRepos(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (open && tab === "account" && selectedAccountId) {
+      fetchRemoteRepos(selectedAccountId);
+    }
+  }, [open, tab, selectedAccountId, fetchRemoteRepos]);
+
+  // Filtered repositories based on search and visibility
+  const filteredRepos = useMemo(() => {
+    let result = remoteRepos;
+    if (visibilityFilter === "public") {
+      result = result.filter((r) => !r.is_private);
+    } else if (visibilityFilter === "private") {
+      result = result.filter((r) => r.is_private);
+    }
+
+    const q = searchFilter.trim().toLowerCase();
+    if (q) {
+      result = result.filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          r.full_name.toLowerCase().includes(q) ||
+          (r.description?.toLowerCase().includes(q) ?? false),
+      );
+    }
+    return result;
+  }, [remoteRepos, visibilityFilter, searchFilter]);
+
+  // Helpers for path construction
+  const buildTargetPath = (parent: string, repoName: string) => {
+    if (!parent) return repoName;
+    const cleanParent = parent.replace(/[\\/]+$/, "");
+    const sep = parent.includes("/") ? "/" : "\\";
+    return `${cleanParent}${sep}${repoName}`;
+  };
+
+  const handleSelectRepo = (repo: ipc.RemoteRepoView) => {
+    setSelectedRepo(repo);
+    if (baseDir) {
+      setAccountDest(buildTargetPath(baseDir, repo.name));
+    } else if (!accountDest) {
+      setAccountDest(repo.name);
+    } else {
+      const clean = accountDest.replace(/[\\/]+$/, "");
+      const lastSlash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+      if (lastSlash > -1) {
+        const parent = clean.substring(0, lastSlash);
+        setAccountDest(buildTargetPath(parent, repo.name));
+      } else {
+        setAccountDest(repo.name);
+      }
+    }
+  };
+
+  // Directory pickers
+  async function pickLocalFolder() {
     const picked = await openDialog({ directory: true, multiple: true });
     if (typeof picked === "string") {
       setDest(picked);
@@ -37,6 +205,27 @@ export function AddRepoDialog({ open, onClose, onAdded }: Props) {
     }
   }
 
+  async function pickCloneUrlFolder() {
+    const picked = await openDialog({ directory: true });
+    if (typeof picked === "string") {
+      setDest(picked);
+    }
+  }
+
+  async function pickAccountCloneFolder() {
+    const picked = await openDialog({ directory: true });
+    if (typeof picked === "string") {
+      setBaseDir(picked);
+      localStorage.setItem("gitpilot.clone.baseDir", picked);
+      if (selectedRepo) {
+        setAccountDest(buildTargetPath(picked, selectedRepo.name));
+      } else {
+        setAccountDest(picked);
+      }
+    }
+  }
+
+  // Action handlers
   async function addLocal() {
     const raw = dest.trim();
     if (!raw) {
@@ -45,7 +234,10 @@ export function AddRepoDialog({ open, onClose, onAdded }: Props) {
     }
     setBusy(true);
     try {
-      const paths = raw.split(/[;\n]/).map((p) => p.trim()).filter(Boolean);
+      const paths = raw
+        .split(/[;\n]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
       if (paths.length > 1) {
         const added = await addRepos(paths);
         if (added.length > 0) {
@@ -74,8 +266,18 @@ export function AddRepoDialog({ open, onClose, onAdded }: Props) {
     }
     setBusy(true);
     try {
-      await ipc.repos.clone(url.trim(), dest.trim());
-      await addRepo(dest.trim());
+      await ipc.repos.clone(
+        url.trim(),
+        dest.trim(),
+        cloneUrlAccountId || undefined,
+      );
+      const record = await addRepo(dest.trim());
+      if (cloneUrlAccountId && record?.id) {
+        const account = accounts.find((a) => a.id === cloneUrlAccountId);
+        if (account) {
+          await useAccountStore.getState().setForRepo(record.id, account);
+        }
+      }
       notify.success(t("toast.repoCloned", "Repository cloned"));
       onAdded?.();
       onClose();
@@ -88,135 +290,576 @@ export function AddRepoDialog({ open, onClose, onAdded }: Props) {
     }
   }
 
+  async function cloneFromAccount() {
+    if (!selectedRepo) {
+      notify.warning(
+        t("addRepo.selectRepoFirst", "Please select a repository to clone"),
+      );
+      return;
+    }
+    const finalDest = accountDest.trim();
+    if (!finalDest) {
+      notify.warning(
+        t("addRepo.destRequired", "Please specify a destination folder"),
+      );
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const cloneUrl = selectedRepo.html_url.endsWith(".git")
+        ? selectedRepo.html_url
+        : `${selectedRepo.html_url}.git`;
+
+      await ipc.repos.clone(cloneUrl, finalDest, selectedAccountId);
+      const record = await addRepo(finalDest);
+
+      if (setAsPreferred && selectedAccountId && record?.id) {
+        if (selectedAccount) {
+          await useAccountStore
+            .getState()
+            .setForRepo(record.id, selectedAccount);
+        }
+      }
+
+      notify.success(
+        t("addRepo.cloneSuccess", {
+          name: selectedRepo.name,
+          defaultValue: `Repository '${selectedRepo.name}' cloned successfully`,
+        }),
+      );
+      onAdded?.();
+      onClose();
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-        >
-          <div className="absolute inset-0 bg-background/70 backdrop-blur-sm" />
+    <>
+      <AnimatePresence>
+        {open && (
           <motion.div
-            className="relative w-full max-w-lg rounded-xl border bg-card shadow-2xl"
-            initial={{ y: 16, opacity: 0, scale: 0.97 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 8, opacity: 0, scale: 0.98 }}
-            transition={{ type: "spring", duration: 0.25, bounce: 0.1 }}
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
           >
-            <header className="flex items-center justify-between border-b px-5 py-3">
-              <h2 className="flex items-center gap-2 font-semibold">
-                <FolderGit2 className="size-4" />
-                {t("addRepo.title", "Add repository")}
-              </h2>
-              <button
-                onClick={onClose}
-                className="rounded-md p-1 text-muted-foreground hover:bg-accent"
-                aria-label="Close"
-              >
-                <X className="size-4" />
-              </button>
-            </header>
-
-            <div className="flex gap-1 border-b bg-muted/30 px-5 pt-3">
-              {(["local", "clone"] as const).map((k) => (
+            <div className="absolute inset-0 bg-background/70 backdrop-blur-sm" />
+            <motion.div
+              className={cn(
+                "relative flex w-full flex-col rounded-xl border bg-card shadow-2xl overflow-hidden max-h-[90vh]",
+                tab === "account" ? "max-w-2xl" : "max-w-lg",
+              )}
+              initial={{ y: 16, opacity: 0, scale: 0.97 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 8, opacity: 0, scale: 0.98 }}
+              transition={{ type: "spring", duration: 0.25, bounce: 0.1 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <header className="flex items-center justify-between border-b px-5 py-3 shrink-0">
+                <h2 className="flex items-center gap-2 font-semibold text-base">
+                  <FolderGit2 className="size-4 text-primary" />
+                  {t("addRepo.title", "Add repository")}
+                </h2>
                 <button
-                  key={k}
-                  onClick={() => setTab(k)}
-                  className={cn(
-                    "rounded-t-md px-3 py-1.5 text-xs font-medium transition-colors",
-                    tab === k
-                      ? "border-b-2 border-primary text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+                  onClick={onClose}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+                  aria-label="Close"
                 >
-                  {k === "local"
-                    ? t("addRepo.tabLocal", "Local folder")
-                    : t("addRepo.tabClone", "Clone URL")}
+                  <X className="size-4" />
                 </button>
-              ))}
-            </div>
+              </header>
 
-            <div className="space-y-4 p-5">
-              {tab === "local" ? (
-                <div className="space-y-2">
-                  <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    {t("addRepo.path", "Folder path")}
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={dest}
-                      onChange={(e) => setDest(e.target.value)}
-                      placeholder="C:\path\to\repo"
-                      className="flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
-                    />
-                    <button
-                      onClick={pickFolder}
-                      className="rounded-md border bg-background px-3 py-2 text-sm hover:bg-accent"
-                    >
-                      {t("actions.browse", "Browse…")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("addRepo.url", "Repository URL")}
-                    </label>
-                    <input
-                      value={url}
-                      onChange={(e) => setUrl(e.target.value)}
-                      placeholder="https://github.com/owner/repo.git"
-                      className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("addRepo.dest", "Destination")}
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        value={dest}
-                        onChange={(e) => setDest(e.target.value)}
-                        placeholder="C:\path\to\parent"
-                        className="flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
-                      />
-                      <button
-                        onClick={pickFolder}
-                        className="rounded-md border bg-background px-3 py-2 text-sm hover:bg-accent"
-                      >
-                        {t("actions.browse", "Browse…")}
-                      </button>
+              {/* Navigation Tabs */}
+              <div className="flex gap-1 border-b bg-muted/30 px-5 pt-2.5 shrink-0">
+                {(
+                  [
+                    { id: "local", label: t("addRepo.tabLocal", "Local folder") },
+                    { id: "clone", label: t("addRepo.tabClone", "Clone URL") },
+                    {
+                      id: "account",
+                      label: t("addRepo.tabAccount", "From Account"),
+                    },
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    onClick={() => setTab(k.id)}
+                    className={cn(
+                      "rounded-t-md px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer relative",
+                      tab === k.id
+                        ? "border-b-2 border-primary text-foreground font-semibold"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Tab Contents */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {/* TAB 1: Local Folder */}
+                {tab === "local" && (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        {t("addRepo.path", "Folder path")}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          value={dest}
+                          onChange={(e) => setDest(e.target.value)}
+                          placeholder="C:\path\to\repo"
+                          className="flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
+                        />
+                        <button
+                          onClick={pickLocalFolder}
+                          className="rounded-md border bg-background px-3 py-2 text-sm hover:bg-accent cursor-pointer transition-colors"
+                        >
+                          {t("actions.browse", "Browse…")}
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t(
+                          "addRepo.localHint",
+                          "You can select multiple folders or paste multiple paths separated by semicolons.",
+                        )}
+                      </p>
                     </div>
                   </div>
-                </>
-              )}
-            </div>
+                )}
 
-            <footer className="flex items-center justify-end gap-2 border-t bg-muted/30 px-5 py-3">
-              <button
-                onClick={onClose}
-                className="rounded-md px-3 py-1.5 text-sm hover:bg-accent"
-              >
-                {t("actions.cancel")}
-              </button>
-              <button
-                onClick={tab === "local" ? addLocal : cloneUrl}
-                disabled={busy}
-                className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
-                {tab === "local"
-                  ? t("actions.add")
-                  : t("actions.clone")}
-              </button>
-            </footer>
+                {/* TAB 2: Clone URL */}
+                {tab === "clone" && (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        {t("addRepo.url", "Repository URL")}
+                      </label>
+                      <input
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        placeholder="https://github.com/owner/repo.git"
+                        className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        {t("addRepo.dest", "Destination folder")}
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          value={dest}
+                          onChange={(e) => setDest(e.target.value)}
+                          placeholder="C:\path\to\target-folder"
+                          className="flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
+                        />
+                        <button
+                          onClick={pickCloneUrlFolder}
+                          className="rounded-md border bg-background px-3 py-2 text-sm hover:bg-accent cursor-pointer transition-colors"
+                        >
+                          {t("actions.browse", "Browse…")}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Optional Auth Account Selector */}
+                    {accounts.length > 0 && (
+                      <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-1.5">
+                        <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
+                          <span>
+                            {t("addRepo.authAccount", "Authentication account")}{" "}
+                            ({t("optional", "optional")})
+                          </span>
+                        </label>
+                        <select
+                          value={cloneUrlAccountId ?? ""}
+                          onChange={(e) =>
+                            setCloneUrlAccountId(e.target.value || null)
+                          }
+                          className="w-full rounded-md border bg-background px-2.5 py-1.5 text-xs outline-none ring-ring focus:ring-2"
+                        >
+                          <option value="">
+                            {t(
+                              "addRepo.noAccountAuth",
+                              "None (Public repository / SSH keys)",
+                            )}
+                          </option>
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.display_name} (@{a.username} - {a.provider})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: From Account */}
+                {tab === "account" && (
+                  <div className="space-y-4">
+                    {/* No accounts configured state */}
+                    {accounts.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center py-10 px-4 text-center rounded-xl border border-dashed bg-muted/10 space-y-3">
+                        <div className="size-12 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                          <User className="size-6" />
+                        </div>
+                        <div className="space-y-1 max-w-sm">
+                          <h3 className="font-semibold text-sm">
+                            {t(
+                              "addRepo.noAccountsForClone",
+                              "No GitHub or GitLab accounts configured",
+                            )}
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            {t(
+                              "addRepo.noAccountsForCloneDesc",
+                              "Connect a GitHub or GitLab account to easily browse and clone your repositories.",
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => setAddAccountOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 cursor-pointer shadow-xs transition-all"
+                        >
+                          <Plus className="size-3.5" />
+                          {t("addRepo.connectAccount", "Connect account")}
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Account Selector Bar */}
+                        <div className="flex items-center gap-3">
+                          <div className="flex-1 space-y-1">
+                            <label className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                              {t("addRepo.selectAccount", "Account")}
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={selectedAccountId ?? ""}
+                                onChange={(e) => {
+                                  const val = e.target.value || null;
+                                  setSelectedAccountId(val);
+                                  setSelectedRepo(null);
+                                  setAccountDest("");
+                                }}
+                                className="flex-1 rounded-md border bg-background px-3 py-1.5 text-xs font-medium outline-none ring-ring focus:ring-2"
+                              >
+                                {accounts.map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.display_name} (@{a.username}) •{" "}
+                                    {a.provider === "gitlab"
+                                      ? "GitLab"
+                                      : "GitHub"}
+                                    {a.is_default
+                                      ? ` [${t("accounts.defaultBadge", "Default")}]`
+                                      : ""}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                onClick={() =>
+                                  selectedAccountId &&
+                                  fetchRemoteRepos(selectedAccountId, true)
+                                }
+                                disabled={loadingRepos || !selectedAccountId}
+                                className="rounded-md border bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50 cursor-pointer transition-colors"
+                                title={t("actions.refresh", "Refresh repositories")}
+                              >
+                                <RefreshCw
+                                  className={cn(
+                                    "size-3.5",
+                                    loadingRepos && "animate-spin text-primary",
+                                  )}
+                                />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Search and Filters Bar */}
+                        <div className="flex items-center gap-2">
+                          <div className="relative flex-1">
+                            <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                            <input
+                              value={searchFilter}
+                              onChange={(e) => setSearchFilter(e.target.value)}
+                              placeholder={t(
+                                "addRepo.searchRepos",
+                                "Search repositories...",
+                              )}
+                              className="w-full rounded-md border bg-background pl-8 pr-3 py-1.5 text-xs outline-none ring-ring focus:ring-2 placeholder:text-muted-foreground"
+                            />
+                            {searchFilter && (
+                              <button
+                                onClick={() => setSearchFilter("")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex rounded-md border bg-muted/40 p-0.5 text-[11px] shrink-0 font-medium">
+                            {(
+                              [
+                                {
+                                  id: "all",
+                                  label: t("addRepo.filterAll", "All"),
+                                },
+                                {
+                                  id: "public",
+                                  label: t("addRepo.filterPublic", "Public"),
+                                },
+                                {
+                                  id: "private",
+                                  label: t("addRepo.filterPrivate", "Private"),
+                                },
+                              ] as const
+                            ).map((f) => (
+                              <button
+                                key={f.id}
+                                onClick={() => setVisibilityFilter(f.id)}
+                                className={cn(
+                                  "rounded px-2.5 py-1 transition-colors cursor-pointer",
+                                  visibilityFilter === f.id
+                                    ? "bg-background text-foreground shadow-xs font-semibold"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Repositories Scrollable List */}
+                        <div className="rounded-lg border bg-card/60 divide-y overflow-hidden">
+                          <div className="max-h-52 min-h-36 overflow-y-auto divide-y scrollbar-thin">
+                            {loadingRepos ? (
+                              <div className="flex flex-col items-center justify-center py-10 text-muted-foreground space-y-2">
+                                <Loader2 className="size-5 animate-spin text-primary" />
+                                <span className="text-xs">
+                                  {t(
+                                    "addRepo.loadingRepos",
+                                    "Loading repositories...",
+                                  )}
+                                </span>
+                              </div>
+                            ) : filteredRepos.length === 0 ? (
+                              <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-muted-foreground space-y-1.5">
+                                <AlertCircle className="size-5 opacity-60" />
+                                <span className="text-xs font-medium">
+                                  {searchFilter
+                                    ? t(
+                                        "addRepo.noMatchingRepos",
+                                        "No repositories match your search",
+                                      )
+                                    : t(
+                                        "addRepo.noReposAccount",
+                                        "No repositories found for this account",
+                                      )}
+                                </span>
+                              </div>
+                            ) : (
+                              filteredRepos.map((repo) => {
+                                const isSelected =
+                                  selectedRepo?.id === repo.id;
+                                return (
+                                  <button
+                                    key={repo.id}
+                                    type="button"
+                                    onClick={() => handleSelectRepo(repo)}
+                                    className={cn(
+                                      "flex w-full items-start gap-3 px-3.5 py-2.5 text-left transition-all cursor-pointer",
+                                      isSelected
+                                        ? "bg-primary/10 border-l-4 border-l-primary shadow-xs font-medium"
+                                        : "hover:bg-accent/60",
+                                    )}
+                                  >
+                                    <div className="mt-0.5 shrink-0 text-muted-foreground">
+                                      {isSelected ? (
+                                        <CheckCircle2 className="size-4 text-primary fill-primary/20" />
+                                      ) : repo.is_private ? (
+                                        <Lock className="size-4 text-muted-foreground/70" />
+                                      ) : (
+                                        <Globe className="size-4 text-muted-foreground/70" />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span
+                                          className={cn(
+                                            "text-xs truncate",
+                                            isSelected
+                                              ? "font-semibold text-primary"
+                                              : "font-medium text-foreground",
+                                          )}
+                                        >
+                                          {repo.name}
+                                        </span>
+                                        <span className="text-[11px] text-muted-foreground truncate">
+                                          ({repo.full_name})
+                                        </span>
+                                        <span
+                                          className={cn(
+                                            "inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[10px] font-mono border ml-auto shrink-0",
+                                            repo.is_private
+                                              ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                              : "border-border/70 bg-muted/60 text-muted-foreground",
+                                          )}
+                                        >
+                                          {repo.is_private ? (
+                                            <Lock className="size-2.5" />
+                                          ) : (
+                                            <Globe className="size-2.5" />
+                                          )}
+                                          {repo.is_private
+                                            ? t("addRepo.private", "Private")
+                                            : t("addRepo.public", "Public")}
+                                        </span>
+                                      </div>
+                                      {repo.description && (
+                                        <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-1">
+                                          {repo.description}
+                                        </p>
+                                      )}
+                                      <div className="flex items-center gap-1 text-[10px] text-muted-foreground mt-1 font-mono">
+                                        <GitBranch className="size-2.5" />
+                                        <span>{repo.default_branch}</span>
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Destination and Repo Settings (shown when a repo is selected) */}
+                        {selectedRepo && (
+                          <motion.div
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 space-y-3"
+                          >
+                            <div className="space-y-1.5">
+                              <label className="text-[11px] font-semibold uppercase tracking-wide text-foreground flex items-center gap-1.5">
+                                <FolderGit2 className="size-3.5 text-primary" />
+                                {t("addRepo.dest", "Destination folder")}:
+                              </label>
+                              <div className="flex gap-2">
+                                <input
+                                  value={accountDest}
+                                  onChange={(e) =>
+                                    setAccountDest(e.target.value)
+                                  }
+                                  placeholder="C:\Users\username\Projects\repo-name"
+                                  className="flex-1 rounded-md border bg-background px-3 py-1.5 font-mono text-xs outline-none ring-ring focus:ring-2"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={pickAccountCloneFolder}
+                                  className="rounded-md border bg-background px-3 py-1.5 text-xs hover:bg-accent cursor-pointer transition-colors font-medium shadow-xs"
+                                >
+                                  {t("actions.browse", "Browse…")}
+                                </button>
+                              </div>
+                            </div>
+
+                            <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={setAsPreferred}
+                                onChange={(e) =>
+                                  setSetAsPreferred(e.target.checked)
+                                }
+                                className="rounded border-border text-primary focus:ring-primary size-3.5"
+                              />
+                              <span>
+                                {t(
+                                  "addRepo.setAsPreferred",
+                                  "Set this account as preferred for this repository",
+                                )}
+                              </span>
+                            </label>
+                          </motion.div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <footer className="flex items-center justify-between border-t bg-muted/30 px-5 py-3 shrink-0">
+                <div>
+                  {tab === "account" && accounts.length === 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      {t("empty.noAccounts", "No accounts configured")}
+                    </span>
+                  )}
+                  {tab === "account" && selectedRepo && (
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Selected:{" "}
+                      <span className="font-semibold text-foreground">
+                        {selectedRepo.name}
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={onClose}
+                    className="rounded-md px-3 py-1.5 text-xs font-medium hover:bg-accent cursor-pointer transition-colors"
+                  >
+                    {t("actions.cancel", "Cancel")}
+                  </button>
+                  <button
+                    onClick={
+                      tab === "local"
+                        ? addLocal
+                        : tab === "clone"
+                          ? cloneUrl
+                          : cloneFromAccount
+                    }
+                    disabled={
+                      busy ||
+                      (tab === "local" && !dest.trim()) ||
+                      (tab === "clone" && (!url.trim() || !dest.trim())) ||
+                      (tab === "account" &&
+                        (!selectedRepo || !accountDest.trim()))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs transition-all"
+                  >
+                    {busy && <Loader2 className="size-3.5 animate-spin" />}
+                    {tab === "local"
+                      ? t("actions.add", "Add")
+                      : tab === "clone"
+                        ? t("actions.clone", "Clone")
+                        : t("addRepo.cloneAction", "Clone repository")}
+                  </button>
+                </div>
+              </footer>
+            </motion.div>
           </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        )}
+      </AnimatePresence>
+
+      <AddAccountDialog
+        open={addAccountOpen}
+        onClose={() => {
+          setAddAccountOpen(false);
+          loadAccounts();
+        }}
+      />
+    </>
   );
 }

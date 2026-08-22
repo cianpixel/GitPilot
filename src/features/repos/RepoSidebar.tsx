@@ -8,11 +8,13 @@ import {
   Trash2,
   MoreHorizontal,
   FolderCog,
+  FolderOpen,
   GripVertical,
   Search,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
@@ -74,6 +76,14 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function openInExplorer(path: string) {
+    try {
+      await ipc.repos.openInFileManager(path, null);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
     }
   }
 
@@ -253,6 +263,11 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                 value={r}
                 dragListener={!searchQuery}
                 onClick={() => selectRepo(r.id)}
+                onContextMenu={(e: React.MouseEvent) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenuFor(r.id);
+                }}
                 className={cn(
                   "group relative flex items-start gap-2 rounded-md p-2 transition-colors select-none",
                   searchQuery ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
@@ -307,8 +322,18 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -4 }}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute right-2 top-9 z-10 min-w-[160px] rounded-md border bg-popover p-1 shadow-md"
+                        className="absolute right-2 top-9 z-10 min-w-[170px] rounded-md border bg-popover p-1 shadow-md"
                       >
+                        <button
+                          onClick={() => {
+                            setMenuFor(null);
+                            openInExplorer(r.path);
+                          }}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
+                        >
+                          <FolderOpen className="size-3.5 text-amber-500" />
+                          {t("actions.revealInExplorer", "Reveal in File Explorer")}
+                        </button>
                         <button
                           onClick={() => {
                             setMenuFor(null);
@@ -316,7 +341,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                           }}
                           className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
                         >
-                          <FolderCog className="size-3" />
+                          <FolderCog className="size-3.5" />
                           {t("actions.manage", "Manage")}
                         </button>
                         <button
@@ -326,7 +351,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                           }}
                           className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-accent cursor-pointer"
                         >
-                          <Trash2 className="size-3" />
+                          <Trash2 className="size-3.5" />
                           {t("actions.remove")}
                         </button>
                       </motion.div>

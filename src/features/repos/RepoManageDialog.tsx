@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FolderCog,
+  FolderOpen,
   X,
   UserCircle2,
   Link2,
@@ -304,18 +305,36 @@ export function RepoManageDialog({
             onClick={(e) => e.stopPropagation()}
           >
             <header className="flex items-center justify-between border-b px-5 py-3">
-              <h2 className="flex items-center gap-2 font-semibold">
-                <FolderCog className="size-4" />
-                {t("repoManage.title", "Manage repository")}
-                {repoName && (
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {repoName}
-                  </span>
+              <div className="flex items-center gap-3">
+                <h2 className="flex items-center gap-2 font-semibold">
+                  <FolderCog className="size-4 text-primary" />
+                  {t("repoManage.title", "Manage repository")}
+                  {repoName && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      ({repoName})
+                    </span>
+                  )}
+                </h2>
+                {repoPath && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        await ipc.repos.openInFileManager(repoPath, null);
+                      } catch (err) {
+                        notify.error(notify.humanize(notify.fromError(err)));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                    title={t("actions.revealInExplorer", "Reveal in File Explorer")}
+                  >
+                    <FolderOpen className="size-3 text-amber-500" />
+                    <span>{t("actions.revealInExplorer", "Reveal in File Explorer")}</span>
+                  </button>
                 )}
-              </h2>
+              </div>
               <button
                 onClick={onClose}
-                className="rounded-md p-1 text-muted-foreground hover:bg-accent"
+                className="rounded-md p-1 text-muted-foreground hover:bg-accent cursor-pointer"
                 aria-label="Close"
               >
                 <X className="size-4" />

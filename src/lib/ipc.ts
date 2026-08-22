@@ -234,8 +234,10 @@ export const repos = {
     amend?: boolean;
     stage_all?: boolean;
   }) => tauriInvoke<string>("commit", { input }),
-  clone: (url: string, dest: string) =>
-    tauriInvoke<void>("clone", { input: { url, dest } }),
+  clone: (url: string, dest: string, accountId?: string | null) =>
+    tauriInvoke<void>("clone", {
+      input: { url, dest, account_id: accountId ?? null },
+    }),
   branchInfo: (repoPath: string) =>
     tauriInvoke<BranchInfo>("branch_info", { repoPath }),
   isGitCliAvailable: () => tauriInvoke<boolean>("is_git_cli_available"),

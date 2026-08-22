@@ -99,6 +99,8 @@ pub struct CommitInput {
 pub struct CloneInput {
     pub url: String,
     pub dest: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
 #[tauri::command]
@@ -377,12 +379,9 @@ pub async fn commit(input: CommitInput) -> CommandResult<String> {
 }
 
 #[tauri::command]
-pub async fn clone(input: CloneInput) -> CommandResult<()> {
-    gc::ops::clone(
-        &input.url,
-        &PathBuf::from(&input.dest),
-        &gc::Credentials::default(),
-    )?;
+pub async fn clone(state: State<'_, AppState>, input: CloneInput) -> CommandResult<()> {
+    let creds = resolve_credentials(&state, input.account_id.as_deref());
+    gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &creds)?;
     Ok(())
 }
 

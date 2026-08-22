@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Github, Plus, Pencil, Star, Trash2 } from "lucide-react";
+import { Github, Plus, Pencil, Star, Trash2, FolderGit2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
+import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,7 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
   const [filter, setFilter] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [editAccount, setEditAccount] = useState<ipc.AccountView | null>(null);
+  const [cloneFromAccount, setCloneFromAccount] = useState<ipc.AccountView | null>(null);
 
   useEffect(() => {
     if (switcherOpen) load();
@@ -211,6 +213,18 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
+                          setSwitcherOpen(false);
+                          setCloneFromAccount(a);
+                        }}
+                        className="size-7 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-background/80 hover:text-primary"
+                        title={t("accounts.cloneFromAccount", "Clone repositories from this account")}
+                        aria-label="Clone repository from account"
+                      >
+                        <FolderGit2 className="size-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setEditAccount(a);
                         }}
                         className="size-7 rounded-md p-1.5 text-muted-foreground/60 transition-colors hover:bg-background/80 hover:text-foreground"
@@ -270,6 +284,12 @@ export function AccountSwitcher({ scopeRepoId }: Props = {}) {
         open={!!editAccount}
         onClose={() => setEditAccount(null)}
         account={editAccount}
+      />
+      <AddRepoDialog
+        open={!!cloneFromAccount}
+        onClose={() => setCloneFromAccount(null)}
+        initialTab="account"
+        initialAccountId={cloneFromAccount?.id}
       />
     </>
   );
