@@ -73,22 +73,194 @@ pub enum DiffTarget {
 }
 
 pub fn diff(repo: &RepoHandle, target: DiffTarget) -> GitResult<Vec<FileDiff>> {
+    let start_time = std::time::Instant::now();
+
+    // Fast path: If git CLI is available, parse `git status --porcelain=v1 -uall`
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let output = crate::silent_command("git")
+            .args(["status", "--porcelain=v1", "-uall"])
+            .current_dir(&workdir)
+            .output();
+
+        if let Ok(out) = output {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let mut diffs = Vec::new();
+
+                for line in stdout.lines() {
+                    if line.len() < 4 {
+                        continue;
+                    }
+                    let index_char = line.chars().next().unwrap_or(' ');
+                    let wt_char = line.chars().nth(1).unwrap_or(' ');
+                    let rest = line[3..].trim();
+
+                    let (path, old_path) = if rest.contains(" -> ") {
+                        let mut parts = rest.split(" -> ");
+                        let old_p = parts.next().unwrap_or("").trim_matches('"').to_string();
+                        let new_p = parts.next().unwrap_or("").trim_matches('"').to_string();
+                        (new_p, Some(old_p))
+                    } else {
+                        (rest.trim_matches('"').to_string(), None)
+                    };
+
+                    match target {
+                        DiffTarget::WorkingTreeVsIndex => {
+                            if wt_char == '?' && index_char == '?' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Untracked,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char == 'M' || wt_char == 'T' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Modified,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char == 'D' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Deleted,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char == 'A' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Added,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char == 'U' || index_char == 'U' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Modified,
+                                    hunks: Vec::new(),
+                                });
+                            }
+                        }
+                        DiffTarget::IndexVsHead => {
+                            if index_char == 'M' || index_char == 'T' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Modified,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'A' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Added,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'D' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Deleted,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'R' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Renamed,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'C' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Copied,
+                                    hunks: Vec::new(),
+                                });
+                            }
+                        }
+                        DiffTarget::WorkingTreeVsHead => {
+                            if wt_char == '?' && index_char == '?' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Untracked,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'A' && wt_char != 'D' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Added,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char == 'D' || index_char == 'D' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Deleted,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'R' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Renamed,
+                                    hunks: Vec::new(),
+                                });
+                            } else if index_char == 'C' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Copied,
+                                    hunks: Vec::new(),
+                                });
+                            } else if wt_char != ' ' || index_char != ' ' {
+                                diffs.push(FileDiff {
+                                    path,
+                                    old_path,
+                                    status: DiffStatus::Modified,
+                                    hunks: Vec::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                tracing::info!(
+                    "[GitPilot BE] ✅ Diff file list completed via Native Git CLI: {} files in {:?}",
+                    diffs.len(),
+                    start_time.elapsed()
+                );
+
+                return Ok(diffs);
+            }
+        }
+    }
+
+    // Fallback if git CLI is not available
+    diff_with_hunks(repo, target, false)
+}
+
+pub fn diff_with_hunks(
+    repo: &RepoHandle,
+    target: DiffTarget,
+    include_hunks: bool,
+) -> GitResult<Vec<FileDiff>> {
     repo.with(|r| {
         let diff = match target {
             DiffTarget::WorkingTreeVsIndex => {
                 let mut opts = git2::DiffOptions::new();
                 opts.include_untracked(true);
                 opts.recurse_untracked_dirs(true);
-                opts.show_untracked_content(true);
+                if include_hunks {
+                    opts.show_untracked_content(true);
+                }
                 r.diff_index_to_workdir(None, Some(&mut opts))?
             }
             DiffTarget::IndexVsHead => {
-                // Empty repo (init'd, no commits yet) has HEAD pointing to
-                // an unborn branch — `r.head()` returns UnbornBranch, which
-                // would otherwise surface as a confusing "not a git repo"
-                // toast on the very first AI-suggest commit. Diff the
-                // staged index against the empty tree instead, which is
-                // what the user actually wants to summarise.
                 let head_tree = match r.head() {
                     Ok(h) => Some(h.peel_to_tree()?),
                     Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
@@ -105,11 +277,13 @@ pub fn diff(repo: &RepoHandle, target: DiffTarget) -> GitResult<Vec<FileDiff>> {
                 let mut opts = git2::DiffOptions::new();
                 opts.include_untracked(true);
                 opts.recurse_untracked_dirs(true);
-                opts.show_untracked_content(true);
+                if include_hunks {
+                    opts.show_untracked_content(true);
+                }
                 r.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?
             }
         };
-        collect_deltas(diff, true)
+        collect_deltas(diff, include_hunks)
     })
 }
 
@@ -245,6 +419,18 @@ pub struct FileContent {
     pub data_url: Option<String>,
 }
 
+impl FileContent {
+    pub fn empty() -> Self {
+        Self {
+            content: String::new(),
+            is_binary: false,
+            size: 0,
+            exists: false,
+            data_url: None,
+        }
+    }
+}
+
 pub fn image_mime_type(path: &str) -> Option<&'static str> {
     let lower = path.to_lowercase();
     if lower.ends_with(".png") {
@@ -268,6 +454,95 @@ pub fn image_mime_type(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Read and probe file content directly from a physical path on disk.
+fn read_disk_file(full_path: &std::path::Path, clean_path: &str) -> FileContent {
+    let metadata = match std::fs::metadata(full_path) {
+        Ok(m) if m.is_file() => m,
+        _ => return FileContent::empty(),
+    };
+
+    let size = metadata.len() as usize;
+    let is_img = image_mime_type(clean_path);
+
+    // Fast Probe: Open file and read first 8192 bytes for null-byte binary detection
+    use std::io::Read;
+    let mut file = match std::fs::File::open(full_path) {
+        Ok(f) => f,
+        Err(_) => return FileContent::empty(),
+    };
+
+    let mut header = [0u8; 8192];
+    let n = file.read(&mut header).unwrap_or(0);
+    let has_null_byte = header[..n].contains(&0);
+    let is_binary = is_img.is_some() || has_null_byte;
+
+    // If it's a non-image binary file, avoid allocating and reading huge files into memory
+    if is_binary && is_img.is_none() {
+        return FileContent {
+            content: String::new(),
+            is_binary: true,
+            size,
+            exists: true,
+            data_url: None,
+        };
+    }
+
+    // For images or text files, read the full content
+    match std::fs::read(full_path) {
+        Ok(bytes) => {
+            let data_url = is_img.map(|mime| {
+                use base64::Engine;
+                format!(
+                    "data:{};base64,{}",
+                    mime,
+                    base64::engine::general_purpose::STANDARD.encode(&bytes)
+                )
+            });
+            let content = if is_binary && !clean_path.ends_with(".svg") {
+                String::new()
+            } else {
+                String::from_utf8_lossy(&bytes).to_string()
+            };
+            FileContent {
+                content,
+                is_binary,
+                size,
+                exists: true,
+                data_url,
+            }
+        }
+        Err(_) => FileContent::empty(),
+    }
+}
+
+/// Parse Git blob data into FileContent with image data URL and binary detection.
+fn parse_blob_content(blob: &git2::Blob, clean_path: &str) -> FileContent {
+    let bytes = blob.content();
+    let size = bytes.len();
+    let is_img = image_mime_type(clean_path);
+    let is_binary = is_img.is_some() || blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
+    let data_url = is_img.map(|mime| {
+        use base64::Engine;
+        format!(
+            "data:{};base64,{}",
+            mime,
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    });
+    let content = if is_binary && !clean_path.ends_with(".svg") {
+        String::new()
+    } else {
+        String::from_utf8_lossy(bytes).to_string()
+    };
+    FileContent {
+        content,
+        is_binary,
+        size,
+        exists: true,
+        data_url,
+    }
+}
+
 pub fn read_file_content(
     repo: &RepoHandle,
     path: &str,
@@ -281,94 +556,10 @@ pub fn read_file_content(
             // Read from working tree on disk
             repo.with(|r| {
                 let Some(workdir) = r.workdir() else {
-                    return Ok(FileContent {
-                        content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
-                        data_url: None,
-                    });
+                    return Ok(FileContent::empty());
                 };
                 let full_path = workdir.join(clean_path);
-                let metadata = match std::fs::metadata(&full_path) {
-                    Ok(m) if m.is_file() => m,
-                    _ => {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
-                    }
-                };
-
-                let size = metadata.len() as usize;
-                let is_img = image_mime_type(clean_path);
-
-                // Fast Probe: Open file and read first 8192 bytes
-                use std::io::Read;
-                let mut file = match std::fs::File::open(&full_path) {
-                    Ok(f) => f,
-                    Err(_) => {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
-                    }
-                };
-
-                let mut header = [0u8; 8192];
-                let n = file.read(&mut header).unwrap_or(0);
-                let has_null_byte = header[..n].contains(&0);
-                let is_binary = is_img.is_some() || has_null_byte;
-
-                // If it's a non-image binary file, avoid allocating and reading huge files into memory
-                if is_binary && is_img.is_none() {
-                    return Ok(FileContent {
-                        content: String::new(),
-                        is_binary: true,
-                        size,
-                        exists: true,
-                        data_url: None,
-                    });
-                }
-
-                // For images or text files, read the full content
-                match std::fs::read(&full_path) {
-                    Ok(bytes) => {
-                        let data_url = is_img.map(|mime| {
-                            use base64::Engine;
-                            format!(
-                                "data:{};base64,{}",
-                                mime,
-                                base64::engine::general_purpose::STANDARD.encode(&bytes)
-                            )
-                        });
-                        let content = if is_binary && !clean_path.ends_with(".svg") {
-                            String::new()
-                        } else {
-                            String::from_utf8_lossy(&bytes).to_string()
-                        };
-                        Ok(FileContent {
-                            content,
-                            is_binary,
-                            size,
-                            exists: true,
-                            data_url,
-                        })
-                    }
-                    Err(_) => Ok(FileContent {
-                        content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
-                        data_url: None,
-                    }),
-                }
+                Ok(read_disk_file(&full_path, clean_path))
             })
         }
         Some("index") | Some("staged") => {
@@ -377,40 +568,9 @@ pub fn read_file_content(
                 let index = r.index()?;
                 if let Some(entry) = index.get_path(std::path::Path::new(clean_path), 0) {
                     let blob = r.find_blob(entry.id)?;
-                    let bytes = blob.content();
-                    let size = bytes.len();
-                    let is_img = image_mime_type(clean_path);
-                    let is_binary = is_img.is_some()
-                        || blob.is_binary()
-                        || bytes.iter().take(8000).any(|&b| b == 0);
-                    let data_url = is_img.map(|mime| {
-                        use base64::Engine;
-                        format!(
-                            "data:{};base64,{}",
-                            mime,
-                            base64::engine::general_purpose::STANDARD.encode(bytes)
-                        )
-                    });
-                    let content = if is_binary && !clean_path.ends_with(".svg") {
-                        String::new()
-                    } else {
-                        String::from_utf8_lossy(bytes).to_string()
-                    };
-                    Ok(FileContent {
-                        content,
-                        is_binary,
-                        size,
-                        exists: true,
-                        data_url,
-                    })
+                    Ok(parse_blob_content(&blob, clean_path))
                 } else {
-                    Ok(FileContent {
-                        content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
-                        data_url: None,
-                    })
+                    Ok(FileContent::empty())
                 }
             })
         }
@@ -423,78 +583,23 @@ pub fn read_file_content(
                         if e.code() == git2::ErrorCode::NotFound
                             || e.code() == git2::ErrorCode::UnbornBranch =>
                     {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
+                        return Ok(FileContent::empty());
                     }
                     Err(e) => return Err(e.into()),
                 };
                 let tree = match obj.peel_to_tree() {
                     Ok(t) => t,
-                    Err(_) => {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
-                    }
+                    Err(_) => return Ok(FileContent::empty()),
                 };
                 let tree_entry = match tree.get_path(std::path::Path::new(clean_path)) {
                     Ok(te) => te,
-                    Err(_) => {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
-                    }
+                    Err(_) => return Ok(FileContent::empty()),
                 };
                 let blob = match r.find_blob(tree_entry.id()) {
                     Ok(b) => b,
-                    Err(_) => {
-                        return Ok(FileContent {
-                            content: String::new(),
-                            is_binary: false,
-                            size: 0,
-                            exists: false,
-                            data_url: None,
-                        });
-                    }
+                    Err(_) => return Ok(FileContent::empty()),
                 };
-                let bytes = blob.content();
-                let size = bytes.len();
-                let is_img = image_mime_type(clean_path);
-                let is_binary = is_img.is_some()
-                    || blob.is_binary()
-                    || bytes.iter().take(8000).any(|&b| b == 0);
-                let data_url = is_img.map(|mime| {
-                    use base64::Engine;
-                    format!(
-                        "data:{};base64,{}",
-                        mime,
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    )
-                });
-                let content = if is_binary && !clean_path.ends_with(".svg") {
-                    String::new()
-                } else {
-                    String::from_utf8_lossy(bytes).to_string()
-                };
-                Ok(FileContent {
-                    content,
-                    is_binary,
-                    size,
-                    exists: true,
-                    data_url,
-                })
+                Ok(parse_blob_content(&blob, clean_path))
             })
         }
     }
@@ -512,95 +617,11 @@ pub fn read_file_content_direct(
     match revision {
         None | Some("working_tree") | Some("workdir") | Some("index") | Some("staged") => {
             let full_path = dir_path.as_ref().join(clean_path);
-            let metadata = match std::fs::metadata(&full_path) {
-                Ok(m) if m.is_file() => m,
-                _ => {
-                    return Ok(FileContent {
-                        content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
-                        data_url: None,
-                    });
-                }
-            };
-
-            let size = metadata.len() as usize;
-            let is_img = image_mime_type(clean_path);
-
-            // Fast Probe: Open file and read first 8192 bytes
-            use std::io::Read;
-            let mut file = match std::fs::File::open(&full_path) {
-                Ok(f) => f,
-                Err(_) => {
-                    return Ok(FileContent {
-                        content: String::new(),
-                        is_binary: false,
-                        size: 0,
-                        exists: false,
-                        data_url: None,
-                    });
-                }
-            };
-
-            let mut header = [0u8; 8192];
-            let n = file.read(&mut header).unwrap_or(0);
-            let has_null_byte = header[..n].contains(&0);
-            let is_binary = is_img.is_some() || has_null_byte;
-
-            // If it's a non-image binary file, avoid allocating and reading huge files into memory
-            if is_binary && is_img.is_none() {
-                return Ok(FileContent {
-                    content: String::new(),
-                    is_binary: true,
-                    size,
-                    exists: true,
-                    data_url: None,
-                });
-            }
-
-            // For images or text files, read the full content
-            match std::fs::read(&full_path) {
-                Ok(bytes) => {
-                    let data_url = is_img.map(|mime| {
-                        use base64::Engine;
-                        format!(
-                            "data:{};base64,{}",
-                            mime,
-                            base64::engine::general_purpose::STANDARD.encode(&bytes)
-                        )
-                    });
-                    let content = if is_binary && !clean_path.ends_with(".svg") {
-                        String::new()
-                    } else {
-                        String::from_utf8_lossy(&bytes).to_string()
-                    };
-                    Ok(FileContent {
-                        content,
-                        is_binary,
-                        size,
-                        exists: true,
-                        data_url,
-                    })
-                }
-                Err(_) => Ok(FileContent {
-                    content: String::new(),
-                    is_binary: false,
-                    size: 0,
-                    exists: false,
-                    data_url: None,
-                }),
-            }
+            Ok(read_disk_file(&full_path, clean_path))
         }
         _ => {
             // Revisions like "HEAD", commit SHA, etc. do not exist in uninitialized folders
-            Ok(FileContent {
-                content: String::new(),
-                is_binary: false,
-                size: 0,
-                exists: false,
-                data_url: None,
-            })
+            Ok(FileContent::empty())
         }
     }
 }
@@ -645,7 +666,7 @@ mod tests {
         std::fs::write(&file_path, "line 1\nline 2\nline 3").unwrap();
 
         // Diff WorkingTreeVsHead
-        let diffs = diff(&handle, DiffTarget::WorkingTreeVsHead).unwrap();
+        let diffs = diff_with_hunks(&handle, DiffTarget::WorkingTreeVsHead, true).unwrap();
         assert_eq!(diffs.len(), 1);
         let fd = &diffs[0];
         assert_eq!(fd.path, "hello.txt");
@@ -661,7 +682,7 @@ mod tests {
         assert!(matches!(fd.hunks[0].lines[0].kind, LineKind::Add));
 
         // Diff WorkingTreeVsIndex
-        let diffs_idx = diff(&handle, DiffTarget::WorkingTreeVsIndex).unwrap();
+        let diffs_idx = diff_with_hunks(&handle, DiffTarget::WorkingTreeVsIndex, true).unwrap();
         assert_eq!(diffs_idx.len(), 1);
         let fd_idx = &diffs_idx[0];
         assert_eq!(fd_idx.path, "hello.txt");
@@ -699,7 +720,7 @@ mod tests {
         modified = modified.replace("line 28\n", "line 28 modified\n");
         std::fs::write(&file_path, &modified).unwrap();
 
-        let diffs = diff(&handle, DiffTarget::WorkingTreeVsIndex).unwrap();
+        let diffs = diff_with_hunks(&handle, DiffTarget::WorkingTreeVsIndex, true).unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].hunks.len(), 2, "Should have 2 distinct hunks");
     }

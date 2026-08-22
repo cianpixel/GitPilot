@@ -182,9 +182,7 @@ export function DiffPane({
   };
 
   // Fetch diff list
-  const effectiveTarget: ipc.DiffTarget = focusPath
-    ? "working_tree_vs_head"
-    : target;
+  const effectiveTarget: ipc.DiffTarget = target;
 
   useEffect(() => {
     if (!repoPath || !isRepoReady) {
