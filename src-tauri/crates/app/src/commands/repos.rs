@@ -968,3 +968,94 @@ pub async fn bump_project_version(
 
     Ok(modified)
 }
+
+// ----- Workspace File Explorer & Code Editor Commands -----
+
+#[derive(Debug, Deserialize)]
+pub struct SaveFileInput {
+    pub repo_path: String,
+    pub path: String,
+    pub content: String,
+}
+
+#[tauri::command]
+pub async fn save_file_content(input: SaveFileInput) -> CommandResult<()> {
+    let base = std::path::PathBuf::from(&input.repo_path);
+    let clean_path = input.path.trim().replace('\\', "/");
+    let clean_path = clean_path.trim_start_matches('/');
+    let full_path = base.join(clean_path);
+
+    if let Some(parent) = full_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&full_path, input.content.as_bytes())?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePathInput {
+    pub repo_path: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[tauri::command]
+pub async fn create_file_or_dir(input: CreatePathInput) -> CommandResult<()> {
+    let base = std::path::PathBuf::from(&input.repo_path);
+    let clean_path = input.path.trim().replace('\\', "/");
+    let clean_path = clean_path.trim_start_matches('/');
+    let full_path = base.join(clean_path);
+
+    if input.is_dir {
+        std::fs::create_dir_all(&full_path)?;
+    } else {
+        if let Some(parent) = full_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if !full_path.exists() {
+            std::fs::write(&full_path, b"")?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenamePathInput {
+    pub repo_path: String,
+    pub old_path: String,
+    pub new_path: String,
+}
+
+#[tauri::command]
+pub async fn rename_project_path(input: RenamePathInput) -> CommandResult<()> {
+    let base = std::path::PathBuf::from(&input.repo_path);
+    let old_clean = input.old_path.trim().replace('\\', "/");
+    let old_clean = old_clean.trim_start_matches('/');
+    let old_full = base.join(old_clean);
+
+    let new_clean = input.new_path.trim().replace('\\', "/");
+    let new_clean = new_clean.trim_start_matches('/');
+    let new_full = base.join(new_clean);
+
+    if let Some(parent) = new_full.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&old_full, &new_full)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn scan_project_tree(repo_path: String) -> CommandResult<Vec<gc::ProjectFileEntry>> {
+    Ok(gc::scan_project_tree(&repo_path)?)
+}
+
+#[tauri::command]
+pub async fn read_project_directory(
+    repo_path: String,
+    relative_path: Option<String>,
+) -> CommandResult<Vec<gc::ProjectFileEntry>> {
+    Ok(gc::read_project_directory(
+        &repo_path,
+        relative_path.as_deref(),
+    )?)
+}

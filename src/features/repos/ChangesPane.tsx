@@ -32,7 +32,6 @@ import {
   Eye,
   FileCode,
   AlertTriangle,
-  LayoutTemplate,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -152,8 +151,6 @@ export function ChangesPane({
 }: Props) {
   const { t } = useTranslation();
   const repo = useRepoStore((s) => s.repos.find((r) => r.id === s.activeRepoId));
-  const browseUninitialized = useRepoStore((s) => s.browseUninitialized);
-  const setBrowseUninitialized = useRepoStore((s) => s.setBrowseUninitialized);
   const [status, setStatus] = useState<ipc.WorkingTreeStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [isGitRepo, setIsGitRepo] = useState(true);
@@ -816,6 +813,13 @@ export function ChangesPane({
     }
     setCommitting(true);
     try {
+      if (!isGitRepo) {
+        console.log("[GitPilot FE] ⚡ Initializing Git Repository before commit...");
+        await ipc.repos.init(repo.path);
+        setIsGitRepo(true);
+        onGitRepoStatusChange?.(true);
+      }
+
       // Just-in-time stage: every checked file goes into the index for
       // this commit using smart path compression.
       const totalEntries = status?.entries.length ?? 0;
@@ -928,19 +932,35 @@ export function ChangesPane({
       <header className="flex flex-col gap-2 border-b px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col">
-            <h2 className="truncate text-sm font-semibold">{repo.name}</h2>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="text-emerald-500">
-                {stagedCount} {t("common.staged", "staged")}
-              </span>
-              <span className="text-amber-500">
-                {status?.unstaged_count ?? 0}{" "}
-                {t("common.unstaged", "unstaged")}
-              </span>
-              <span className="text-violet-500">
-                {status?.untracked_count ?? 0}{" "}
-                {t("common.untracked", "untracked")}
-              </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="truncate text-sm font-semibold">{repo.name}</h2>
+              {!isGitRepo && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shrink-0">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  {tr("init.notRepoBadge", "Not a Git Repo")}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+              {isGitRepo ? (
+                <>
+                  <span className="text-emerald-500">
+                    {stagedCount} {t("common.staged", "staged")}
+                  </span>
+                  <span className="text-amber-500">
+                    {status?.unstaged_count ?? 0}{" "}
+                    {t("common.unstaged", "unstaged")}
+                  </span>
+                  <span className="text-violet-500">
+                    {status?.untracked_count ?? 0}{" "}
+                    {t("common.untracked", "untracked")}
+                  </span>
+                </>
+              ) : (
+                <span className="text-violet-500 font-medium font-mono text-[11px]">
+                  {status?.entries.length ?? 0} {t("common.untracked", "untracked files")}
+                </span>
+              )}
             </div>
           </div>
           <button
@@ -974,188 +994,167 @@ export function ChangesPane({
         </div>
       </header>
 
-      {/* Inline commit panel or Init Git banner */}
-      {!isGitRepo && browseUninitialized ? (
-        <div className="border-b bg-amber-500/10 border-amber-500/20 p-3 text-xs">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <FolderPlus className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-foreground">
-                  {tr("init.notRepo", "This folder is not a Git repository")}
-                </p>
-                <p className="text-muted-foreground mt-0.5 text-[11px] leading-relaxed">
-                  {tr(
-                    "init.hint",
-                    "Initialize Git to start tracking changes and commit your work",
-                  )}
-                </p>
-                <button
-                  onClick={handleInitGit}
-                  disabled={initting}
-                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 shadow-xs"
-                >
-                  {initting ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <FolderPlus className="size-3.5" />
-                  )}
-                  <span>{tr("init.button", "Initialize Git Repository")}</span>
-                </button>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setBrowseUninitialized(false)}
-              title={tr("init.switchToClassic", "Classic Init View")}
-              aria-label={tr("init.switchToClassic", "Classic Init View")}
-              className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground hover:bg-amber-500/20 transition-colors"
-            >
-              <LayoutTemplate className="size-3.5" />
-            </button>
+      {/* Sleek 1-line notification when uninitialized repo */}
+      {!isGitRepo && (
+        <div className="flex items-center justify-between px-3.5 py-1.5 bg-amber-500/8 border-b border-amber-500/20 text-xs select-none">
+          <div className="flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300 text-[11px]">
+            <FolderPlus className="size-3.5 shrink-0 text-amber-500" />
+            <span className="truncate">{tr("init.hintShort", "Initialize Git to start tracking files")}</span>
           </div>
+          <button
+            onClick={handleInitGit}
+            disabled={initting}
+            className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:underline px-1 transition-colors cursor-pointer"
+          >
+            {initting ? tr("init.loading", "Initializing…") : tr("init.initNow", "Initialize now →")}
+          </button>
         </div>
-      ) : (
-        <div className="border-b bg-muted/20">
-          <div className="px-3 pt-2">
-            <textarea
-              ref={subjectRef}
-              value={subject}
-              onChange={(e) => {
-                setSubject(e.target.value);
-                autoResize(e.target);
-              }}
-              onKeyDown={onCommitKeyDown}
-              placeholder={t(
-                "commit.placeholder",
-                "Commit message — summarize the change",
-              )}
-              rows={1}
-              disabled={committing}
-              className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-              style={{ minHeight: "32px" }}
-            />
-            <AnimatePresence initial={false}>
-              {showBody && (
-                <motion.textarea
-                  key="body"
-                  ref={bodyRef}
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.12 }}
-                  value={body}
-                  onChange={(e) => {
-                    setBody(e.target.value);
-                    autoResize(e.target);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      void doCommit();
-                    }
-                  }}
-                  placeholder={t(
-                    "commit.bodyPlaceholder",
-                    "Extended description (optional)",
-                  )}
-                  rows={3}
-                  disabled={committing}
-                  className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-                />
-              )}
-            </AnimatePresence>
-          </div>
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => {
-                  setShowBody((s) => !s);
-                  // Focus body shortly after expand.
-                  if (!showBody) {
-                    setTimeout(() => bodyRef.current?.focus(), 60);
+      )}
+
+      {/* Inline commit panel */}
+      <div className="border-b bg-muted/20">
+        <div className="px-3 pt-2">
+          <textarea
+            ref={subjectRef}
+            value={subject}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              autoResize(e.target);
+            }}
+            onKeyDown={onCommitKeyDown}
+            placeholder={t(
+              "commit.placeholder",
+              "Commit message — summarize the change",
+            )}
+            rows={1}
+            disabled={committing}
+            className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
+            style={{ minHeight: "32px" }}
+          />
+          <AnimatePresence initial={false}>
+            {showBody && (
+              <motion.textarea
+                key="body"
+                ref={bodyRef}
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.12 }}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  autoResize(e.target);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void doCommit();
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                title={
-                  showBody
-                    ? t("commit.hideBody", "Hide description")
-                    : t("commit.addBody", "Add description")
-                }
-              >
-                <ChevronDown
-                  className={cn(
-                    "size-3 transition-transform",
-                    showBody && "rotate-180",
-                  )}
-                />
-                {showBody
-                  ? t("commit.hideBody", "Hide description")
-                  : t("commit.addBody", "Add description")}
-              </button>
-              <button
-                onClick={() => generateMessage()}
-                disabled={aiBusy || committing}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                  aiBusy
-                    ? "text-primary"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                  aiBusy && "animate-pulse",
+                placeholder={t(
+                  "commit.bodyPlaceholder",
+                  "Extended description (optional)",
                 )}
-                title={
-                  checkedCount === 0
-                    ? t("commit.aiNoChanges", "Select files to summarize")
-                    : t(
-                      "commit.aiTitle",
-                      "Generate commit message from {{count}} file(s)",
-                      { count: checkedCount },
-                    )
-                }
-              >
-                <Sparkles
-                  className={cn(
-                    "size-3",
-                    aiBusy && "animate-pulse text-primary",
-                  )}
-                />
-                {aiBusy
-                  ? t("commit.aiBusy", "Generating…")
-                  : t("commit.aiButtonWithCount", "Generate ({{count}})", {
-                    count: checkedCount,
-                  })}
-              </button>
-            </div>
+                rows={3}
+                disabled={committing}
+                className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
+              />
+            )}
+          </AnimatePresence>
+        </div>
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex items-center gap-1">
             <button
-              onClick={() => doCommit()}
-              disabled={committing}
+              onClick={() => {
+                setShowBody((s) => !s);
+                // Focus body shortly after expand.
+                if (!showBody) {
+                  setTimeout(() => bodyRef.current?.focus(), 60);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={
+                showBody
+                  ? t("commit.hideBody", "Hide description")
+                  : t("commit.addBody", "Add description")
+              }
+            >
+              <ChevronDown
+                className={cn(
+                  "size-3 transition-transform",
+                  showBody && "rotate-180",
+                )}
+              />
+              {showBody
+                ? t("commit.hideBody", "Hide description")
+                : t("commit.addBody", "Add description")}
+            </button>
+            <button
+              onClick={() => generateMessage()}
+              disabled={aiBusy || committing}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50",
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                aiBusy
+                  ? "text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                aiBusy && "animate-pulse",
               )}
               title={
                 checkedCount === 0
-                  ? t("commit.noFiles", "Select files to commit first")
-                  : !subject.trim()
-                    ? t("commit.noSubject", "Write a commit message first")
-                    : t(
-                      "commit.submitShortcut",
-                      "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
-                      { count: checkedCount },
-                    )
+                  ? t("commit.aiNoChanges", "Select files to summarize")
+                  : t(
+                    "commit.aiTitle",
+                    "Generate commit message from {{count}} file(s)",
+                    { count: checkedCount },
+                  )
               }
             >
-              {committing ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <Send className="size-3" />
-              )}
-              {t("actions.commitWithCount", "Commit ({{count}})", {
-                count: checkedCount,
-              })}
+              <Sparkles
+                className={cn(
+                  "size-3",
+                  aiBusy && "animate-pulse text-primary",
+                )}
+              />
+              {aiBusy
+                ? t("commit.aiBusy", "Generating…")
+                : t("commit.aiButtonWithCount", "Generate ({{count}})", {
+                  count: checkedCount,
+                })}
             </button>
           </div>
+          <button
+            onClick={() => doCommit()}
+            disabled={committing}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 cursor-pointer",
+            )}
+            title={
+              checkedCount === 0
+                ? t("commit.noFiles", "Select files to commit first")
+                : !subject.trim()
+                  ? t("commit.noSubject", "Write a commit message first")
+                  : t(
+                    "commit.submitShortcut",
+                    "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
+                    { count: checkedCount },
+                  )
+            }
+          >
+            {committing ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <Send className="size-3" />
+            )}
+            {isGitRepo
+              ? t("actions.commitWithCount", "Commit ({{count}})", {
+                  count: checkedCount,
+                })
+              : tr("init.commitBtn", "Initialize & Commit ({{count}})", {
+                  count: checkedCount,
+                })}
+          </button>
         </div>
-      )}
+      </div>
 
       {/* Identity form dialog (for adding new curated identity). */}
       <GitIdentityFormDialog
@@ -1163,45 +1162,9 @@ export function ChangesPane({
         onClose={() => setIdentityFormOpen(false)}
       />
 
-      {/* File list with checkbox model or Classic Init Screen */}
+      {/* File list with checkbox model */}
       <div className="flex-1 min-h-0 flex flex-col p-1">
-        {!isGitRepo && !browseUninitialized ? (
-          <div className="relative flex flex-1 flex-col items-center justify-center p-6 text-center">
-            <button
-              type="button"
-              onClick={() => setBrowseUninitialized(true)}
-              title={tr("init.switchToBrowse", "Browse Files")}
-              aria-label={tr("init.switchToBrowse", "Browse Files")}
-              className="absolute top-2 right-2 rounded p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-            >
-              <FolderTree className="size-4" />
-            </button>
-            <div className="mb-4 rounded-full bg-muted p-5 shadow-xs">
-              <FolderPlus className="size-8 text-muted-foreground" />
-            </div>
-            <p className="mb-1 text-sm font-semibold text-foreground">
-              {tr("init.notRepo", "This folder is not a Git repository")}
-            </p>
-            <p className="mb-5 max-w-xs text-xs text-muted-foreground leading-relaxed">
-              {tr(
-                "init.hint",
-                "Initialize Git to start tracking changes and commit your work",
-              )}
-            </p>
-            <button
-              onClick={handleInitGit}
-              disabled={initting}
-              className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 shadow-xs"
-            >
-              {initting ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <FolderPlus className="size-4" />
-              )}
-              <span>{tr("init.button", "Initialize Git Repository")}</span>
-            </button>
-          </div>
-        ) : loading && totalChanges === 0 ? (
+        {loading && totalChanges === 0 ? (
           <Skeleton />
         ) : totalChanges === 0 ? (
           <div className="flex flex-1 items-center justify-center px-2 text-center text-sm text-muted-foreground">
@@ -1598,39 +1561,55 @@ function TreeRow({
             />
           ))}
 
-          {hasMoreChildren && (
+          {node.children.length > 50 && (
             <div
               style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-              className="flex items-center justify-between py-1 pr-2 text-[10px] text-muted-foreground font-mono bg-muted/20 my-0.5 rounded"
+              className="flex items-center gap-1.5 py-1 pr-2 text-xs select-none"
             >
-              <span>
-                {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
-                  count: childrenToDisplay.length,
-                  total: node.children.length,
-                })}
-              </span>
-              <div className="flex gap-2">
+              {hasMoreChildren && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setChildLimit((c) => c + 50);
+                    setChildLimit((c) => c + 100);
                   }}
-                  className="text-primary hover:underline font-medium"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-muted/70 hover:bg-accent text-primary text-[11px] font-medium border border-border/50 hover:border-primary/40 transition-colors cursor-pointer"
                 >
-                  {t("changes.showMore", "Show {{count}} more...", { count: 50 })}
+                  <span>
+                    +{Math.min(100, node.children.length - childrenToDisplay.length).toLocaleString()} more
+                  </span>
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    ({childrenToDisplay.length.toLocaleString()}/{node.children.length.toLocaleString()})
+                  </span>
                 </button>
+              )}
+
+              {hasMoreChildren && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     setChildLimit(node.children.length);
                   }}
-                  className="text-primary hover:underline font-medium"
+                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
                 >
-                  {t("changes.showAll", "Show all {{count}} files", { count: node.children.length })}
+                  {t("editor.loadAllCount", "Load all ({{count}})", { count: node.children.length })}
                 </button>
-              </div>
+              )}
+
+              {(childrenToDisplay.length > 50 || !hasMoreChildren) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit(50);
+                  }}
+                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
+                  title={t("editor.collapseCount", "Collapse to default")}
+                >
+                  {t("editor.collapse", "Collapse")}
+                </button>
+              )}
             </div>
           )}
         </div>

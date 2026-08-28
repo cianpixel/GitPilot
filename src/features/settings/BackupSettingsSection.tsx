@@ -57,7 +57,6 @@ export function BackupSettingsSection() {
         theme: localStorage.getItem("gitpilot.theme") || "system",
         lang: localStorage.getItem("gitpilot.lang") || "en",
         changesViewMode: localStorage.getItem("gitpilot.changes.viewMode") || "list",
-        browseUninitialized: localStorage.getItem("gitpilot.uninitialized.browseFiles"),
         reposOrder: localStorage.getItem("gitpilot.repos.order"),
         layout: {
           sidebarWidth: localStorage.getItem("gitpilot.layout.sidebarWidth"),
@@ -165,9 +164,6 @@ export function BackupSettingsSection() {
         }
         if (p.changesViewMode) {
           localStorage.setItem("gitpilot.changes.viewMode", p.changesViewMode);
-        }
-        if (p.browseUninitialized !== undefined) {
-          localStorage.setItem("gitpilot.uninitialized.browseFiles", String(p.browseUninitialized));
         }
         if (p.reposOrder) {
           localStorage.setItem("gitpilot.repos.order", p.reposOrder);

@@ -1354,39 +1354,55 @@ function HistoryTreeRow({
             />
           ))}
 
-          {hasMoreChildren && (
+          {node.children.length > 50 && (
             <div
               style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-              className="flex items-center justify-between py-1 pr-2 text-[10px] text-muted-foreground font-mono bg-muted/20 my-0.5 rounded"
+              className="flex items-center gap-1.5 py-1 pr-2 text-xs select-none"
             >
-              <span>
-                {t("changes.showingFiltered", "Showing {{count}} of {{total}} files", {
-                  count: childrenToDisplay.length,
-                  total: node.children.length,
-                })}
-              </span>
-              <div className="flex gap-2">
+              {hasMoreChildren && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setChildLimit((c) => c + 50);
+                    setChildLimit((c) => c + 100);
                   }}
-                  className="text-primary hover:underline font-medium cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-muted/70 hover:bg-accent text-primary text-[11px] font-medium border border-border/50 hover:border-primary/40 transition-colors cursor-pointer"
                 >
-                  {t("changes.showMore", "Show {{count}} more...", { count: 50 })}
+                  <span>
+                    +{Math.min(100, node.children.length - childrenToDisplay.length).toLocaleString()} more
+                  </span>
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    ({childrenToDisplay.length.toLocaleString()}/{node.children.length.toLocaleString()})
+                  </span>
                 </button>
+              )}
+
+              {hasMoreChildren && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     setChildLimit(node.children.length);
                   }}
-                  className="text-primary hover:underline font-medium cursor-pointer"
+                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
                 >
-                  {t("changes.showAll", "Show all {{count}} files", { count: node.children.length })}
+                  {t("editor.loadAllCount", "Load all ({{count}})", { count: node.children.length })}
                 </button>
-              </div>
+              )}
+
+              {(childrenToDisplay.length > 50 || !hasMoreChildren) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setChildLimit(50);
+                  }}
+                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
+                  title={t("editor.collapseCount", "Collapse to default")}
+                >
+                  {t("editor.collapse", "Collapse")}
+                </button>
+              )}
             </div>
           )}
         </div>

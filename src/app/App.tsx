@@ -12,6 +12,8 @@ import {
   AlertTriangle,
   ExternalLink,
   X,
+  FolderTree,
+  GitBranch,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
@@ -20,6 +22,9 @@ import { RepoToolbar } from "@/features/repos/RepoToolbar";
 import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
 import { DiffPane, type CommitDiffContext } from "@/features/repos/DiffPane";
+import { ExplorerPane } from "@/features/editor/ExplorerPane";
+import { EditorPane } from "@/features/editor/EditorPane";
+import { useEditorStore } from "@/features/editor/store";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
@@ -69,6 +74,12 @@ export default function App() {
   const [commitDiffContext, setCommitDiffContext] = useState<CommitDiffContext | null>(null);
   const [isGitRepo, setIsGitRepo] = useState(false);
   const [probedRepoId, setProbedRepoId] = useState<string | null>(null);
+  
+  // Editor and Explorer State
+  const viewMode = useEditorStore((s) => s.viewMode);
+  const setViewMode = useEditorStore((s) => s.setViewMode);
+  const openFile = useEditorStore((s) => s.openFile);
+
   const [dragOver, setDragOver] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
@@ -486,27 +497,70 @@ export default function App() {
                   gridTemplateRows,
                 }}
               >
-                {/* Pane 1: Changes Pane */}
-                <div style={changesGridStyle} className="flex h-full min-h-0 min-w-0 overflow-hidden">
-                  <ChangesPane
-                    refreshKey={refreshKey}
-                    onDiffTargetChange={setDiffTarget}
-                    onFileSelect={(p) => {
-                      setCommitDiffContext(null);
-                      setFocusFile(p);
-                    }}
-                    onRefresh={() => setRefreshKey((k) => k + 1)}
-                    onGitRepoStatusChange={(isRepo) => {
-                      setIsGitRepo(isRepo);
-                      if (activeRepoId) setProbedRepoId(activeRepoId);
-                    }}
-                    onCommitted={(sha) => {
-                      setCommitDiffContext(null);
-                      setRefreshKey((k) => k + 1);
-                      setLastCommittedSha(sha);
-                      setFocusFile(null);
-                    }}
-                  />
+                {/* Pane 1: Changes / Explorer Pane */}
+                <div style={changesGridStyle} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+                  {/* Workspace Tab Switcher: Changes ⟷ Explorer */}
+                  <div className="flex h-8 shrink-0 items-center justify-between border-b bg-card/60 px-2 select-none">
+                    <div className="flex items-center gap-1 bg-muted/40 p-0.5 rounded-md border border-border/40">
+                      <button
+                        onClick={() => setViewMode("changes")}
+                        className={cn(
+                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
+                          viewMode === "changes"
+                            ? "bg-background text-foreground shadow-xs font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <GitBranch className="size-3 text-primary" />
+                        <span>{t("workspace.changes", "Changes")}</span>
+                      </button>
+                      <button
+                        onClick={() => setViewMode("explorer")}
+                        className={cn(
+                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
+                          viewMode === "explorer"
+                            ? "bg-background text-foreground shadow-xs font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <FolderTree className="size-3 text-amber-500" />
+                        <span>{t("workspace.explorer", "Explorer")}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">
+                    {viewMode === "changes" ? (
+                      <ChangesPane
+                        refreshKey={refreshKey}
+                        onDiffTargetChange={setDiffTarget}
+                        onFileSelect={(p) => {
+                          setCommitDiffContext(null);
+                          setFocusFile(p);
+                        }}
+                        onRefresh={() => setRefreshKey((k) => k + 1)}
+                        onGitRepoStatusChange={(isRepo) => {
+                          setIsGitRepo(isRepo);
+                          if (activeRepoId) setProbedRepoId(activeRepoId);
+                        }}
+                        onCommitted={(sha) => {
+                          setCommitDiffContext(null);
+                          setRefreshKey((k) => k + 1);
+                          setLastCommittedSha(sha);
+                          setFocusFile(null);
+                        }}
+                      />
+                    ) : (
+                      <ExplorerPane
+                        refreshKey={refreshKey}
+                        onRefresh={() => setRefreshKey((k) => k + 1)}
+                        onViewDiff={(p) => {
+                          setFocusFile(p);
+                          setViewMode("changes");
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
 
                 {/* Resizer 1: Changes Width Resizer */}
@@ -520,25 +574,40 @@ export default function App() {
                   }}
                 />
 
-                {/* Pane 2: Diff Pane */}
+                {/* Pane 2: Diff Pane / Code Editor Pane */}
                 <div style={diffGridStyle} className="flex h-full min-h-0 min-w-[280px] flex-col overflow-hidden">
-                  <DiffPane
-                    repoPath={activeRepo?.path ?? ""}
-                    refreshKey={refreshKey}
-                    target={diffTarget}
-                    focusPath={focusFile}
-                    onFocusPath={(p) => {
-                      setFocusFile(p);
-                      if (commitDiffContext && p) {
-                        setCommitDiffContext((prev) =>
-                          prev ? { ...prev, focusFile: p } : null,
-                        );
-                      }
-                    }}
-                    commitContext={commitDiffContext}
-                    onClearCommitContext={() => setCommitDiffContext(null)}
-                    isRepoReady={isProbed}
-                  />
+                  {viewMode === "changes" ? (
+                    <DiffPane
+                      repoPath={activeRepo?.path ?? ""}
+                      refreshKey={refreshKey}
+                      target={diffTarget}
+                      focusPath={focusFile}
+                      onFocusPath={(p) => {
+                        setFocusFile(p);
+                        if (commitDiffContext && p) {
+                          setCommitDiffContext((prev) =>
+                            prev ? { ...prev, focusFile: p } : null,
+                          );
+                        }
+                      }}
+                      commitContext={commitDiffContext}
+                      onClearCommitContext={() => setCommitDiffContext(null)}
+                      isRepoReady={isProbed}
+                      onEditFile={(p) => {
+                        openFile(p);
+                        setViewMode("explorer");
+                      }}
+                    />
+                  ) : (
+                    <EditorPane
+                      repoPath={activeRepo?.path ?? ""}
+                      onViewDiff={(p) => {
+                        setFocusFile(p);
+                        setViewMode("changes");
+                      }}
+                      onFileSaved={() => setRefreshKey((k) => k + 1)}
+                    />
+                  )}
                 </div>
 
                 {/* Resizer 2: History Resizer (Vertical in right mode, Horizontal in bottom mode) */}
@@ -587,6 +656,7 @@ export default function App() {
                         focusFile: file.path,
                       });
                       setFocusFile(file.path);
+                      setViewMode("changes");
                     }}
                     selectedCommitFilePath={commitDiffContext?.focusFile}
                   />

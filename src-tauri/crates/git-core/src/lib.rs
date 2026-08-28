@@ -37,7 +37,10 @@ pub use ops::{
     UpdatedRef,
 };
 pub use show::{show as show_commit, CommitDetail};
-pub use status::{scan_uninitialized_directory, FileStatus, StatusEntry, WorkingTreeStatus};
+pub use status::{
+    read_project_directory, scan_project_tree, scan_uninitialized_directory, FileStatus,
+    ProjectFileEntry, StatusEntry, WorkingTreeStatus,
+};
 
 /// Create a std::process::Command with CREATE_NO_WINDOW on Windows OS so background operations never pop up console windows.
 pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {

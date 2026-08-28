@@ -4,6 +4,7 @@ import { useSettingsStore } from "@/app/settings";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { useThemeStore } from "@/app/theme";
+import { useEditorStore } from "@/features/editor/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -41,6 +42,36 @@ export function useCommandBridge() {
         group: "Palette",
         shortcut: "⌘K",
         perform: () => setPaletteOpen(true),
+      }),
+      register({
+        id: "workspace.viewChanges",
+        label: tr("workspace.viewChanges", "Switch to Git Changes View"),
+        group: "Workspace",
+        shortcut: "⌘1",
+        perform: () => useEditorStore.getState().setViewMode("changes"),
+      }),
+      register({
+        id: "workspace.viewExplorer",
+        label: tr("workspace.viewExplorer", "Switch to Project File Explorer"),
+        group: "Workspace",
+        shortcut: "⌘2",
+        perform: () => useEditorStore.getState().setViewMode("explorer"),
+      }),
+      register({
+        id: "editor.closeActiveTab",
+        label: tr("editor.closeActiveTab", "Close active editor tab"),
+        group: "Editor",
+        shortcut: "⌘W",
+        perform: () => {
+          const s = useEditorStore.getState();
+          if (s.activeTabPath) s.closeTab(s.activeTabPath);
+        },
+      }),
+      register({
+        id: "editor.closeAllTabs",
+        label: tr("editor.closeAllTabs", "Close all editor tabs"),
+        group: "Editor",
+        perform: () => useEditorStore.getState().closeAllTabs(),
       }),
       register({
         id: "settings.open",

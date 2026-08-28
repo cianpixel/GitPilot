@@ -1,0 +1,648 @@
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import {
+  Save,
+  GitCompare,
+  FolderOpen,
+  WrapText,
+  Map as MapIcon,
+  X,
+  FileCode2,
+  Loader2,
+  Minus,
+  Plus,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { monaco } from "@/lib/monaco";
+import * as ipc from "@/lib/ipc";
+import { useEditorStore, detectLanguage, isImagePath } from "@/features/editor/store";
+import { FileIcon } from "@/features/editor/fileIcons";
+import { useThemeStore } from "@/app/theme";
+import { notify } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  repoPath: string;
+  onViewDiff?: (path: string) => void;
+  onFileSaved?: (path: string) => void;
+}
+
+interface TabContextMenuState {
+  x: number;
+  y: number;
+  path: string;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+interface ImageViewerProps {
+  dataUrl?: string;
+  title: string;
+  path: string;
+  size?: number;
+}
+
+function ImageViewer({ dataUrl, title, size = 0 }: ImageViewerProps) {
+  const [zoom, setZoom] = useState<number>(100);
+  const [dim, setDim] = useState<{ w: number; h: number } | null>(null);
+
+  const checkerboardStyle: React.CSSProperties = {
+    backgroundImage: `
+      linear-gradient(45deg, rgba(128,128,128,0.15) 25%, transparent 25%),
+      linear-gradient(-45deg, rgba(128,128,128,0.15) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.15) 75%),
+      linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.15) 75%)
+    `,
+    backgroundSize: "16px 16px",
+    backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0px",
+  };
+
+  return (
+    <div className="flex h-full w-full flex-col bg-background/50 overflow-hidden select-none">
+      {/* Image Toolbar */}
+      <div className="flex h-8 shrink-0 items-center justify-between border-b bg-muted/20 px-3 text-xs">
+        <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground truncate">
+          <span className="text-foreground font-medium truncate">{title}</span>
+          {dim && (
+            <span className="text-[10px] bg-muted/60 px-1.5 py-0.5 rounded border border-border/40 text-foreground/80">
+              {dim.w} × {dim.h} px
+            </span>
+          )}
+          {size > 0 && (
+            <span className="text-[10px] bg-muted/60 px-1.5 py-0.5 rounded border border-border/40">
+              {formatBytes(size)}
+            </span>
+          )}
+        </div>
+
+        {/* Zoom Controls */}
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setZoom((z) => Math.max(25, z - 25))}
+            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+            title="Zoom out"
+          >
+            <Minus className="size-3.5" />
+          </button>
+          <span
+            onClick={() => setZoom(100)}
+            className="font-mono text-[11px] min-w-[38px] text-center cursor-pointer hover:text-primary transition-colors"
+            title="Click to reset zoom"
+          >
+            {zoom}%
+          </span>
+          <button
+            onClick={() => setZoom((z) => Math.min(500, z + 25))}
+            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+            title="Zoom in"
+          >
+            <Plus className="size-3.5" />
+          </button>
+          <button
+            onClick={() => setZoom(100)}
+            className="px-1.5 py-0.5 text-[10px] font-medium rounded border border-border/50 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors ml-1 cursor-pointer"
+          >
+            100%
+          </button>
+        </div>
+      </div>
+
+      {/* Image Preview Container */}
+      <div className="flex-1 min-h-0 overflow-auto p-6 flex items-center justify-center">
+        {dataUrl ? (
+          <div
+            style={checkerboardStyle}
+            className="p-4 rounded-lg border border-border/60 shadow-xs flex items-center justify-center max-w-full max-h-full overflow-hidden transition-all"
+          >
+            <img
+              src={dataUrl}
+              alt={title}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                  setDim({ w: img.naturalWidth, h: img.naturalHeight });
+                } else if (img.clientWidth > 0 && img.clientHeight > 0) {
+                  setDim({ w: Math.round(img.clientWidth), h: Math.round(img.clientHeight) });
+                }
+              }}
+              style={{
+                transform: `scale(${zoom / 100})`,
+                transformOrigin: "center center",
+              }}
+              className="max-h-[65vh] max-w-[80vw] min-w-[64px] min-h-[64px] object-contain transition-transform duration-150 rounded"
+            />
+          </div>
+        ) : (
+          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-4 animate-spin text-primary" />
+            <span>Loading image…</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function EditorPane({ repoPath, onViewDiff, onFileSaved }: Props) {
+  const { t } = useTranslation();
+  const themeMode = useThemeStore((s) => s.mode);
+  const isDark =
+    themeMode === "dark" ||
+    (themeMode === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const {
+    openTabs,
+    activeTabPath,
+    setActiveTab,
+    closeTab,
+    closeOtherTabs,
+    closeAllTabs,
+    updateDraft,
+    markSaved,
+    setTabContent,
+  } = useEditorStore();
+
+  const activeTab = useMemo(
+    () => openTabs.find((t) => t.path === activeTabPath) ?? null,
+    [openTabs, activeTabPath],
+  );
+
+  const [wordWrap, setWordWrap] = useState(false);
+  const [minimap, setMinimap] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
+  const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null);
+
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
+  const isSettingModelRef = useRef(false);
+
+  // Save active file
+  const handleSave = useCallback(async () => {
+    if (!activeTab || !repoPath || saving) return;
+    const content = activeTab.draftContent ?? "";
+
+    setSaving(true);
+    try {
+      await ipc.editor.saveFile(repoPath, activeTab.path, content);
+      markSaved(activeTab.path, content);
+      notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
+      onFileSaved?.(activeTab.path);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    } finally {
+      setSaving(false);
+    }
+  }, [activeTab, repoPath, saving, markSaved, onFileSaved, t]);
+
+  // Keyboard shortcut Ctrl+S / Cmd+S at window level
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void handleSave();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleSave]);
+
+  // Load content for active tab if not loaded yet
+  useEffect(() => {
+    if (!activeTab || !repoPath) return;
+    const needsLoad =
+      activeTab.originalContent === undefined ||
+      (activeTab.isImage && !activeTab.dataUrl);
+
+    if (needsLoad) {
+      void (async () => {
+        try {
+          const res = await ipc.repos.readFileContent(repoPath, activeTab.path);
+          setTabContent(
+            activeTab.path,
+            res.content,
+            res.is_binary,
+            isImagePath(activeTab.path),
+            res.data_url ?? undefined,
+            res.size,
+          );
+        } catch {
+          // ignore
+        }
+      })();
+    }
+  }, [activeTab?.path, activeTab?.originalContent, activeTab?.isImage, activeTab?.dataUrl, repoPath, setTabContent]);
+
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
+
+  const activeTabPathRef = useRef(activeTabPath);
+  activeTabPathRef.current = activeTabPath;
+
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  const updateDraftRef = useRef(updateDraft);
+  updateDraftRef.current = updateDraft;
+
+  // Sync Active Tab model into Monaco Editor
+  const syncActiveModel = useCallback((tab: typeof activeTab) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    if (!tab || tab.isImage) {
+      editor.setModel(null);
+      return;
+    }
+
+    const path = tab.path;
+    let model = modelsRef.current.get(path);
+
+    if (!model || model.isDisposed()) {
+      const uri = monaco.Uri.parse(`file:///${path.replace(/\\/g, "/")}`);
+      const existingUriModel = monaco.editor.getModel(uri);
+      if (existingUriModel) {
+        model = existingUriModel;
+      } else {
+        const lang = tab.language || detectLanguage(path);
+        model = monaco.editor.createModel(tab.draftContent ?? "", lang, uri);
+      }
+      modelsRef.current.set(path, model);
+    } else {
+      // Sync external content if needed
+      const currentVal = model.getValue();
+      const draftVal = tab.draftContent ?? "";
+      if (currentVal !== draftVal) {
+        isSettingModelRef.current = true;
+        model.setValue(draftVal);
+        isSettingModelRef.current = false;
+      }
+    }
+
+    isSettingModelRef.current = true;
+    editor.setModel(model);
+    isSettingModelRef.current = false;
+    editor.focus();
+  }, []);
+
+  // Instantiate or attach Monaco Editor (Stable container mount)
+  const setEditorContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node) {
+        if (editorRef.current) return;
+
+        const editor = monaco.editor.create(node, {
+          automaticLayout: true,
+          readOnly: false,
+          wordWrap: "off",
+          fontSize: 12,
+          fontFamily:
+            "JetBrains Mono, Fira Code, Menlo, Monaco, Consolas, monospace",
+          fontLigatures: true,
+          lineNumbers: "on",
+          renderWhitespace: "selection",
+          scrollbar: {
+            vertical: "visible",
+            horizontal: "auto",
+            verticalScrollbarSize: 10,
+            horizontalScrollbarSize: 8,
+            useShadows: false,
+          },
+          scrollBeyondLastLine: false,
+          minimap: { enabled: false },
+          tabSize: 2,
+          smoothScrolling: true,
+          cursorBlinking: "smooth",
+          cursorSmoothCaretAnimation: "on",
+        });
+
+        // Add Save shortcut within Monaco
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+          void handleSaveRef.current?.();
+        });
+
+        // Cursor position change listener
+        editor.onDidChangeCursorPosition((e) => {
+          setCursorPos({ line: e.position.lineNumber, col: e.position.column });
+        });
+
+        // Content change listener
+        editor.onDidChangeModelContent(() => {
+          if (isSettingModelRef.current) return;
+          const currentModel = editor.getModel();
+          const curPath = activeTabPathRef.current;
+          if (currentModel && curPath) {
+            updateDraftRef.current?.(curPath, currentModel.getValue());
+          }
+        });
+
+        editorRef.current = editor;
+
+        // Attach active model immediately upon editor mount
+        syncActiveModel(activeTabRef.current);
+      } else {
+        // Unmount
+        if (editorRef.current) {
+          editorRef.current.dispose();
+          editorRef.current = null;
+        }
+      }
+    },
+    [syncActiveModel],
+  );
+
+  // Sync WordWrap, Minimap and Theme dynamically without rebuilding editor
+  useEffect(() => {
+    if (editorRef.current) {
+      editorRef.current.updateOptions({
+        wordWrap: wordWrap ? "on" : "off",
+        minimap: { enabled: minimap },
+      });
+    }
+    monaco.editor.setTheme(isDark ? "vs-dark" : "light");
+  }, [wordWrap, minimap, isDark]);
+
+  // Sync Active Tab model into Monaco Editor
+  useEffect(() => {
+    syncActiveModel(activeTab);
+  }, [activeTab, syncActiveModel]);
+
+  // Clean up closed tab models
+  useEffect(() => {
+    const openPaths = new Set(openTabs.map((t) => t.path));
+    modelsRef.current.forEach((model, path) => {
+      if (!openPaths.has(path)) {
+        model.dispose();
+        modelsRef.current.delete(path);
+      }
+    });
+  }, [openTabs]);
+
+  // Tab Context Menu click outside
+  useEffect(() => {
+    const handleOutside = () => setTabContextMenu(null);
+    window.addEventListener("click", handleOutside);
+    return () => window.removeEventListener("click", handleOutside);
+  }, []);
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background select-none">
+      {/* Top Tab Bar & Toolbar */}
+      <div className="flex h-9 shrink-0 items-center justify-between border-b bg-muted/30 px-1">
+        {/* Open Tabs */}
+        <div className="flex h-full items-center gap-0.5 overflow-x-auto scrollbar-none">
+          {openTabs.map((tab) => {
+            const isActive = tab.path === activeTabPath;
+            return (
+              <div
+                key={tab.path}
+                onClick={() => setActiveTab(tab.path)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setTabContextMenu({ x: e.clientX, y: e.clientY, path: tab.path });
+                }}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    // Middle click to close tab
+                    e.preventDefault();
+                    closeTab(tab.path);
+                  }
+                }}
+                className={cn(
+                  "group relative flex h-full items-center gap-1.5 border-r px-3 text-xs cursor-pointer select-none transition-colors border-border/40",
+                  isActive
+                    ? "bg-background font-medium text-foreground border-b-2 border-b-primary shadow-xs"
+                    : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                )}
+                title={tab.path}
+              >
+                <FileIcon name={tab.title} isDir={false} />
+                <span className="truncate max-w-[140px] text-[12px]">{tab.title}</span>
+
+                {/* Dirty indicator or Close button */}
+                <div className="flex items-center justify-center size-4 ml-1">
+                  {tab.isDirty ? (
+                    <span className="size-2 rounded-full bg-amber-500 group-hover:hidden" />
+                  ) : null}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.path);
+                    }}
+                    className={cn(
+                      "rounded p-0.5 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-opacity",
+                      tab.isDirty ? "hidden group-hover:flex" : "opacity-0 group-hover:opacity-100",
+                    )}
+                    title={t("editor.closeTab", "Close Tab")}
+                    aria-label="Close Tab"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Editor Actions */}
+        {activeTab && !activeTab.isImage && (
+          <div className="flex items-center gap-1 shrink-0 px-1">
+            {/* Save Button */}
+            <button
+              onClick={() => void handleSave()}
+              disabled={saving || !activeTab.isDirty}
+              className={cn(
+                "flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors cursor-pointer",
+                activeTab.isDirty
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40",
+              )}
+              title={t("editor.saveHint", "Save file (Ctrl+S / ⌘S)")}
+              aria-label="Save"
+            >
+              <Save className="size-3.5" />
+              <span className="text-[11px]">
+                {saving ? t("common.saving", "Saving…") : t("common.save", "Save")}
+              </span>
+            </button>
+
+            {/* View Git Diff */}
+            {onViewDiff && (
+              <button
+                onClick={() => onViewDiff(activeTab.path)}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+                title={t("editor.viewDiff", "View Git Diff")}
+                aria-label="View Diff"
+              >
+                <GitCompare className="size-3.5" />
+              </button>
+            )}
+
+            {/* Reveal in Explorer */}
+            <button
+              onClick={async () => {
+                try {
+                  await ipc.repos.openInFileManager(repoPath, activeTab.path);
+                } catch (e) {
+                  notify.error(notify.humanize(notify.fromError(e)));
+                }
+              }}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+              title={t("actions.revealInExplorer", "Reveal in Explorer")}
+              aria-label="Reveal in Explorer"
+            >
+              <FolderOpen className="size-3.5" />
+            </button>
+
+            {/* Word Wrap Toggle */}
+            <button
+              onClick={() => setWordWrap((v) => !v)}
+              className={cn(
+                "rounded p-1 transition-colors cursor-pointer",
+                wordWrap
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={t("diff.wordWrap", "Toggle Word Wrap")}
+              aria-label="Toggle Word Wrap"
+            >
+              <WrapText className="size-3.5" />
+            </button>
+
+            {/* Minimap Toggle */}
+            <button
+              onClick={() => setMinimap((v) => !v)}
+              className={cn(
+                "rounded p-1 transition-colors cursor-pointer",
+                minimap
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={t("editor.toggleMinimap", "Toggle minimap")}
+              aria-label="Toggle minimap"
+            >
+              <MapIcon className="size-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Editor Content Body */}
+      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+        {!activeTab ? (
+          /* Empty state */
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground select-none">
+            <div className="rounded-2xl border border-dashed border-border/80 p-8 flex flex-col items-center gap-3 max-w-sm">
+              <FileCode2 className="size-12 opacity-30 text-primary" />
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  {t("editor.noFileOpen", "No file open")}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t(
+                    "editor.noFileOpenDesc",
+                    "Select a file from the Project Explorer on the left to view and edit code.",
+                  )}
+                </p>
+              </div>
+              <div className="mt-2 flex flex-col gap-1.5 text-[11px] font-mono text-muted-foreground/80 w-full text-left bg-muted/40 p-2.5 rounded-md border border-border/40">
+                <div className="flex justify-between">
+                  <span>Save file</span>
+                  <span className="text-foreground font-semibold">Ctrl+S / ⌘S</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Close tab</span>
+                  <span className="text-foreground font-semibold">Middle Click</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Command Palette</span>
+                  <span className="text-foreground font-semibold">Ctrl+K / ⌘K</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : activeTab.isImage ? (
+          /* High-Performance Image Viewer */
+          <ImageViewer
+            dataUrl={activeTab.dataUrl}
+            title={activeTab.title}
+            path={activeTab.path}
+            size={activeTab.size}
+          />
+        ) : (
+          /* Monaco Editor */
+          <div ref={setEditorContainer} className="h-full w-full" />
+        )}
+      </div>
+
+      {/* Editor Status Bar Footer */}
+      {activeTab && !activeTab.isImage && (
+        <footer className="flex h-6 shrink-0 items-center justify-between border-t bg-muted/20 px-3 text-[11px] text-muted-foreground font-mono select-none">
+          <div className="flex items-center gap-3">
+            <span>
+              Ln {cursorPos.line}, Col {cursorPos.col}
+            </span>
+            {activeTab.draftContent !== undefined && (
+              <span>{activeTab.draftContent.length.toLocaleString()} characters</span>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="uppercase text-primary font-semibold text-[10px] bg-primary/10 px-1.5 py-0.2 rounded border border-primary/20">
+              {activeTab.language || "plaintext"}
+            </span>
+            <span>UTF-8</span>
+          </div>
+        </footer>
+      )}
+
+      {/* Tab Context Menu */}
+      {tabContextMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            left: Math.min(tabContextMenu.x, window.innerWidth - 180),
+            top: Math.min(tabContextMenu.y, window.innerHeight - 180),
+          }}
+          className="fixed z-50 min-w-[160px] rounded-md border bg-popover p-1 shadow-lg text-xs"
+        >
+          <button
+            onClick={() => {
+              closeTab(tabContextMenu.path);
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+          >
+            <X className="size-3.5" />
+            <span>{t("editor.closeTab", "Close Tab")}</span>
+          </button>
+          <button
+            onClick={() => {
+              closeOtherTabs(tabContextMenu.path);
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+          >
+            <span>{t("editor.closeOtherTabs", "Close Other Tabs")}</span>
+          </button>
+          <button
+            onClick={() => {
+              closeAllTabs();
+              setTabContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer text-destructive"
+          >
+            <span>{t("editor.closeAllTabs", "Close All Tabs")}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

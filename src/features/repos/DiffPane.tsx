@@ -22,6 +22,7 @@ import {
   Space,
   ImageIcon,
   X,
+  FileCode2,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { cn, formatBytes } from "@/lib/utils";
@@ -124,6 +125,7 @@ interface Props {
   /** Callback to clear historical commit diff context and return to working tree. */
   onClearCommitContext?: () => void;
   isRepoReady?: boolean;
+  onEditFile?: (path: string) => void;
 }
 
 export function DiffPane({
@@ -135,6 +137,7 @@ export function DiffPane({
   commitContext = null,
   onClearCommitContext,
   isRepoReady = false,
+  onEditFile,
 }: Props) {
   const { t } = useTranslation();
   const themeMode = useThemeStore((s) => s.mode);
@@ -603,7 +606,7 @@ export function DiffPane({
         }
       }
     },
-    [isSideBySide, ignoreWhitespace, wordWrap, isDark, updateModels],
+    [updateModels],
   );
 
   // Update Options & Theme dynamically
@@ -918,6 +921,18 @@ export function DiffPane({
             </span>
           )}
 
+          {/* Edit File in Code Editor Button */}
+          {onEditFile && activeFileDiff && (
+            <button
+              onClick={() => onEditFile(activeFileDiff.path)}
+              className="inline-flex items-center gap-1 rounded bg-muted/60 hover:bg-accent px-2 py-1 text-[11px] font-medium text-foreground transition-colors cursor-pointer border border-border/60 ml-0.5"
+              title={t("editor.editFile", "Edit File in Code Editor")}
+            >
+              <FileCode2 className="size-3.5 text-primary" />
+              <span className="hidden lg:inline">{t("editor.editFile", "Edit File")}</span>
+            </button>
+          )}
+
           {/* Stage / Unstage Quick Action (Only for working tree diffs) */}
           {!commitContext && (
             <button
@@ -1222,10 +1237,14 @@ function ImageDiffViewer({
                   alt="Original"
                   onLoad={(e) => {
                     const img = e.currentTarget;
-                    setOrigDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setOrigDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    } else if (img.clientWidth > 0 && img.clientHeight > 0) {
+                      setOrigDim({ w: Math.round(img.clientWidth), h: Math.round(img.clientHeight) });
+                    }
                   }}
                   style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                  className="max-h-[60vh] max-w-full object-contain transition-transform duration-150"
+                  className="max-h-[60vh] max-w-full min-w-[48px] min-h-[48px] object-contain transition-transform duration-150"
                 />
               </div>
             </div>
@@ -1246,10 +1265,14 @@ function ImageDiffViewer({
                   alt="Modified"
                   onLoad={(e) => {
                     const img = e.currentTarget;
-                    setModDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setModDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    } else if (img.clientWidth > 0 && img.clientHeight > 0) {
+                      setModDim({ w: Math.round(img.clientWidth), h: Math.round(img.clientHeight) });
+                    }
                   }}
                   style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                  className="max-h-[60vh] max-w-full object-contain transition-transform duration-150"
+                  className="max-h-[60vh] max-w-full min-w-[48px] min-h-[48px] object-contain transition-transform duration-150"
                 />
               </div>
             </div>
@@ -1265,7 +1288,7 @@ function ImageDiffViewer({
                 src={modifiedDataUrl!}
                 alt="Modified"
                 style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                className="max-h-[70vh] max-w-full object-contain"
+                className="max-h-[70vh] max-w-full min-w-[48px] min-h-[48px] object-contain"
               />
               {/* Original (Clipped Overlay Layer) */}
               <div
@@ -1276,7 +1299,7 @@ function ImageDiffViewer({
                   src={originalDataUrl!}
                   alt="Original"
                   style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                  className="max-h-[70vh] max-w-full object-contain"
+                  className="max-h-[70vh] max-w-full min-w-[48px] min-h-[48px] object-contain"
                 />
               </div>
               {/* Vertical Swipe Divider Line */}
@@ -1302,7 +1325,7 @@ function ImageDiffViewer({
                 src={originalDataUrl!}
                 alt="Original"
                 style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                className="max-h-[70vh] max-w-full object-contain"
+                className="max-h-[70vh] max-w-full min-w-[48px] min-h-[48px] object-contain"
               />
               {/* Overlay modified image with opacity */}
               <div className="absolute inset-0 flex items-center justify-center">
@@ -1314,7 +1337,7 @@ function ImageDiffViewer({
                     transformOrigin: "center center",
                     opacity: onionOpacity / 100,
                   }}
-                  className="max-h-[70vh] max-w-full object-contain"
+                  className="max-h-[70vh] max-w-full min-w-[48px] min-h-[48px] object-contain"
                 />
               </div>
             </div>
@@ -1336,11 +1359,22 @@ function ImageDiffViewer({
                 alt="Preview"
                 onLoad={(e) => {
                   const img = e.currentTarget;
-                  if (modifiedDataUrl) setModDim({ w: img.naturalWidth, h: img.naturalHeight });
-                  else setOrigDim({ w: img.naturalWidth, h: img.naturalHeight });
+                  if (modifiedDataUrl) {
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setModDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    } else if (img.clientWidth > 0 && img.clientHeight > 0) {
+                      setModDim({ w: Math.round(img.clientWidth), h: Math.round(img.clientHeight) });
+                    }
+                  } else {
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setOrigDim({ w: img.naturalWidth, h: img.naturalHeight });
+                    } else if (img.clientWidth > 0 && img.clientHeight > 0) {
+                      setOrigDim({ w: Math.round(img.clientWidth), h: Math.round(img.clientHeight) });
+                    }
+                  }
                 }}
                 style={{ transform: `scale(${zoom / 100})`, transformOrigin: "center center" }}
-                className="max-h-[70vh] max-w-full object-contain transition-transform duration-150"
+                className="max-h-[70vh] max-w-full min-w-[48px] min-h-[48px] object-contain transition-transform duration-150"
               />
             </div>
             <div className="mt-3 flex items-center gap-3 text-xs font-mono text-muted-foreground bg-muted/40 px-3 py-1 rounded border border-border/40">

@@ -813,3 +813,31 @@ export const backup = {
     }),
 };
 
+export interface ProjectFileEntry {
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export const editor = {
+  scanProjectTree: (repoPath: string) =>
+    tauriInvoke<ProjectFileEntry[]>("scan_project_tree", { repoPath }),
+  readDirectory: (repoPath: string, relativePath?: string | null) =>
+    tauriInvoke<ProjectFileEntry[]>("read_project_directory", {
+      repoPath,
+      relativePath: relativePath ?? null,
+    }),
+  saveFile: (repoPath: string, path: string, content: string) =>
+    tauriInvoke<void>("save_file_content", {
+      input: { repo_path: repoPath, path, content },
+    }),
+  createPath: (repoPath: string, path: string, isDir: boolean) =>
+    tauriInvoke<void>("create_file_or_dir", {
+      input: { repo_path: repoPath, path, is_dir: isDir },
+    }),
+  renamePath: (repoPath: string, oldPath: string, newPath: string) =>
+    tauriInvoke<void>("rename_project_path", {
+      input: { repo_path: repoPath, old_path: oldPath, new_path: newPath },
+    }),
+};
+

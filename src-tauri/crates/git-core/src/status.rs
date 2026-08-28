@@ -216,10 +216,10 @@ pub fn scan_uninitialized_directory(
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
-        .filter_entry(|entry| {
-            // Never traverse into .git directory internals
-            entry.file_name() != ".git"
-        })
+        // .filter_entry(|entry| {
+        //     // Never traverse into .git directory internals
+        //     entry.file_name() != ".git"
+        // })
         .build_parallel();
 
     walker.run(|| {
@@ -262,6 +262,203 @@ pub fn scan_uninitialized_directory(
         unstaged_count: 0,
         untracked_count,
     })
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectFileEntry {
+    pub path: String,
+    pub is_dir: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub size: u64,
+}
+
+struct ProjectCollector {
+    entries: std::sync::Arc<std::sync::Mutex<Vec<ProjectFileEntry>>>,
+    local: Vec<ProjectFileEntry>,
+    root: std::path::PathBuf,
+}
+
+impl Drop for ProjectCollector {
+    fn drop(&mut self) {
+        if !self.local.is_empty() {
+            if let Ok(mut lock) = self.entries.lock() {
+                lock.append(&mut self.local);
+            }
+        }
+    }
+}
+
+/// Scan entire project tree (files and directories) respecting `.gitignore` and excluding `.git`.
+pub fn scan_project_tree(
+    root_path: impl AsRef<std::path::Path>,
+) -> GitResult<Vec<ProjectFileEntry>> {
+    let start = std::time::Instant::now();
+    let root = root_path.as_ref();
+    if !root.exists() || !root.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let entries = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(32768)));
+    let root_path_buf = root.to_path_buf();
+
+    let num_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8)
+        .min(16);
+
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(false)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .threads(num_threads)
+        // .filter_entry(|entry| {
+        //     let name = entry.file_name();
+        //     name != ".git" && name != ".hg" && name != ".svn"
+        // })
+        .build_parallel();
+
+    walker.run(|| {
+        let mut collector = ProjectCollector {
+            entries: std::sync::Arc::clone(&entries),
+            local: Vec::with_capacity(4096),
+            root: root_path_buf.clone(),
+        };
+
+        Box::new(move |result| {
+            if let Ok(entry) = result {
+                if let Some(ft) = entry.file_type() {
+                    let is_dir = ft.is_dir();
+                    if let Ok(rel) = entry.path().strip_prefix(&collector.root) {
+                        let rel_str = rel.to_string_lossy();
+                        if !rel_str.is_empty() {
+                            let path = if rel_str.contains('\\') {
+                                rel_str.replace('\\', "/")
+                            } else {
+                                rel_str.into_owned()
+                            };
+                            collector.local.push(ProjectFileEntry {
+                                path,
+                                is_dir,
+                                size: 0,
+                            });
+                        }
+                    }
+                }
+            }
+            ignore::WalkState::Continue
+        })
+    });
+
+    let mut final_entries = match std::sync::Arc::try_unwrap(entries) {
+        Ok(mutex) => mutex.into_inner().unwrap_or_default(),
+        Err(arc) => arc.lock().map(|g| g.clone()).unwrap_or_default(),
+    };
+
+    final_entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    let elapsed = start.elapsed();
+    eprintln!(
+        "[Rust:scan_project_tree] Scanned {} items in {:.2?} for {:?}",
+        final_entries.len(),
+        elapsed,
+        root
+    );
+    Ok(final_entries)
+}
+
+/// Reads a single directory level (lazy load for VS Code / IntelliJ style Explorer).
+///
+/// - `root_path`: absolute path to the repository root.
+/// - `relative_path`: relative path inside the repository (empty string or None for root).
+///
+/// Respects `.gitignore` and skips `.git`.
+pub fn read_project_directory(
+    root_path: impl AsRef<std::path::Path>,
+    relative_path: Option<&str>,
+) -> GitResult<Vec<ProjectFileEntry>> {
+    let start = std::time::Instant::now();
+    let root = root_path.as_ref();
+    if !root.exists() || !root.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let target_dir = match relative_path {
+        Some(rel) if !rel.trim().is_empty() => {
+            let clean = rel.trim().replace('\\', "/");
+            let clean = clean.trim_start_matches('/');
+            root.join(clean)
+        }
+        _ => root.to_path_buf(),
+    };
+
+    if !target_dir.exists() || !target_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut walker = ignore::WalkBuilder::new(&target_dir);
+    walker
+        .max_depth(Some(1))
+        .hidden(false)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        // .filter_entry(|entry| {
+        //     let name = entry.file_name();
+        //     name != ".git" && name != ".hg" && name != ".svn"
+        // })
+        ;
+
+    let mut entries = Vec::with_capacity(64);
+    for entry in walker.build().flatten() {
+        if entry.path() == target_dir {
+            continue;
+        }
+        if let Some(ft) = entry.file_type() {
+            let is_dir = ft.is_dir();
+            if let Ok(rel) = entry.path().strip_prefix(root) {
+                let rel_str = rel.to_string_lossy();
+                if !rel_str.is_empty() {
+                    let path = if rel_str.contains('\\') {
+                        rel_str.replace('\\', "/")
+                    } else {
+                        rel_str.into_owned()
+                    };
+                    entries.push(ProjectFileEntry {
+                        path,
+                        is_dir,
+                        size: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    entries.sort_unstable_by(|a, b| {
+        if a.is_dir != b.is_dir {
+            if a.is_dir {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            }
+        } else {
+            a.path.cmp(&b.path)
+        }
+    });
+
+    let elapsed = start.elapsed();
+    eprintln!(
+        "[Rust:read_project_directory] Read {} items in {:.2?} for {:?}",
+        entries.len(),
+        elapsed,
+        target_dir
+    );
+    Ok(entries)
 }
 
 #[cfg(test)]
