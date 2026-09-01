@@ -44,6 +44,7 @@ pub use status::{
 
 /// Create a std::process::Command with CREATE_NO_WINDOW on Windows OS so background operations never pop up console windows.
 pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
     #[cfg(target_os = "windows")]
     {
