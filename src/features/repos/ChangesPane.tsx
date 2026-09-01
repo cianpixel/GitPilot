@@ -396,17 +396,21 @@ export function ChangesPane({
     }
   }
 
-  async function refresh() {
+  async function refresh(options?: { silent?: boolean }) {
     if (!repo) return;
     setLoading(true);
-    // const minDelay = new Promise((resolve) => setTimeout(resolve, 400));
     try {
-      const [s] = await Promise.all([
-        ipc.repos.scanStatus(repo.path),
-        // minDelay,
-      ]);
+      const s = await ipc.repos.scanStatus(repo.path);
       setStatus(s);
-      notify.success(t("toast.refreshed", "Refreshed"));
+      setSelectedFile((prev) => {
+        if (prev && !s.entries.some((e) => e.path === prev)) {
+          return null;
+        }
+        return prev;
+      });
+      if (!options?.silent) {
+        notify.success(t("toast.refreshed", "Refreshed"));
+      }
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -414,13 +418,27 @@ export function ChangesPane({
     }
   }
 
+  const prevRepoPathRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (!repo) return;
-    setStatus(null);
-    setChecked(new Set());
-    setSelectedFile(null);
+    if (!repo) {
+      setStatus(null);
+      setChecked(new Set());
+      setSelectedFile(null);
+      return;
+    }
+
+    const isRepoSwitch = prevRepoPathRef.current !== repo.path;
+    prevRepoPathRef.current = repo.path;
+
+    if (isRepoSwitch) {
+      setStatus(null);
+      setChecked(new Set());
+      setSelectedFile(null);
+      setLoading(true);
+    }
+
     let cancelled = false;
-    setLoading(true);
     ipc.repos
       .isRepo(repo.path)
       .then(async (isRepo) => {
@@ -430,6 +448,12 @@ export function ChangesPane({
         const s = await ipc.repos.scanStatus(repo.path);
         if (!cancelled) {
           setStatus(s);
+          setSelectedFile((prev) => {
+            if (prev && !s.entries.some((e) => e.path === prev)) {
+              return null;
+            }
+            return prev;
+          });
         }
       })
       .catch((e) => {
@@ -437,12 +461,18 @@ export function ChangesPane({
           notify.error(notify.humanize(notify.fromError(e)));
           setIsGitRepo(false);
           onGitRepoStatusChange?.(false);
-          setStatus(null);
-          setChecked(new Set());
-          setSelectedFile(null);
+          if (isRepoSwitch) {
+            setStatus(null);
+            setChecked(new Set());
+            setSelectedFile(null);
+          }
         }
       })
-      .finally(() => !cancelled && setLoading(false));
+      .finally(() => {
+        if (!cancelled && isRepoSwitch) {
+          setLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -604,12 +634,20 @@ export function ChangesPane({
     setBusyPaths(new Set(paths));
     try {
       await ipc.repos.discardChanges(repo.path, paths, isStaged);
+      const singleFileName =
+        paths.length === 1
+          ? (paths[0].split("/").pop() ?? paths[0])
+          : null;
       notify.success(
-        t("changes.discardSuccess", "Discarded changes in {{count}} file(s)", {
-          count: paths.length,
-        }),
+        singleFileName
+          ? t("changes.discardSingleSuccess", "Discarded changes in {{name}}", {
+              name: singleFileName,
+            })
+          : t("changes.discardSuccess", "Discarded changes in {{count}} file(s)", {
+              count: paths.length,
+            }),
       );
-      await refresh();
+      await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -630,12 +668,23 @@ export function ChangesPane({
     setBusyPaths(new Set(paths));
     try {
       await ipc.repos.deleteFiles(repo.path, paths);
+      const singleFileName =
+        paths.length === 1
+          ? (paths[0].split("/").pop() ?? paths[0])
+          : null;
       notify.success(
-        t("changes.deleteSuccess", "Deleted {{count}} file(s)", {
-          count: paths.length,
-        }),
+        singleFileName
+          ? t("changes.deleteSingleSuccess", "Moved {{name}} to Trash", {
+              name: singleFileName,
+            })
+          : t("changes.deleteSuccess", "Moved {{count}} file(s) to Trash", {
+              count: paths.length,
+            }),
       );
-      await refresh();
+      if (selectedFile && paths.includes(selectedFile)) {
+        setSelectedFile(null);
+      }
+      await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -653,7 +702,7 @@ export function ChangesPane({
           pattern,
         }),
       );
-      await refresh();
+      await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -964,7 +1013,7 @@ export function ChangesPane({
             </div>
           </div>
           <button
-            onClick={refresh}
+            onClick={() => void refresh()}
             disabled={loading}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
             title={t("actions.refresh", "Refresh")}
@@ -2688,7 +2737,7 @@ function ContextMenu({
 
       <div className="my-1 border-t border-border/60" />
 
-      {/* Delete permanently */}
+      {/* Move to Trash */}
       <button
         type="button"
         onClick={() => {
@@ -2698,7 +2747,7 @@ function ContextMenu({
         className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
       >
         <Trash2 className="size-3.5 text-red-500" />
-        <span>{t("changes.deleteFile", "Delete File...")}</span>
+        <span>{t("changes.deleteFile", "Move to Trash...")}</span>
       </button>
     </div>
   );
@@ -2813,12 +2862,12 @@ function DeleteConfirmDialog({
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="text-base font-semibold text-foreground">
-              {t("changes.deleteTitle", "Delete Files Permanently")}
+              {t("changes.deleteTitle", "Move to Trash")}
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
               {t(
                 "changes.deleteConfirmText",
-                "Are you sure you want to delete {{count}} file(s) permanently from disk?",
+                "Are you sure you want to move {{count}} file(s) to the Trash?",
                 { count: paths.length },
               )}
             </p>
@@ -2848,7 +2897,7 @@ function DeleteConfirmDialog({
             onClick={onConfirm}
             className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:bg-destructive/90 transition-colors shadow-xs"
           >
-            {t("common.delete", "Delete")}
+            {t("common.delete", "Move to Trash")}
           </button>
         </div>
       </div>

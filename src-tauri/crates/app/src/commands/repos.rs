@@ -263,8 +263,36 @@ pub struct DeleteFilesInput {
 
 #[tauri::command]
 pub async fn delete_files(input: DeleteFilesInput) -> CommandResult<()> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::ops::delete_files(&handle, &input.paths)?;
+    let base = if let Ok(handle) = gc::RepoHandle::open(&input.repo_path) {
+        handle
+            .with(|r| Ok(r.workdir().map(|p| p.to_path_buf())))
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| std::path::PathBuf::from(&input.repo_path))
+    } else {
+        std::path::PathBuf::from(&input.repo_path)
+    };
+
+    for p in &input.paths {
+        let clean_path = p.trim().replace('\\', "/");
+        let clean_path = clean_path.trim_start_matches('/');
+        let p_buf = std::path::PathBuf::from(clean_path);
+        let full = if p_buf.is_absolute() {
+            p_buf
+        } else {
+            base.join(clean_path)
+        };
+
+        if full.exists() {
+            if trash::delete(&full).is_err() {
+                if full.is_dir() {
+                    let _ = std::fs::remove_dir_all(&full);
+                } else {
+                    let _ = std::fs::remove_file(&full);
+                }
+            }
+        }
+    }
     Ok(())
 }
 

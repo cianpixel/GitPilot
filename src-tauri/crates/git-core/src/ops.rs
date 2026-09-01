@@ -415,15 +415,31 @@ pub fn ignore_path(repo: &RepoHandle, pattern: &str) -> GitResult<()> {
     Ok(())
 }
 
-/// Delete files or folders from the working tree
+/// Delete files or folders from the working tree (moves to Trash / Recycle Bin if possible)
 pub fn delete_files(repo: &RepoHandle, paths: &[String]) -> GitResult<()> {
-    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
-        for p in paths {
-            let full = workdir.join(p);
-            if full.is_dir() {
-                let _ = std::fs::remove_dir_all(&full);
-            } else if full.exists() {
-                let _ = std::fs::remove_file(&full);
+    let base = repo
+        .with(|r| Ok(r.workdir().map(|p| p.to_path_buf())))
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| repo.path().to_path_buf());
+
+    for p in paths {
+        let clean_path = p.trim().replace('\\', "/");
+        let clean_path = clean_path.trim_start_matches('/');
+        let p_buf = std::path::PathBuf::from(clean_path);
+        let full = if p_buf.is_absolute() {
+            p_buf
+        } else {
+            base.join(clean_path)
+        };
+
+        if full.exists() {
+            if trash::delete(&full).is_err() {
+                if full.is_dir() {
+                    let _ = std::fs::remove_dir_all(&full);
+                } else {
+                    let _ = std::fs::remove_file(&full);
+                }
             }
         }
     }

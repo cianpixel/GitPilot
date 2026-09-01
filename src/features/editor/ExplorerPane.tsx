@@ -358,14 +358,14 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   async function handleDelete(node: TreeNode) {
     const ok = await confirmAction({
       title: node.isDir
-        ? t("editor.deleteFolderTitle", "Delete Folder")
-        : t("editor.deleteFileTitle", "Delete File"),
+        ? t("editor.deleteFolderTitle", "Move Folder to Trash")
+        : t("editor.deleteFileTitle", "Move File to Trash"),
       description: t(
         "editor.deleteConfirm",
-        'Are you sure you want to delete "{{name}}"? This permanently removes it from disk.',
+        'Are you sure you want to move "{{name}}" to Trash?',
         { name: node.name },
       ),
-      confirmText: t("common.delete", "Delete"),
+      confirmText: t("common.delete", "Move to Trash"),
       variant: "danger",
     });
     if (!ok || !repoPath) return;
