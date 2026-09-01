@@ -244,7 +244,21 @@ export const repos = {
   /** Persist which account is preferred for a specific repo. */
   setPreferredAccount: (repoId: string, accountId: string | null) =>
     tauriInvoke<void>("set_repo_preferred_account", { repoId, accountId }),
+  watchRepo: (repoPath: string) =>
+    tauriInvoke<void>("watch_repo", { repoPath }),
+  unwatchRepo: (repoPath?: string | null) =>
+    tauriInvoke<void>("unwatch_repo", { repoPath: repoPath ?? null }),
 };
+
+export interface RepoFsChangeEvent {
+  repo_path: string;
+}
+
+export async function onRepoFsChange(
+  handler: (event: RepoFsChangeEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<RepoFsChangeEvent>("repo://fs-change", (e) => handler(e.payload));
+}
 
 export interface BranchInfo {
   name: string | null;

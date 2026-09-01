@@ -1087,3 +1087,46 @@ pub async fn read_project_directory(
         relative_path.as_deref(),
     )?)
 }
+
+#[tauri::command]
+pub async fn watch_repo(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::state::AppState>,
+    repo_path: String,
+) -> CommandResult<()> {
+    let mut watcher_guard = state.watcher.lock().unwrap();
+    if let Some(ref current) = *watcher_guard {
+        if current.repo_path() == repo_path {
+            return Ok(());
+        }
+    }
+
+    match crate::watcher::RepoWatcher::start(app, repo_path.clone()) {
+        Ok(w) => {
+            *watcher_guard = Some(w);
+        }
+        Err(e) => {
+            tracing::warn!(target: "watcher", "Failed to start watcher on {}: {:#}", repo_path, e);
+            *watcher_guard = None;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn unwatch_repo(
+    state: tauri::State<'_, crate::state::AppState>,
+    repo_path: Option<String>,
+) -> CommandResult<()> {
+    let mut watcher_guard = state.watcher.lock().unwrap();
+    if let Some(target) = repo_path {
+        if let Some(ref current) = *watcher_guard {
+            if current.repo_path() == target {
+                *watcher_guard = None;
+            }
+        }
+    } else {
+        *watcher_guard = None;
+    }
+    Ok(())
+}

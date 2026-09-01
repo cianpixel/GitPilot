@@ -232,6 +232,44 @@ export default function App() {
 
   const activeRepo = repos.find((r) => r.id === activeRepoId);
 
+  // Native file system watcher on active repository
+  useEffect(() => {
+    if (activeRepo?.path) {
+      void ipc.repos.watchRepo(activeRepo.path);
+    } else {
+      void ipc.repos.unwatchRepo();
+    }
+  }, [activeRepo?.path]);
+
+  // Listen for native file system changes (debounced)
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    ipc.onRepoFsChange((event) => {
+      if (activeRepo?.path && event.repo_path === activeRepo.path) {
+        setRefreshKey((k) => k + 1);
+      }
+    }).then((u) => {
+      unlisten = u;
+    });
+
+    return () => {
+      unlisten?.();
+    };
+  }, [activeRepo?.path]);
+
+  // Window Focus Sync: when returning to GitPilot, auto-refresh to capture external changes
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      if (activeRepo?.path) {
+        setRefreshKey((k) => k + 1);
+      }
+    };
+    window.addEventListener("focus", handleWindowFocus);
+    return () => {
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [activeRepo?.path]);
+
   // Reset per-repo derived state whenever the active repo changes. The
   // `probedRepoId` reset is what flips `isRepoReady` to false on the
   // very first render after a switch — preventing the toolbar/diff/

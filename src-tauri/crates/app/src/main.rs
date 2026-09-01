@@ -12,6 +12,7 @@
 
 mod commands;
 mod state;
+mod watcher;
 
 use state::AppState;
 use tauri::Manager;
@@ -107,6 +108,8 @@ fn main() {
             commands::repos::rename_project_path,
             commands::repos::scan_project_tree,
             commands::repos::read_project_directory,
+            commands::repos::watch_repo,
+            commands::repos::unwatch_repo,
             commands::history::git_show,
             commands::history::git_checkout_file,
             commands::history::git_cherry_pick,

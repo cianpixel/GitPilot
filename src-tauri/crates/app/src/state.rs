@@ -50,6 +50,7 @@ pub fn keyring_for_id(provider_id: &str) -> &'static str {
 pub struct AppState {
     pub db: Db,
     pub ai: RwLock<AiConfig>,
+    pub watcher: std::sync::Mutex<Option<crate::watcher::RepoWatcher>>,
 }
 
 pub struct AiConfig {
@@ -185,6 +186,7 @@ impl AppState {
         Ok(Self {
             db,
             ai: RwLock::new(ai),
+            watcher: std::sync::Mutex::new(None),
         })
     }
 
