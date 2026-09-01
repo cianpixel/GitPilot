@@ -425,6 +425,7 @@ export function ChangesPane({
       setStatus(null);
       setChecked(new Set());
       setSelectedFile(null);
+      setLoading(false);
       return;
     }
 
@@ -469,7 +470,7 @@ export function ChangesPane({
         }
       })
       .finally(() => {
-        if (!cancelled && isRepoSwitch) {
+        if (!cancelled) {
           setLoading(false);
         }
       });

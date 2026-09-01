@@ -257,15 +257,34 @@ export default function App() {
     };
   }, [activeRepo?.path]);
 
-  // Window Focus Sync: when returning to GitPilot, auto-refresh to capture external changes
+  // Window Focus Sync: when returning to GitPilot after working in another app,
+  // auto-refresh to capture external changes (with blur duration threshold & throttle).
   useEffect(() => {
+    let lastBlurTime = 0;
+    let lastFocusRefreshTime = 0;
+
+    const handleBlur = () => {
+      lastBlurTime = Date.now();
+    };
+
     const handleWindowFocus = () => {
-      if (activeRepo?.path) {
+      const now = Date.now();
+      const blurredDuration = lastBlurTime > 0 ? now - lastBlurTime : 0;
+      const timeSinceLastRefresh = now - lastFocusRefreshTime;
+
+      // Only trigger if:
+      // 1. The window was actually in the background for > 1.5 seconds (not just dragging/clicking the window frame)
+      // 2. We haven't refreshed via focus within the last 3 seconds
+      if (blurredDuration > 1500 && timeSinceLastRefresh > 3000 && activeRepo?.path) {
+        lastFocusRefreshTime = now;
         setRefreshKey((k) => k + 1);
       }
     };
+
+    window.addEventListener("blur", handleBlur);
     window.addEventListener("focus", handleWindowFocus);
     return () => {
+      window.removeEventListener("blur", handleBlur);
       window.removeEventListener("focus", handleWindowFocus);
     };
   }, [activeRepo?.path]);

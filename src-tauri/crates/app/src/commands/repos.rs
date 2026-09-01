@@ -283,13 +283,11 @@ pub async fn delete_files(input: DeleteFilesInput) -> CommandResult<()> {
             base.join(clean_path)
         };
 
-        if full.exists() {
-            if trash::delete(&full).is_err() {
-                if full.is_dir() {
-                    let _ = std::fs::remove_dir_all(&full);
-                } else {
-                    let _ = std::fs::remove_file(&full);
-                }
+        if full.exists() && trash::delete(&full).is_err() {
+            if full.is_dir() {
+                let _ = std::fs::remove_dir_all(&full);
+            } else {
+                let _ = std::fs::remove_file(&full);
             }
         }
     }

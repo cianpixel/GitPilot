@@ -1,5 +1,5 @@
-use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
 use notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_mini::{new_debouncer, DebouncedEvent, Debouncer};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
