@@ -15,9 +15,18 @@ export interface EditorTab {
 
 export type WorkspaceViewMode = "changes" | "explorer";
 
+interface RepoEditorState {
+  openTabs: EditorTab[];
+  activeTabPath: string | null;
+  expandedFolders: Record<string, boolean>;
+}
+
 interface EditorState {
   viewMode: WorkspaceViewMode;
   setViewMode: (mode: WorkspaceViewMode) => void;
+
+  currentRepoPath: string | null;
+  tabsByRepo: Record<string, RepoEditorState>;
 
   openTabs: EditorTab[];
   activeTabPath: string | null;
@@ -27,6 +36,9 @@ interface EditorState {
   toggleFolder: (folderPath: string) => void;
   setFolderExpanded: (folderPath: string, expanded: boolean) => void;
   collapseAllFolders: () => void;
+
+  // Repository switching
+  setRepoPath: (repoPath: string | null) => void;
 
   // Tab management actions
   openFile: (
@@ -58,6 +70,11 @@ interface EditorState {
 function getFileName(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
+}
+
+function normalizeRepoKey(path: string | null | undefined): string {
+  if (!path) return "";
+  return path.replace(/\\/g, "/").toLowerCase();
 }
 
 export function detectLanguage(path: string): string {
@@ -112,27 +129,94 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   viewMode: "changes",
   setViewMode: (mode) => set({ viewMode: mode }),
 
+  currentRepoPath: null,
+  tabsByRepo: {},
+
   openTabs: [],
   activeTabPath: null,
   expandedFolders: {},
 
+  setRepoPath: (repoPath) => {
+    set((state) => {
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const nextKey = normalizeRepoKey(repoPath);
+      if (curKey === nextKey && state.currentRepoPath !== null) {
+        return state;
+      }
+
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      const nextRepoState =
+        nextKey && tabsByRepo[nextKey]
+          ? tabsByRepo[nextKey]
+          : { openTabs: [], activeTabPath: null, expandedFolders: {} };
+
+      return {
+        currentRepoPath: repoPath,
+        tabsByRepo,
+        openTabs: nextRepoState.openTabs,
+        activeTabPath: nextRepoState.activeTabPath,
+        expandedFolders: nextRepoState.expandedFolders,
+      };
+    });
+  },
+
   toggleFolder: (folderPath) =>
-    set((state) => ({
-      expandedFolders: {
+    set((state) => {
+      const expandedFolders = {
         ...state.expandedFolders,
         [folderPath]: !state.expandedFolders[folderPath],
-      },
-    })),
+      };
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders,
+        };
+      }
+      return { expandedFolders, tabsByRepo };
+    }),
 
   setFolderExpanded: (folderPath, expanded) =>
-    set((state) => ({
-      expandedFolders: {
+    set((state) => {
+      const expandedFolders = {
         ...state.expandedFolders,
         [folderPath]: expanded,
-      },
-    })),
+      };
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders,
+        };
+      }
+      return { expandedFolders, tabsByRepo };
+    }),
 
-  collapseAllFolders: () => set({ expandedFolders: {} }),
+  collapseAllFolders: () =>
+    set((state) => {
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: {},
+        };
+      }
+      return { expandedFolders: {}, tabsByRepo };
+    }),
 
   openFile: (
     path,
@@ -144,10 +228,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   ) => {
     const state = get();
     const cleanPath = path.replace(/\\/g, "/");
-    const existing = state.openTabs.find((t) => t.path.replace(/\\/g, "/") === cleanPath);
+    const existing = state.openTabs.find(
+      (t) => t.path.replace(/\\/g, "/") === cleanPath,
+    );
     const lang = detectLanguage(path);
     const isImg = isImage || isImagePath(path);
 
+    let nextTabs: EditorTab[];
     if (existing) {
       const updates: Partial<EditorTab> = {};
       if (dataUrl && !existing.dataUrl) updates.dataUrl = dataUrl;
@@ -156,17 +243,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         updates.originalContent = initialContent;
         updates.draftContent = initialContent;
       }
-      if (Object.keys(updates).length > 0) {
-        set({
-          openTabs: state.openTabs.map((t) =>
-            t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
-          ),
-          activeTabPath: path,
-          viewMode: "explorer",
-        });
-      } else {
-        set({ activeTabPath: path, viewMode: "explorer" });
-      }
+      nextTabs = state.openTabs.map((t) =>
+        t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+      );
     } else {
       const newTab: EditorTab = {
         path,
@@ -180,23 +259,41 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         dataUrl,
         size,
       };
-      set({
-        openTabs: [...state.openTabs, newTab],
-        activeTabPath: path,
-        viewMode: "explorer",
-      });
+      nextTabs = [...state.openTabs, newTab];
     }
+
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey) {
+      tabsByRepo[curKey] = {
+        openTabs: nextTabs,
+        activeTabPath: path,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+
+    set({
+      openTabs: nextTabs,
+      activeTabPath: path,
+      viewMode: "explorer",
+      tabsByRepo,
+    });
   },
 
   closeTab: (path) => {
     const state = get();
-    const tabIndex = state.openTabs.findIndex((t) => t.path === path);
+    const cleanPath = path.replace(/\\/g, "/");
+    const tabIndex = state.openTabs.findIndex(
+      (t) => t.path.replace(/\\/g, "/") === cleanPath,
+    );
     if (tabIndex === -1) return;
 
-    const remaining = state.openTabs.filter((t) => t.path !== path);
+    const remaining = state.openTabs.filter(
+      (t) => t.path.replace(/\\/g, "/") !== cleanPath,
+    );
     let nextActive = state.activeTabPath;
 
-    if (state.activeTabPath === path) {
+    if (state.activeTabPath && state.activeTabPath.replace(/\\/g, "/") === cleanPath) {
       if (remaining.length === 0) {
         nextActive = null;
       } else if (tabIndex < remaining.length) {
@@ -206,36 +303,97 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
     }
 
-    set({ openTabs: remaining, activeTabPath: nextActive });
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey) {
+      tabsByRepo[curKey] = {
+        openTabs: remaining,
+        activeTabPath: nextActive,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+
+    set({ openTabs: remaining, activeTabPath: nextActive, tabsByRepo });
   },
 
   closeOtherTabs: (path) => {
     const state = get();
-    const keepTab = state.openTabs.find((t) => t.path === path);
+    const cleanPath = path.replace(/\\/g, "/");
+    const keepTab = state.openTabs.find(
+      (t) => t.path.replace(/\\/g, "/") === cleanPath,
+    );
     if (!keepTab) return;
-    set({ openTabs: [keepTab], activeTabPath: path });
+    const nextTabs = [keepTab];
+
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey) {
+      tabsByRepo[curKey] = {
+        openTabs: nextTabs,
+        activeTabPath: path,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+
+    set({ openTabs: nextTabs, activeTabPath: path, tabsByRepo });
   },
 
-  closeAllTabs: () => set({ openTabs: [], activeTabPath: null }),
+  closeAllTabs: () => {
+    const state = get();
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey) {
+      tabsByRepo[curKey] = {
+        openTabs: [],
+        activeTabPath: null,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+    set({ openTabs: [], activeTabPath: null, tabsByRepo });
+  },
 
-  setActiveTab: (path) => set({ activeTabPath: path }),
+  setActiveTab: (path) => {
+    const state = get();
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey) {
+      tabsByRepo[curKey] = {
+        openTabs: state.openTabs,
+        activeTabPath: path,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+    set({ activeTabPath: path, tabsByRepo });
+  },
 
   updateDraft: (path, content) => {
-    set((state) => ({
-      openTabs: state.openTabs.map((tab) => {
-        if (tab.path === path) {
+    set((state) => {
+      const cleanPath = path.replace(/\\/g, "/");
+      const nextTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
           const isDirty = content !== (tab.originalContent ?? "");
           return { ...tab, draftContent: content, isDirty };
         }
         return tab;
-      }),
-    }));
+      });
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: nextTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      return { openTabs: nextTabs, tabsByRepo };
+    });
   },
 
   markSaved: (path, savedContent) => {
-    set((state) => ({
-      openTabs: state.openTabs.map((tab) => {
-        if (tab.path === path) {
+    set((state) => {
+      const cleanPath = path.replace(/\\/g, "/");
+      const nextTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
           return {
             ...tab,
             originalContent: savedContent,
@@ -244,14 +402,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           };
         }
         return tab;
-      }),
-    }));
+      });
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: nextTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      return { openTabs: nextTabs, tabsByRepo };
+    });
   },
 
   setTabContent: (path, content, isBinary = false, isImage = false, dataUrl, size) => {
-    set((state) => ({
-      openTabs: state.openTabs.map((tab) => {
-        if (tab.path === path) {
+    set((state) => {
+      const cleanPath = path.replace(/\\/g, "/");
+      const nextTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
           const isImg = isImage || isImagePath(path);
           return {
             ...tab,
@@ -264,16 +433,33 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           };
         }
         return tab;
-      }),
-    }));
+      });
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: nextTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      return { openTabs: nextTabs, tabsByRepo };
+    });
   },
 
   renameTabPath: (oldPath, newPath) => {
     set((state) => {
-      const isPrefix = (p: string) => p === oldPath || p.startsWith(oldPath + "/");
+      const cleanOld = oldPath.replace(/\\/g, "/");
+      const cleanNew = newPath.replace(/\\/g, "/");
+      const isPrefix = (p: string) => {
+        const c = p.replace(/\\/g, "/");
+        return c === cleanOld || c.startsWith(cleanOld + "/");
+      };
       const updatedTabs = state.openTabs.map((tab) => {
-        if (isPrefix(tab.path)) {
-          const replacedPath = tab.path === oldPath ? newPath : `${newPath}${tab.path.slice(oldPath.length)}`;
+        const c = tab.path.replace(/\\/g, "/");
+        if (isPrefix(c)) {
+          const replacedPath =
+            c === cleanOld ? cleanNew : `${cleanNew}${c.slice(cleanOld.length)}`;
           return {
             ...tab,
             path: replacedPath,
@@ -285,17 +471,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       const nextActive =
         state.activeTabPath && isPrefix(state.activeTabPath)
-          ? state.activeTabPath === oldPath
-            ? newPath
-            : `${newPath}${state.activeTabPath.slice(oldPath.length)}`
+          ? state.activeTabPath.replace(/\\/g, "/") === cleanOld
+            ? cleanNew
+            : `${cleanNew}${state.activeTabPath.replace(/\\/g, "/").slice(cleanOld.length)}`
           : state.activeTabPath;
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: updatedTabs,
+          activeTabPath: nextActive,
+          expandedFolders: state.expandedFolders,
+        };
+      }
 
       return {
         openTabs: updatedTabs,
         activeTabPath: nextActive,
+        tabsByRepo,
       };
     });
   },
 
-  resetAll: () => set({ openTabs: [], activeTabPath: null, expandedFolders: {} }),
+  resetAll: () =>
+    set({
+      currentRepoPath: null,
+      tabsByRepo: {},
+      openTabs: [],
+      activeTabPath: null,
+      expandedFolders: {},
+    }),
 }));

@@ -105,10 +105,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     collapseAllFolders,
   } = useEditorStore();
 
+  const inFlightDirsRef = useRef<Set<string>>(new Set());
+
   // Load a single folder on demand (< 1ms)
   const loadDirectory = useCallback(
     async (dirPath: string) => {
       if (!repoPath) return;
+      if (inFlightDirsRef.current.has(dirPath)) return;
+      inFlightDirsRef.current.add(dirPath);
+
       const isRoot = !dirPath;
       if (isRoot) setRootLoading(true);
       setLoadingDirs((prev) => ({ ...prev, [dirPath]: true }));
@@ -133,6 +138,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         console.error(`[ExplorerPane] Failed to load dir "${dirPath}":`, e);
         notify.error(notify.humanize(notify.fromError(e)));
       } finally {
+        inFlightDirsRef.current.delete(dirPath);
         setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
         if (isRoot) setRootLoading(false);
       }
@@ -145,7 +151,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     if (repoPath) {
       void loadDirectory("");
       const currentExpanded = useEditorStore.getState().expandedFolders;
-      const openFolders = Object.keys(currentExpanded).filter((k) => currentExpanded[k]);
+      const openFolders = Object.keys(currentExpanded).filter(
+        (k) => k !== "" && currentExpanded[k],
+      );
       for (const f of openFolders) {
         void loadDirectory(f);
       }

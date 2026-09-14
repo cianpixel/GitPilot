@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   repoPath: string;
+  refreshKey?: number;
   onViewDiff?: (path: string) => void;
   onFileSaved?: (path: string) => void;
 }
@@ -148,7 +149,7 @@ function ImageViewer({ dataUrl, title, size = 0 }: ImageViewerProps) {
   );
 }
 
-export function EditorPane({ repoPath, onViewDiff, onFileSaved }: Props) {
+export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Props) {
   const { t } = useTranslation();
   const themeMode = useThemeStore((s) => s.mode);
   const isDark =
@@ -214,31 +215,71 @@ export function EditorPane({ repoPath, onViewDiff, onFileSaved }: Props) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleSave]);
 
-  // Load content for active tab if not loaded yet
+  // Load content for active tab (initial open, repo switch, or external file change / rollback via refreshKey)
   useEffect(() => {
     if (!activeTab || !repoPath) return;
-    const needsLoad =
-      activeTab.originalContent === undefined ||
-      (activeTab.isImage && !activeTab.dataUrl);
 
-    if (needsLoad) {
-      void (async () => {
-        try {
-          const res = await ipc.repos.readFileContent(repoPath, activeTab.path);
-          setTabContent(
-            activeTab.path,
-            res.content,
-            res.is_binary,
-            isImagePath(activeTab.path),
-            res.data_url ?? undefined,
-            res.size,
-          );
-        } catch {
-          // ignore
+    const curRepo = repoPath;
+    const curPath = activeTab.path;
+    const isDirty = activeTab.isDirty;
+
+    void (async () => {
+      try {
+        const res = await ipc.repos.readFileContent(curRepo, curPath);
+        const state = useEditorStore.getState();
+        const isSameRepo =
+          (state.currentRepoPath || "").replace(/\\/g, "/").toLowerCase() ===
+          curRepo.replace(/\\/g, "/").toLowerCase();
+
+        if (isSameRepo && state.activeTabPath === curPath) {
+          if (!isDirty) {
+            setTabContent(
+              curPath,
+              res.content,
+              res.is_binary,
+              isImagePath(curPath),
+              res.data_url ?? undefined,
+              res.size,
+            );
+
+            // Sync Monaco model content if already instantiated
+            const cleanRepo = (curRepo || "").replace(/\\/g, "/").replace(/\/+$/, "");
+            const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+            const modelKey = `${cleanRepo}:::${cleanRel}`;
+            const model = modelsRef.current.get(modelKey);
+            if (model && !model.isDisposed()) {
+              if (model.getValue() !== res.content) {
+                isSettingModelRef.current = true;
+                model.setValue(res.content);
+                isSettingModelRef.current = false;
+              }
+            }
+          } else {
+            // Keep user draft intact, update original baseline
+            setTabContent(
+              curPath,
+              res.content,
+              res.is_binary,
+              isImagePath(curPath),
+              res.data_url ?? undefined,
+              res.size,
+            );
+          }
         }
-      })();
-    }
-  }, [activeTab?.path, activeTab?.originalContent, activeTab?.isImage, activeTab?.dataUrl, repoPath, setTabContent]);
+      } catch {
+        // File may be deleted externally
+      }
+    })();
+  }, [
+    activeTab?.path,
+    activeTab?.isDirty,
+    activeTab?.originalContent,
+    activeTab?.isImage,
+    activeTab?.dataUrl,
+    repoPath,
+    refreshKey,
+    setTabContent,
+  ]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -253,44 +294,58 @@ export function EditorPane({ repoPath, onViewDiff, onFileSaved }: Props) {
   updateDraftRef.current = updateDraft;
 
   // Sync Active Tab model into Monaco Editor
-  const syncActiveModel = useCallback((tab: typeof activeTab) => {
-    const editor = editorRef.current;
-    if (!editor) return;
+  const syncActiveModel = useCallback(
+    (tab: typeof activeTab) => {
+      const editor = editorRef.current;
+      if (!editor) return;
 
-    if (!tab || tab.isImage) {
-      editor.setModel(null);
-      return;
-    }
+      if (!tab || tab.isImage) {
+        editor.setModel(null);
+        return;
+      }
 
-    const path = tab.path;
-    let model = modelsRef.current.get(path);
+      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const cleanPath = tab.path.replace(/\\/g, "/").replace(/^\/+/, "");
+      const modelKey = `${cleanRepo}:::${cleanPath}`;
 
-    if (!model || model.isDisposed()) {
-      const uri = monaco.Uri.parse(`file:///${path.replace(/\\/g, "/")}`);
-      const existingUriModel = monaco.editor.getModel(uri);
-      if (existingUriModel) {
-        model = existingUriModel;
+      let model = modelsRef.current.get(modelKey);
+
+      if (!model || model.isDisposed()) {
+        const fileUriString = `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanPath}`;
+        const uri = monaco.Uri.parse(fileUriString);
+        const existingUriModel = monaco.editor.getModel(uri);
+        if (existingUriModel && !existingUriModel.isDisposed()) {
+          model = existingUriModel;
+          const currentVal = model.getValue();
+          const draftVal = tab.draftContent ?? "";
+          if (currentVal !== draftVal) {
+            isSettingModelRef.current = true;
+            model.setValue(draftVal);
+            isSettingModelRef.current = false;
+          }
+        } else {
+          const lang = tab.language || detectLanguage(tab.path);
+          model = monaco.editor.createModel(tab.draftContent ?? "", lang, uri);
+        }
+        modelsRef.current.set(modelKey, model);
       } else {
-        const lang = tab.language || detectLanguage(path);
-        model = monaco.editor.createModel(tab.draftContent ?? "", lang, uri);
+        // Sync external content if needed
+        const currentVal = model.getValue();
+        const draftVal = tab.draftContent ?? "";
+        if (currentVal !== draftVal) {
+          isSettingModelRef.current = true;
+          model.setValue(draftVal);
+          isSettingModelRef.current = false;
+        }
       }
-      modelsRef.current.set(path, model);
-    } else {
-      // Sync external content if needed
-      const currentVal = model.getValue();
-      const draftVal = tab.draftContent ?? "";
-      if (currentVal !== draftVal) {
-        isSettingModelRef.current = true;
-        model.setValue(draftVal);
-        isSettingModelRef.current = false;
-      }
-    }
 
-    isSettingModelRef.current = true;
-    editor.setModel(model);
-    isSettingModelRef.current = false;
-    editor.focus();
-  }, []);
+      isSettingModelRef.current = true;
+      editor.setModel(model);
+      isSettingModelRef.current = false;
+      editor.focus();
+    },
+    [repoPath],
+  );
 
   // Instantiate or attach Monaco Editor (Stable container mount)
   const setEditorContainer = useCallback(
@@ -374,16 +429,23 @@ export function EditorPane({ repoPath, onViewDiff, onFileSaved }: Props) {
     syncActiveModel(activeTab);
   }, [activeTab, syncActiveModel]);
 
-  // Clean up closed tab models
+  // Clean up closed tab models for the current repo
   useEffect(() => {
-    const openPaths = new Set(openTabs.map((t) => t.path));
-    modelsRef.current.forEach((model, path) => {
-      if (!openPaths.has(path)) {
-        model.dispose();
-        modelsRef.current.delete(path);
+    const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const openKeys = new Set(
+      openTabs.map(
+        (t) => `${cleanRepo}:::${t.path.replace(/\\/g, "/").replace(/^\/+/, "")}`,
+      ),
+    );
+    modelsRef.current.forEach((model, key) => {
+      if (key.startsWith(`${cleanRepo}:::`)) {
+        if (!openKeys.has(key)) {
+          model.dispose();
+          modelsRef.current.delete(key);
+        }
       }
     });
-  }, [openTabs]);
+  }, [openTabs, repoPath]);
 
   // Tab Context Menu click outside
   useEffect(() => {

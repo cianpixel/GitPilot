@@ -105,9 +105,8 @@ fn should_trigger_refresh(events: &[DebouncedEvent], repo_base: &str) -> bool {
 
         // Check if event is in .git directory
         if path_lower.starts_with(".git/") || path_lower == ".git" {
-            // These specific files indicate branch / index / staging changes:
-            if path_lower == ".git/index"
-                || path_lower.starts_with(".git/refs/")
+            // These specific files indicate branch / commit / remote changes:
+            if path_lower.starts_with(".git/refs/")
                 || path_lower == ".git/head"
                 || path_lower == ".git/packed-refs"
                 || path_lower.starts_with(".git/worktrees/")
@@ -115,7 +114,7 @@ fn should_trigger_refresh(events: &[DebouncedEvent], repo_base: &str) -> bool {
             {
                 return true;
             }
-            // Ignore object database, logs, locks, hooks, etc.
+            // Ignore .git/index (updated automatically by git status / git diff reads), object database, logs, locks, hooks, etc.
             continue;
         }
 

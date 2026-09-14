@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -68,6 +68,12 @@ export default function App() {
   const setTheme = useThemeStore((s) => s.set);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const [refreshKey, setRefreshKey] = useState(0);
+  const lastActionRefreshTimeRef = useRef(0);
+
+  const triggerRefresh = useCallback(() => {
+    lastActionRefreshTimeRef.current = Date.now();
+    setRefreshKey((k) => k + 1);
+  }, []);
   const [lastCommittedSha, setLastCommittedSha] = useState<string | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget>("working_tree_vs_index");
   const [focusFile, setFocusFile] = useState<string | null>(null);
@@ -232,6 +238,11 @@ export default function App() {
 
   const activeRepo = repos.find((r) => r.id === activeRepoId);
 
+  // Synchronize active repository with the editor store (isolates open tabs per repository)
+  useEffect(() => {
+    useEditorStore.getState().setRepoPath(activeRepo?.path ?? null);
+  }, [activeRepo?.path]);
+
   // Native file system watcher on active repository
   useEffect(() => {
     if (activeRepo?.path) {
@@ -241,18 +252,31 @@ export default function App() {
     }
   }, [activeRepo?.path]);
 
-  // Listen for native file system changes (debounced)
+  // Listen for native file system changes (debounced & suppressing internal action echoes)
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    let timer: number | null = null;
+
     ipc.onRepoFsChange((event) => {
       if (activeRepo?.path && event.repo_path === activeRepo.path) {
-        setRefreshKey((k) => k + 1);
+        // If an explicit GitPilot action (discard, commit, stage) refreshed within the last 800ms,
+        // this incoming FS change is just the OS echo of that action — ignore it.
+        if (Date.now() - lastActionRefreshTimeRef.current < 800) {
+          return;
+        }
+
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          setRefreshKey((k) => k + 1);
+          timer = null;
+        }, 200);
       }
     }).then((u) => {
       unlisten = u;
     });
 
     return () => {
+      if (timer !== null) window.clearTimeout(timer);
       unlisten?.();
     };
   }, [activeRepo?.path]);
@@ -297,6 +321,7 @@ export default function App() {
   useEffect(() => {
     setLastCommittedSha(null);
     setFocusFile(null);
+    setCommitDiffContext(null);
     setProbedRepoId(null);
   }, [activeRepoId]);
 
@@ -483,8 +508,8 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <div style={{ width: sidebarWidth }} className="flex h-full min-h-0 shrink-0">
           <RepoSidebar
-            onAddRepo={() => setRefreshKey((k) => k + 1)}
-            onRepoMutated={() => setRefreshKey((k) => k + 1)}
+            onAddRepo={triggerRefresh}
+            onRepoMutated={triggerRefresh}
           />
         </div>
 
@@ -498,7 +523,7 @@ export default function App() {
           {/* Git operations toolbar */}
           <RepoToolbar
             refreshKey={refreshKey}
-            onRefresh={() => setRefreshKey((k) => k + 1)}
+            onRefresh={triggerRefresh}
             isRepoReady={isRepoReady}
           />
           {/* Workspace panes with unified persistent CSS Grid (Zero unmounting/reloading on layout toggle) */}
@@ -595,14 +620,14 @@ export default function App() {
                           setCommitDiffContext(null);
                           setFocusFile(p);
                         }}
-                        onRefresh={() => setRefreshKey((k) => k + 1)}
+                        onRefresh={triggerRefresh}
                         onGitRepoStatusChange={(isRepo) => {
                           setIsGitRepo(isRepo);
                           if (activeRepoId) setProbedRepoId(activeRepoId);
                         }}
                         onCommitted={(sha) => {
                           setCommitDiffContext(null);
-                          setRefreshKey((k) => k + 1);
+                          triggerRefresh();
                           setLastCommittedSha(sha);
                           setFocusFile(null);
                         }}
@@ -610,7 +635,7 @@ export default function App() {
                     ) : (
                       <ExplorerPane
                         refreshKey={refreshKey}
-                        onRefresh={() => setRefreshKey((k) => k + 1)}
+                        onRefresh={triggerRefresh}
                         onViewDiff={(p) => {
                           setFocusFile(p);
                           setViewMode("changes");
@@ -658,11 +683,12 @@ export default function App() {
                   ) : (
                     <EditorPane
                       repoPath={activeRepo?.path ?? ""}
+                      refreshKey={refreshKey}
                       onViewDiff={(p) => {
                         setFocusFile(p);
                         setViewMode("changes");
                       }}
-                      onFileSaved={() => setRefreshKey((k) => k + 1)}
+                      onFileSaved={triggerRefresh}
                     />
                   )}
                 </div>

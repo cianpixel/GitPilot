@@ -419,6 +419,7 @@ export function ChangesPane({
   }
 
   const prevRepoPathRef = useRef<string | undefined>(undefined);
+  const statusReqIdRef = useRef<number>(0);
 
   useEffect(() => {
     if (!repo) {
@@ -439,26 +440,28 @@ export function ChangesPane({
       setLoading(true);
     }
 
-    let cancelled = false;
-    ipc.repos
-      .isRepo(repo.path)
-      .then(async (isRepo) => {
-        if (cancelled) return;
+    const reqId = ++statusReqIdRef.current;
+
+    (async () => {
+      try {
+        const isRepo = await ipc.repos.isRepo(repo.path);
+        if (statusReqIdRef.current !== reqId) return;
+
         setIsGitRepo(isRepo);
         onGitRepoStatusChange?.(isRepo);
+
         const s = await ipc.repos.scanStatus(repo.path);
-        if (!cancelled) {
-          setStatus(s);
-          setSelectedFile((prev) => {
-            if (prev && !s.entries.some((e) => e.path === prev)) {
-              return null;
-            }
-            return prev;
-          });
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) {
+        if (statusReqIdRef.current !== reqId) return;
+
+        setStatus(s);
+        setSelectedFile((prev) => {
+          if (prev && !s.entries.some((e) => e.path === prev)) {
+            return null;
+          }
+          return prev;
+        });
+      } catch (e) {
+        if (statusReqIdRef.current === reqId) {
           notify.error(notify.humanize(notify.fromError(e)));
           setIsGitRepo(false);
           onGitRepoStatusChange?.(false);
@@ -468,15 +471,12 @@ export function ChangesPane({
             setSelectedFile(null);
           }
         }
-      })
-      .finally(() => {
-        if (!cancelled) {
+      } finally {
+        if (statusReqIdRef.current === reqId) {
           setLoading(false);
         }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo?.path, refreshKey]);
 
@@ -648,7 +648,6 @@ export function ChangesPane({
               count: paths.length,
             }),
       );
-      await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -685,7 +684,6 @@ export function ChangesPane({
       if (selectedFile && paths.includes(selectedFile)) {
         setSelectedFile(null);
       }
-      await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
