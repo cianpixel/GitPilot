@@ -51,6 +51,7 @@ pub struct AppState {
     pub db: Db,
     pub ai: RwLock<AiConfig>,
     pub watcher: std::sync::Mutex<Option<crate::watcher::RepoWatcher>>,
+    pub sftp_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct AiConfig {
@@ -187,6 +188,7 @@ impl AppState {
             db,
             ai: RwLock::new(ai),
             watcher: std::sync::Mutex::new(None),
+            sftp_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 

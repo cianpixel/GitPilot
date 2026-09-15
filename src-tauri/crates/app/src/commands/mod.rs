@@ -84,6 +84,12 @@ impl From<gitpilot_git_providers::ProviderError> for CommandError {
     }
 }
 
+impl From<gitpilot_sftp::SftpError> for CommandError {
+    fn from(e: gitpilot_sftp::SftpError) -> Self {
+        Self::Io(e.to_string())
+    }
+}
+
 impl From<anyhow::Error> for CommandError {
     fn from(e: anyhow::Error) -> Self {
         Self::Internal(e.to_string())

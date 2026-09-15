@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  FileText,
   Folder,
+  FolderOpen,
+  ChevronRight,
+  ChevronDown,
   ArrowUpRight,
   ArrowDownLeft,
   Eye,
@@ -10,14 +12,21 @@ import {
   AlertTriangle,
   PlusCircle,
   DownloadCloud,
+  CheckCheck,
 } from "lucide-react";
-import type { SftpSyncStatus } from "@/lib/ipc";
+import { FileIcon } from "@/features/editor/fileIcons";
+import type { SftpCompareResult, SftpSyncStatus } from "@/lib/ipc";
 import { useSftpStore } from "./store";
 
 interface SftpCompareTableProps {
   localBase: string;
   onOpenDiff: (relativePath: string) => void;
 }
+
+const ROW_HEIGHT = 28; // 28px fixed row height for DOM virtualization
+const OVERSCAN = 10;
+const DEFAULT_FOLDER_LIMIT = 100;
+const DEFAULT_LIST_LIMIT = 200;
 
 function formatBytes(bytes: number | null): string {
   if (bytes === null || bytes === undefined) return "-";
@@ -28,6 +37,72 @@ function formatBytes(bytes: number | null): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+interface TreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  item?: SftpCompareResult;
+  children: TreeNode[];
+}
+
+interface FlatVirtualRow {
+  key: string;
+  isDir: boolean;
+  name: string;
+  path: string;
+  depth: number;
+  isCollapsed?: boolean;
+  childCount?: number;
+  childPaths?: string[];
+  item?: SftpCompareResult;
+  isMoreRow?: boolean;
+  folderPath?: string;
+  displayedCount?: number;
+  totalCount?: number;
+}
+
+function buildTree(items: SftpCompareResult[]): TreeNode[] {
+  const root: TreeNode = { name: "", path: "", isDir: true, children: [] };
+
+  for (const item of items) {
+    const parts = item.relative_path.split("/").filter(Boolean);
+    let current = root;
+    let currentPath = "";
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
+      const isLeaf = i === parts.length - 1;
+
+      let existing = current.children.find((c) => c.name === part);
+      if (!existing) {
+        existing = {
+          name: part,
+          path: currentPath,
+          isDir: !isLeaf || item.is_dir,
+          item: isLeaf ? item : undefined,
+          children: [],
+        };
+        current.children.push(existing);
+      }
+      current = existing;
+    }
+  }
+
+  function sortNodes(nodes: TreeNode[]) {
+    nodes.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const node of nodes) {
+      if (node.isDir) sortNodes(node.children);
+    }
+  }
+
+  sortNodes(root.children);
+  return root.children;
+}
+
 export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProps) {
   const { t } = useTranslation();
   const {
@@ -35,21 +110,61 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     selectedPaths,
     toggleSelectPath,
     selectAllPaths,
+    selectByStatus,
     clearSelectedPaths,
     filterStatus,
+    treeViewMode,
     searchQuery,
     uploadSingle,
     downloadSingle,
     isTransferring,
   } = useSftpStore();
 
-  const filtered = useMemo(() => {
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+  const [folderLimits, setFolderLimits] = useState<Record<string, number>>({});
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // ResizeObserver for container height
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => setViewportHeight(el.clientHeight || 600);
+    updateHeight();
+
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Reset folder limits when filter or results change
+  useEffect(() => {
+    setFolderLimits({});
+    setScrollTop(0);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [filterStatus, compareResults]);
+
+  const toggleFolder = (folderPath: string) => {
+    setCollapsedFolders((prev) => ({
+      ...prev,
+      [folderPath]: !prev[folderPath],
+    }));
+  };
+
+  // Filter items
+  const filteredFiles = useMemo(() => {
     return compareResults.filter((item) => {
-      // Filter by status
-      if (filterStatus !== "all" && item.status !== filterStatus) {
+      if (item.is_dir) return false;
+
+      if (filterStatus === "changes") {
+        if (item.status === "synced") return false;
+      } else if (filterStatus !== "all" && item.status !== filterStatus) {
         return false;
       }
-      // Filter by search query
+
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return item.relative_path.toLowerCase().includes(q);
@@ -58,15 +173,125 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     });
   }, [compareResults, filterStatus, searchQuery]);
 
+  const treeRoots = useMemo(() => {
+    if (treeViewMode !== "tree") return [];
+    return buildTree(filteredFiles);
+  }, [filteredFiles, treeViewMode]);
+
+  // Helper to collect all child file paths in a tree node
+  const collectChildPaths = (node: TreeNode): string[] => {
+    if (!node.isDir && node.item) return [node.item.relative_path];
+    return node.children.flatMap(collectChildPaths);
+  };
+
+  // Flatten visible rows (Tree or List) into FlatVirtualRow[] with per-folder limits
+  const flatVisibleRows = useMemo(() => {
+    const rows: FlatVirtualRow[] = [];
+
+    if (treeViewMode === "tree") {
+      function traverse(nodes: TreeNode[], depth: number, parentPath: string) {
+        const limit = folderLimits[parentPath] ?? DEFAULT_FOLDER_LIMIT;
+        const displayed = nodes.slice(0, limit);
+
+        for (const node of displayed) {
+          if (node.isDir) {
+            const isCollapsed = Boolean(collapsedFolders[node.path]);
+            const childPaths = collectChildPaths(node);
+
+            rows.push({
+              key: `dir:${node.path}`,
+              isDir: true,
+              name: node.name,
+              path: node.path,
+              depth,
+              isCollapsed,
+              childCount: childPaths.length,
+              childPaths,
+            });
+
+            if (!isCollapsed) {
+              traverse(node.children, depth + 1, node.path);
+            }
+          } else if (node.item) {
+            rows.push({
+              key: `file:${node.item.relative_path}`,
+              isDir: false,
+              name: node.name,
+              path: node.item.relative_path,
+              depth,
+              item: node.item,
+            });
+          }
+        }
+
+        if (nodes.length > limit || (nodes.length > DEFAULT_FOLDER_LIMIT && limit >= nodes.length)) {
+          rows.push({
+            key: `more:${parentPath || "__root__"}`,
+            isDir: false,
+            isMoreRow: true,
+            name: "",
+            path: parentPath || "__root__",
+            depth,
+            folderPath: parentPath,
+            displayedCount: displayed.length,
+            totalCount: nodes.length,
+          });
+        }
+      }
+
+      traverse(treeRoots, 0, "");
+    } else {
+      const limit = folderLimits["__list__"] ?? DEFAULT_LIST_LIMIT;
+      const displayed = filteredFiles.slice(0, limit);
+
+      for (const item of displayed) {
+        const fileName = item.relative_path.split("/").pop() || item.relative_path;
+        rows.push({
+          key: `file:${item.relative_path}`,
+          isDir: false,
+          name: fileName,
+          path: item.relative_path,
+          depth: 0,
+          item,
+        });
+      }
+
+      if (filteredFiles.length > limit || (filteredFiles.length > DEFAULT_LIST_LIMIT && limit >= filteredFiles.length)) {
+        rows.push({
+          key: "more:__list__",
+          isDir: false,
+          isMoreRow: true,
+          name: "",
+          path: "__list__",
+          depth: 0,
+          folderPath: "__list__",
+          displayedCount: displayed.length,
+          totalCount: filteredFiles.length,
+        });
+      }
+    }
+
+    return rows;
+  }, [treeViewMode, treeRoots, filteredFiles, collapsedFolders, folderLimits]);
+
+  // Virtual scrolling calculations
+  const totalCount = flatVisibleRows.length;
+  const totalHeight = totalCount * ROW_HEIGHT;
+  const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+  const endIndex = Math.min(totalCount, startIndex + visibleCount);
+  const visibleRows = flatVisibleRows.slice(startIndex, endIndex);
+  const offsetY = startIndex * ROW_HEIGHT;
+
   const allSelected =
-    filtered.length > 0 &&
-    filtered.every((f) => selectedPaths.has(f.relative_path));
+    filteredFiles.length > 0 &&
+    filteredFiles.every((f) => selectedPaths.has(f.relative_path));
 
   const handleToggleAll = () => {
     if (allSelected) {
       clearSelectedPaths();
     } else {
-      selectAllPaths(filtered.map((f) => f.relative_path));
+      selectAllPaths(filteredFiles.map((f) => f.relative_path));
     }
   };
 
@@ -74,28 +299,28 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     switch (status) {
       case "synced":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
             <CheckCircle2 className="size-3" />
-            <span>{t("sftp.statusSynced", "Synced")}</span>
+            <span className="hidden sm:inline">{t("sftp.statusSynced", "Synced")}</span>
           </span>
         );
       case "modified":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20">
             <AlertTriangle className="size-3" />
             <span>{t("sftp.statusModified", "Modified")}</span>
           </span>
         );
       case "local_only":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20">
             <PlusCircle className="size-3" />
             <span>{t("sftp.statusLocalOnly", "Local Only")}</span>
           </span>
         );
       case "remote_only":
         return (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20">
             <DownloadCloud className="size-3" />
             <span>{t("sftp.statusRemoteOnly", "Remote Only")}</span>
           </span>
@@ -106,7 +331,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   if (compareResults.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
-        <Folder className="size-12 stroke-[1.2] mb-3 opacity-40 text-primary" />
+        <Folder className="size-10 stroke-[1.2] mb-2 opacity-40 text-primary" />
         <p className="text-xs font-medium text-foreground">
           {t("sftp.noComparisonYet", "No comparison results yet")}
         </p>
@@ -120,74 +345,256 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     );
   }
 
+  if (filteredFiles.length === 0) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
+        <CheckCircle2 className="size-10 stroke-[1.2] mb-2 text-emerald-500 opacity-60" />
+        <p className="text-xs font-medium text-foreground">
+          {filterStatus === "changes"
+            ? t("sftp.allSynced", "All files are synchronized!")
+            : t("editor.noMatchingFiles", 'No files match "{{query}}"', { query: searchQuery })}
+        </p>
+        <p className="text-[11px] text-muted-foreground mt-1">
+          {filterStatus === "changes" &&
+            t("sftp.noChangesHint", "No modified, local-only or remote-only files detected.")}
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs">
-      <div className="flex-1 overflow-auto">
-        <table className="w-full text-left border-collapse">
-          <thead className="sticky top-0 z-10 bg-card border-b border-border/80 text-[11px] font-semibold text-muted-foreground select-none">
-            <tr>
-              <th className="w-8 py-2 px-3">
-                <input
-                  type="checkbox"
-                  checked={allSelected}
-                  onChange={handleToggleAll}
-                  className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer"
-                />
-              </th>
-              <th className="py-2 px-2">{t("sftp.filePath", "Path")}</th>
-              <th className="py-2 px-2 w-28 text-center">{t("sftp.status", "Status")}</th>
-              <th className="py-2 px-2 w-28 text-right hidden sm:table-cell">
-                {t("sftp.localSize", "Local Size")}
-              </th>
-              <th className="py-2 px-2 w-28 text-right hidden sm:table-cell">
-                {t("sftp.remoteSize", "Remote Size")}
-              </th>
-              <th className="py-2 px-3 w-28 text-right">{t("sftp.actions", "Actions")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/40">
-            {filtered.map((item) => {
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs bg-background">
+      {/* Quick Selection Helpers */}
+      <div className="flex items-center justify-between px-3 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground select-none shrink-0">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <input
+            type="checkbox"
+            checked={allSelected}
+            onChange={handleToggleAll}
+            className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
+            title="Select / Deselect all"
+          />
+          <CheckCheck className="size-3.5 text-primary" />
+          <span>{t("sftp.quickSelect", "Select:")}</span>
+          <button
+            onClick={() => selectByStatus("modified")}
+            className="px-1 py-0.5 rounded hover:bg-muted hover:text-amber-500 transition-colors cursor-pointer font-medium"
+          >
+            {t("sftp.statusModified", "Modified")}
+          </button>
+          <span>•</span>
+          <button
+            onClick={() => selectByStatus("local_only")}
+            className="px-1 py-0.5 rounded hover:bg-muted hover:text-blue-500 transition-colors cursor-pointer font-medium"
+          >
+            {t("sftp.statusLocalOnly", "Local")}
+          </button>
+          <span>•</span>
+          <button
+            onClick={() => selectByStatus("remote_only")}
+            className="px-1 py-0.5 rounded hover:bg-muted hover:text-purple-500 transition-colors cursor-pointer font-medium"
+          >
+            {t("sftp.statusRemoteOnly", "Remote")}
+          </button>
+        </div>
+
+        <div className="text-[10px] text-muted-foreground">
+          {t("editor.showingFiles", "Showing {{count}} of {{total}} files", {
+            count: flatVisibleRows.filter((r) => !r.isDir && !r.isMoreRow).length,
+            total: filteredFiles.length,
+          })}
+        </div>
+      </div>
+
+      {/* Virtualized List Container (60fps with 14,000+ items) */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin relative"
+      >
+        <div style={{ height: `${totalHeight}px`, position: "relative", width: "100%" }}>
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              transform: `translateY(${offsetY}px)`,
+            }}
+          >
+            {visibleRows.map((row) => {
+              if (row.isMoreRow) {
+                const { folderPath = "", displayedCount = 0, totalCount = 0, depth } = row;
+                const remaining = totalCount - displayedCount;
+                const nextChunk = Math.min(remaining, 200);
+                const isFullyExpanded = displayedCount >= totalCount;
+
+                return (
+                  <div
+                    key={row.key}
+                    style={{
+                      paddingLeft: `${Math.max(8, depth * 14 + 8)}px`,
+                      height: `${ROW_HEIGHT}px`,
+                    }}
+                    className="flex items-center gap-1.5 pr-2 text-xs select-none border-b border-border/20 bg-muted/15 font-mono"
+                  >
+                    {!isFullyExpanded && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFolderLimits((prev) => ({
+                            ...prev,
+                            [folderPath]: (prev[folderPath] ?? (treeViewMode === "tree" ? 100 : 200)) + 200,
+                          }));
+                        }}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-muted/70 hover:bg-accent text-primary text-[11px] font-medium border border-border/50 hover:border-primary/40 transition-colors cursor-pointer"
+                      >
+                        <span>+{nextChunk.toLocaleString()} more</span>
+                        <span className="text-[10px] text-muted-foreground font-mono">
+                          ({displayedCount.toLocaleString()}/{totalCount.toLocaleString()})
+                        </span>
+                      </button>
+                    )}
+
+                    {!isFullyExpanded && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFolderLimits((prev) => ({
+                            ...prev,
+                            [folderPath]: totalCount,
+                          }));
+                        }}
+                        className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
+                      >
+                        {t("editor.loadAllCount", "Load all ({{count}})", { count: totalCount })}
+                      </button>
+                    )}
+
+                    {(displayedCount > (treeViewMode === "tree" ? DEFAULT_FOLDER_LIMIT : DEFAULT_LIST_LIMIT) || isFullyExpanded) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFolderLimits((prev) => {
+                            const next = { ...prev };
+                            delete next[folderPath];
+                            return next;
+                          });
+                        }}
+                        className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
+                        title={t("editor.collapseCount", "Collapse to default")}
+                      >
+                        {t("editor.collapse", "Collapse")}
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              if (row.isDir) {
+                const childPaths = row.childPaths || [];
+                const isAllChecked =
+                  childPaths.length > 0 && childPaths.every((p) => selectedPaths.has(p));
+                const isSomeChecked = childPaths.some((p) => selectedPaths.has(p));
+
+                return (
+                  <div
+                    key={row.key}
+                    style={{
+                      height: `${ROW_HEIGHT}px`,
+                      paddingLeft: `${row.depth * 14 + 6}px`,
+                    }}
+                    className="group flex items-center gap-1.5 pr-2 hover:bg-muted/40 transition-colors text-xs font-mono select-none border-b border-border/20"
+                  >
+                    <button
+                      onClick={() => toggleFolder(row.path)}
+                      className="p-0.5 text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+                    >
+                      {row.isCollapsed ? (
+                        <ChevronRight className="size-3.5" />
+                      ) : (
+                        <ChevronDown className="size-3.5" />
+                      )}
+                    </button>
+
+                    <input
+                      type="checkbox"
+                      checked={isAllChecked}
+                      ref={(el) => {
+                        if (el) el.indeterminate = !isAllChecked && isSomeChecked;
+                      }}
+                      onChange={() => {
+                        const next = new Set(selectedPaths);
+                        if (isAllChecked) {
+                          for (const p of childPaths) next.delete(p);
+                        } else {
+                          for (const p of childPaths) next.add(p);
+                        }
+                        selectAllPaths(Array.from(next));
+                      }}
+                      className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
+                    />
+
+                    <div
+                      onClick={() => toggleFolder(row.path)}
+                      className="flex items-center gap-1.5 flex-1 min-w-0 cursor-pointer font-semibold text-foreground truncate"
+                    >
+                      {row.isCollapsed ? (
+                        <Folder className="size-3.5 text-amber-500 shrink-0" />
+                      ) : (
+                        <FolderOpen className="size-3.5 text-amber-500 shrink-0" />
+                      )}
+                      <span className="truncate">{row.name}</span>
+                      <span className="text-[10px] text-muted-foreground font-normal">
+                        ({row.childCount})
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
+
+              // Leaf file row
+              const item = row.item!;
               const isSelected = selectedPaths.has(item.relative_path);
+
               return (
-                <tr
-                  key={item.relative_path}
-                  className={`group transition-colors hover:bg-muted/40 ${
+                <div
+                  key={row.key}
+                  style={{
+                    height: `${ROW_HEIGHT}px`,
+                    paddingLeft: `${row.depth * 14 + 6}px`,
+                  }}
+                  className={`group flex items-center justify-between gap-2 pr-2 hover:bg-muted/40 transition-colors text-xs font-mono border-b border-border/20 ${
                     isSelected ? "bg-primary/5" : ""
                   }`}
                 >
-                  <td className="py-1.5 px-3">
+                  <div className="flex items-center gap-2 flex-1 min-w-0">
                     <input
                       type="checkbox"
                       checked={isSelected}
                       onChange={() => toggleSelectPath(item.relative_path)}
-                      className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer"
+                      className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
                     />
-                  </td>
-                  <td className="py-1.5 px-2 font-mono">
-                    <div className="flex items-center gap-2 truncate">
-                      {item.is_dir ? (
-                        <Folder className="size-3.5 text-amber-500 shrink-0" />
-                      ) : (
-                        <FileText className="size-3.5 text-blue-500 shrink-0" />
-                      )}
-                      <span className="truncate text-foreground" title={item.relative_path}>
-                        {item.relative_path}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                    <FileIcon name={row.name} isDir={false} />
+                    <span
+                      className="truncate text-foreground"
+                      title={item.relative_path}
+                    >
+                      {treeViewMode === "tree" ? row.name : item.relative_path}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
                     {getStatusBadge(item.status)}
-                  </td>
-                  <td className="py-1.5 px-2 text-right font-mono text-muted-foreground hidden sm:table-cell">
-                    {formatBytes(item.local_size)}
-                  </td>
-                  <td className="py-1.5 px-2 text-right font-mono text-muted-foreground hidden sm:table-cell">
-                    {formatBytes(item.remote_size)}
-                  </td>
-                  <td className="py-1.5 px-3 text-right whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-1">
-                      {/* Diff view */}
-                      {!item.is_dir && item.status === "modified" && (
+                    <span className="text-[11px] text-muted-foreground hidden sm:inline w-16 text-right">
+                      {formatBytes(item.local_size || item.remote_size)}
+                    </span>
+
+                    <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">
+                      {item.status === "modified" && (
                         <button
                           onClick={() => onOpenDiff(item.relative_path)}
                           title={t("sftp.viewDiff", "View Diff")}
@@ -196,8 +603,6 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                           <Eye className="size-3.5 text-primary" />
                         </button>
                       )}
-
-                      {/* Upload */}
                       {(item.status === "modified" || item.status === "local_only") && (
                         <button
                           disabled={isTransferring}
@@ -208,8 +613,6 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                           <ArrowUpRight className="size-3.5 text-primary" />
                         </button>
                       )}
-
-                      {/* Download */}
                       {(item.status === "modified" || item.status === "remote_only") && (
                         <button
                           disabled={isTransferring}
@@ -221,12 +624,12 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                         </button>
                       )}
                     </div>
-                  </td>
-                </tr>
+                  </div>
+                </div>
               );
             })}
-          </tbody>
-        </table>
+          </div>
+        </div>
       </div>
     </div>
   );

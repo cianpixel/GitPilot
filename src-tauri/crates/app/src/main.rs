@@ -145,9 +145,13 @@ fn main() {
             commands::sftp::sftp_upload_batch,
             commands::sftp::sftp_download_file,
             commands::sftp::sftp_download_batch,
+            commands::sftp::sftp_cancel_transfer,
             commands::sftp::sftp_read_remote_file,
             commands::sftp::sftp_delete_remote,
             commands::sftp::sftp_create_remote_dir,
+            commands::sftp::sftp_rename_remote,
+            commands::sftp::sftp_create_remote_file,
+            commands::sftp::sftp_write_remote_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

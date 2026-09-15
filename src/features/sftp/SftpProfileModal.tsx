@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { X, Server, Key, Lock, Folder, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
 import type { SftpProfile, SftpAuthType } from "@/lib/ipc";
+import { confirmAction } from "@/lib/confirm";
 import { useSftpStore } from "./store";
 
 interface SftpProfileModalProps {
@@ -111,10 +112,15 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
 
   const handleDelete = async () => {
     if (!editingProfile) return;
-    if (confirm(t("sftp.confirmDelete", 'Delete SFTP profile "{{name}}"?', { name: editingProfile.name }))) {
-      await deleteProfile(editingProfile.id);
-      onClose();
-    }
+    const ok = await confirmAction({
+      title: t("sftp.deleteProfileTitle", "Delete SFTP Profile"),
+      description: t("sftp.confirmDelete", 'Delete SFTP profile "{{name}}"?', { name: editingProfile.name }),
+      confirmText: t("actions.remove", "Delete"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    await deleteProfile(editingProfile.id);
+    onClose();
   };
 
   return (

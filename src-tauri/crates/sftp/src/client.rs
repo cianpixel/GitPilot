@@ -25,13 +25,15 @@ impl SftpConnection {
             )));
         }
 
-        let tcp = TcpStream::connect_timeout(&socket_addrs[0], Duration::from_secs(10))
-            .map_err(|e| SftpError::Connection(format!("Failed to connect to {}: {}", addr_str, e)))?;
+        let tcp =
+            TcpStream::connect_timeout(&socket_addrs[0], Duration::from_secs(10)).map_err(|e| {
+                SftpError::Connection(format!("Failed to connect to {}: {}", addr_str, e))
+            })?;
 
         tcp.set_read_timeout(Some(Duration::from_secs(30)))
-            .map_err(|e| SftpError::Io(e))?;
+            .map_err(SftpError::Io)?;
         tcp.set_write_timeout(Some(Duration::from_secs(30)))
-            .map_err(|e| SftpError::Io(e))?;
+            .map_err(SftpError::Io)?;
 
         let mut session = Session::new()
             .map_err(|e| SftpError::Ssh(format!("Failed to initialize SSH session: {}", e)))?;
@@ -67,10 +69,7 @@ impl SftpConnection {
             }
             _ => {
                 // Password auth
-                let password = profile
-                    .password
-                    .as_deref()
-                    .unwrap_or_default();
+                let password = profile.password.as_deref().unwrap_or_default();
                 session
                     .userauth_password(&profile.username, password)
                     .map_err(|e| SftpError::Auth(format!("SSH password auth failed: {}", e)))?;

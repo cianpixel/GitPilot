@@ -64,7 +64,9 @@ export function useCommandBridge() {
         shortcut: "⌘W",
         perform: () => {
           const s = useEditorStore.getState();
-          if (s.activeTabPath) s.closeTab(s.activeTabPath);
+          const isSftp = s.viewMode === "sftp";
+          const activePath = isSftp ? s.activeRemoteTabPath : s.activeTabPath;
+          if (activePath) s.closeTab(activePath, isSftp);
         },
       }),
       register({

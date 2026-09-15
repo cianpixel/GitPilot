@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
 import { useEditorStore, detectLanguage, isImagePath } from "@/features/editor/store";
+import { useSftpStore } from "@/features/sftp/store";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
@@ -158,14 +159,19 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches);
 
+  const viewMode = useEditorStore((s) => s.viewMode);
+  const isSftp = viewMode === "sftp";
+
+  const openTabs = useEditorStore((s) => (isSftp ? s.remoteOpenTabs : s.openTabs));
+  const activeTabPath = useEditorStore((s) => (isSftp ? s.activeRemoteTabPath : s.activeTabPath));
+
   const {
-    openTabs,
-    activeTabPath,
     setActiveTab,
     closeTab,
     closeOtherTabs,
     closeAllTabs,
     updateDraft,
+    markDirty,
     markSaved,
     setTabContent,
   } = useEditorStore();
@@ -184,24 +190,78 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const isSettingModelRef = useRef(false);
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const openTabsRef = useRef(openTabs);
+  openTabsRef.current = openTabs;
+
+  const activeTabPathRef = useRef(activeTabPath);
+  activeTabPathRef.current = activeTabPath;
+
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  const updateDraftRef = useRef(updateDraft);
+  updateDraftRef.current = updateDraft;
+
+  const markDirtyRef = useRef(markDirty);
+  markDirtyRef.current = markDirty;
+
+  // Flush any pending debounced draft content into Zustand
+  const flushDebouncedDraft = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const curPath = activeTabPathRef.current;
+    const currentModel = editorRef.current?.getModel();
+    if (curPath && currentModel && !currentModel.isDisposed()) {
+      updateDraftRef.current?.(curPath, currentModel.getValue());
+    }
+  }, []);
 
   // Save active file
   const handleSave = useCallback(async () => {
-    if (!activeTab || !repoPath || saving) return;
-    const content = activeTab.draftContent ?? "";
+    const curPath = activeTabPathRef.current;
+    const activeTab = activeTabRef.current;
+    if (!activeTab || saving || !curPath) return;
+
+    // Read directly from editor model if available for exact fresh content
+    const model = editorRef.current?.getModel();
+    const content =
+      model && !model.isDisposed()
+        ? model.getValue()
+        : (activeTab.draftContent ?? "");
 
     setSaving(true);
     try {
-      await ipc.editor.saveFile(repoPath, activeTab.path, content);
-      markSaved(activeTab.path, content);
+      const isRemote =
+        curPath.startsWith("/") ||
+        curPath.startsWith("\\") ||
+        (!repoPath && curPath);
+
+      if (isRemote) {
+        const activeProfileId = useSftpStore.getState().activeProfileId;
+        if (activeProfileId) {
+          await ipc.sftp.writeRemoteFile(activeProfileId, curPath, content);
+          markSaved(curPath, content);
+          notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
+          return;
+        }
+      }
+
+      if (!repoPath) return;
+      await ipc.editor.saveFile(repoPath, curPath, content);
+      markSaved(curPath, content);
       notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
-      onFileSaved?.(activeTab.path);
+      onFileSaved?.(curPath);
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
       setSaving(false);
     }
-  }, [activeTab, repoPath, saving, markSaved, onFileSaved, t]);
+  }, [repoPath, saving, markSaved, onFileSaved, t]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S at window level
   useEffect(() => {
@@ -215,13 +275,42 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleSave]);
 
+  // Flush debounced draft before unmount
+  useEffect(() => {
+    return () => {
+      flushDebouncedDraft();
+    };
+  }, [flushDebouncedDraft]);
+
+  // Auto-scroll active tab into view in top tab bar
+  useEffect(() => {
+    if (activeTabPath) {
+      const tabEl = tabRefs.current.get(activeTabPath);
+      if (tabEl) {
+        tabEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+      }
+    }
+  }, [activeTabPath]);
+
   // Load content for active tab (initial open, repo switch, or external file change / rollback via refreshKey)
   useEffect(() => {
-    if (!activeTab || !repoPath) return;
+    if (!activeTabPath || !repoPath) return;
 
     const curRepo = repoPath;
-    const curPath = activeTab.path;
-    const isDirty = activeTab.isDirty;
+    const curPath = activeTabPath;
+
+    const isRemote =
+      curPath.startsWith("/") ||
+      curPath.startsWith("\\") ||
+      !curRepo;
+
+    if (isRemote) {
+      // Remote files are loaded directly from SFTP
+      return;
+    }
+
+    const currentTab = openTabsRef.current.find((t) => t.path === curPath);
+    const isDirty = currentTab?.isDirty;
 
     void (async () => {
       try {
@@ -271,11 +360,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       }
     })();
   }, [
-    activeTab?.path,
-    activeTab?.isDirty,
-    activeTab?.originalContent,
-    activeTab?.isImage,
-    activeTab?.dataUrl,
+    activeTabPath,
     repoPath,
     refreshKey,
     setTabContent,
@@ -284,34 +369,34 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
 
-  const activeTabPathRef = useRef(activeTabPath);
-  activeTabPathRef.current = activeTabPath;
-
-  const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
-
-  const updateDraftRef = useRef(updateDraft);
-  updateDraftRef.current = updateDraft;
-
   // Sync Active Tab model into Monaco Editor
   const syncActiveModel = useCallback(
-    (tab: typeof activeTab) => {
+    (targetPath: string | null) => {
       const editor = editorRef.current;
       if (!editor) return;
 
+      if (!targetPath) {
+        editor.setModel(null);
+        return;
+      }
+
+      const tab = openTabsRef.current.find((t) => t.path === targetPath);
       if (!tab || tab.isImage) {
         editor.setModel(null);
         return;
       }
 
+      const isRemote = tab.path.startsWith("/") || tab.path.startsWith("\\");
       const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
       const cleanPath = tab.path.replace(/\\/g, "/").replace(/^\/+/, "");
-      const modelKey = `${cleanRepo}:::${cleanPath}`;
+      const modelKey = isRemote ? `remote:::${tab.path}` : `${cleanRepo}:::${cleanPath}`;
 
       let model = modelsRef.current.get(modelKey);
 
       if (!model || model.isDisposed()) {
-        const fileUriString = `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanPath}`;
+        const fileUriString = isRemote
+          ? `remote:///${cleanPath}`
+          : `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanPath}`;
         const uri = monaco.Uri.parse(fileUriString);
         const existingUriModel = monaco.editor.getModel(uri);
         if (existingUriModel && !existingUriModel.isDisposed()) {
@@ -328,20 +413,13 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           model = monaco.editor.createModel(tab.draftContent ?? "", lang, uri);
         }
         modelsRef.current.set(modelKey, model);
-      } else {
-        // Sync external content if needed
-        const currentVal = model.getValue();
-        const draftVal = tab.draftContent ?? "";
-        if (currentVal !== draftVal) {
-          isSettingModelRef.current = true;
-          model.setValue(draftVal);
-          isSettingModelRef.current = false;
-        }
       }
 
-      isSettingModelRef.current = true;
-      editor.setModel(model);
-      isSettingModelRef.current = false;
+      if (editor.getModel() !== model) {
+        isSettingModelRef.current = true;
+        editor.setModel(model);
+        isSettingModelRef.current = false;
+      }
       editor.focus();
     },
     [repoPath],
@@ -376,6 +454,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           smoothScrolling: true,
           cursorBlinking: "smooth",
           cursorSmoothCaretAnimation: "on",
+          // Large file performance optimizations
+          maxTokenizationLineLength: 20000,
+          stopRenderingLineAfter: 10000,
         });
 
         // Add Save shortcut within Monaco
@@ -388,20 +469,29 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           setCursorPos({ line: e.position.lineNumber, col: e.position.column });
         });
 
-        // Content change listener
+        // Content change listener (Debounced for large-file performance)
         editor.onDidChangeModelContent(() => {
           if (isSettingModelRef.current) return;
-          const currentModel = editor.getModel();
           const curPath = activeTabPathRef.current;
-          if (currentModel && curPath) {
-            updateDraftRef.current?.(curPath, currentModel.getValue());
+          if (!curPath) return;
+
+          markDirtyRef.current?.(curPath, true);
+
+          if (debounceTimerRef.current) {
+            clearTimeout(debounceTimerRef.current);
           }
+          debounceTimerRef.current = setTimeout(() => {
+            const currentModel = editor.getModel();
+            if (currentModel && !currentModel.isDisposed()) {
+              updateDraftRef.current?.(curPath, currentModel.getValue());
+            }
+          }, 250);
         });
 
         editorRef.current = editor;
 
         // Attach active model immediately upon editor mount
-        syncActiveModel(activeTabRef.current);
+        syncActiveModel(activeTabPathRef.current);
       } else {
         // Unmount
         if (editorRef.current) {
@@ -424,28 +514,42 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     monaco.editor.setTheme(isDark ? "vs-dark" : "light");
   }, [wordWrap, minimap, isDark]);
 
-  // Sync Active Tab model into Monaco Editor
+  // Sync Active Tab model into Monaco Editor on activeTabPath change
   useEffect(() => {
-    syncActiveModel(activeTab);
-  }, [activeTab, syncActiveModel]);
+    syncActiveModel(activeTabPath);
+  }, [activeTabPath, syncActiveModel]);
 
-  // Clean up closed tab models for the current repo
+  // Clean up closed tab models for the current repo or remote
   useEffect(() => {
     const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    const openKeys = new Set(
-      openTabs.map(
-        (t) => `${cleanRepo}:::${t.path.replace(/\\/g, "/").replace(/^\/+/, "")}`,
-      ),
-    );
-    modelsRef.current.forEach((model, key) => {
-      if (key.startsWith(`${cleanRepo}:::`)) {
-        if (!openKeys.has(key)) {
-          model.dispose();
-          modelsRef.current.delete(key);
+    if (isSftp) {
+      const openRemoteKeys = new Set(
+        openTabs.map((t) => `remote:::${t.path}`),
+      );
+      modelsRef.current.forEach((model, key) => {
+        if (key.startsWith("remote:::")) {
+          if (!openRemoteKeys.has(key)) {
+            model.dispose();
+            modelsRef.current.delete(key);
+          }
         }
-      }
-    });
-  }, [openTabs, repoPath]);
+      });
+    } else {
+      const openKeys = new Set(
+        openTabs.map(
+          (t) => `${cleanRepo}:::${t.path.replace(/\\/g, "/").replace(/^\/+/, "")}`,
+        ),
+      );
+      modelsRef.current.forEach((model, key) => {
+        if (key.startsWith(`${cleanRepo}:::`)) {
+          if (!openKeys.has(key)) {
+            model.dispose();
+            modelsRef.current.delete(key);
+          }
+        }
+      });
+    }
+  }, [openTabs, repoPath, isSftp]);
 
   // Tab Context Menu click outside
   useEffect(() => {
@@ -465,7 +569,14 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             return (
               <div
                 key={tab.path}
-                onClick={() => setActiveTab(tab.path)}
+                ref={(el) => {
+                  if (el) tabRefs.current.set(tab.path, el);
+                  else tabRefs.current.delete(tab.path);
+                }}
+                onClick={() => {
+                  flushDebouncedDraft();
+                  setActiveTab(tab.path);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -479,7 +590,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                   }
                 }}
                 className={cn(
-                  "group relative flex h-full items-center gap-1.5 border-r px-3 text-xs cursor-pointer select-none transition-colors border-border/40",
+                  "group relative flex h-full items-center gap-1.5 border-r px-3 text-xs cursor-pointer select-none transition-colors border-border/40 shrink-0",
                   isActive
                     ? "bg-background font-medium text-foreground border-b-2 border-b-primary shadow-xs"
                     : "text-muted-foreground hover:bg-accent/40 hover:text-foreground",
@@ -501,7 +612,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                     }}
                     className={cn(
                       "rounded p-0.5 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-opacity",
-                      tab.isDirty ? "hidden group-hover:flex" : "opacity-0 group-hover:opacity-100",
+                      tab.isDirty
+                        ? "hidden group-hover:flex"
+                        : isActive
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100",
                     )}
                     title={t("editor.closeTab", "Close Tab")}
                     aria-label="Close Tab"

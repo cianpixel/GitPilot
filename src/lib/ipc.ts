@@ -966,6 +966,7 @@ export const sftp = {
       remoteBase,
       relativePaths,
     }),
+  cancelTransfer: () => tauriInvoke<void>("sftp_cancel_transfer"),
   readRemoteFile: (profileId: string, remotePath: string) =>
     tauriInvoke<SftpRemoteFileContent>("sftp_read_remote_file", {
       profileId,
@@ -981,6 +982,31 @@ export const sftp = {
     tauriInvoke<void>("sftp_create_remote_dir", {
       profileId,
       remotePath,
+    }),
+  renameRemote: (
+    profileId: string,
+    oldPath: string,
+    newPath: string,
+  ) =>
+    tauriInvoke<void>("sftp_rename_remote", {
+      profileId,
+      oldPath,
+      newPath,
+    }),
+  createRemoteFile: (profileId: string, remotePath: string) =>
+    tauriInvoke<void>("sftp_create_remote_file", {
+      profileId,
+      remotePath,
+    }),
+  writeRemoteFile: (
+    profileId: string,
+    remotePath: string,
+    content: string,
+  ) =>
+    tauriInvoke<void>("sftp_write_remote_file", {
+      profileId,
+      remotePath,
+      content,
     }),
 };
 

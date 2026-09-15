@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 export interface EditorTab {
-  path: string; // relative path e.g. "src/App.tsx"
+  path: string; // relative path e.g. "src/App.tsx" or remote path e.g. "/var/www/index.php"
   title: string; // e.g. "App.tsx"
   isDirty?: boolean;
   draftContent?: string;
@@ -11,6 +11,7 @@ export interface EditorTab {
   isImage?: boolean;
   dataUrl?: string;
   size?: number;
+  isRemote?: boolean;
 }
 
 export type WorkspaceViewMode = "changes" | "explorer" | "sftp";
@@ -31,10 +32,15 @@ interface EditorState {
   openTabs: EditorTab[];
   activeTabPath: string | null;
 
+  // Remote SFTP tabs & active path
+  remoteOpenTabs: EditorTab[];
+  activeRemoteTabPath: string | null;
+
   // Folder expansion in Explorer
   expandedFolders: Record<string, boolean>;
   toggleFolder: (folderPath: string) => void;
   setFolderExpanded: (folderPath: string, expanded: boolean) => void;
+  expandAllFolders: (folders: Record<string, boolean>) => void;
   collapseAllFolders: () => void;
 
   // Repository switching
@@ -48,12 +54,14 @@ interface EditorState {
     isImage?: boolean,
     dataUrl?: string,
     size?: number,
+    isRemote?: boolean,
   ) => void;
-  closeTab: (path: string) => void;
-  closeOtherTabs: (path: string) => void;
-  closeAllTabs: () => void;
-  setActiveTab: (path: string) => void;
+  closeTab: (path: string, isRemote?: boolean) => void;
+  closeOtherTabs: (path: string, isRemote?: boolean) => void;
+  closeAllTabs: (scope?: "local" | "remote" | "current") => void;
+  setActiveTab: (path: string, isRemote?: boolean) => void;
   updateDraft: (path: string, content: string) => void;
+  markDirty: (path: string, isDirty?: boolean) => void;
   markSaved: (path: string, savedContent: string) => void;
   setTabContent: (
     path: string,
@@ -70,6 +78,10 @@ interface EditorState {
 function getFileName(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
+}
+
+export function isRemotePath(path: string): boolean {
+  return path.startsWith("/") || path.startsWith("\\");
 }
 
 function normalizeRepoKey(path: string | null | undefined): string {
@@ -134,6 +146,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openTabs: [],
   activeTabPath: null,
+  remoteOpenTabs: [],
+  activeRemoteTabPath: null,
   expandedFolders: {},
 
   setRepoPath: (repoPath) => {
@@ -204,6 +218,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return { expandedFolders, tabsByRepo };
     }),
 
+  expandAllFolders: (folders) =>
+    set((state) => {
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: folders,
+        };
+      }
+      return { expandedFolders: folders, tabsByRepo };
+    }),
+
   collapseAllFolders: () =>
     set((state) => {
       const curKey = normalizeRepoKey(state.currentRepoPath);
@@ -225,175 +253,379 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     isImage = false,
     dataUrl,
     size,
+    isRemote,
   ) => {
     const state = get();
     const cleanPath = path.replace(/\\/g, "/");
-    const existing = state.openTabs.find(
-      (t) => t.path.replace(/\\/g, "/") === cleanPath,
-    );
     const lang = detectLanguage(path);
     const isImg = isImage || isImagePath(path);
+    const isRemoteTarget =
+      isRemote !== undefined
+        ? isRemote
+        : state.viewMode === "sftp" || path.startsWith("/") || path.startsWith("\\");
 
-    let nextTabs: EditorTab[];
-    if (existing) {
-      const updates: Partial<EditorTab> = {};
-      if (dataUrl && !existing.dataUrl) updates.dataUrl = dataUrl;
-      if (size !== undefined && existing.size === undefined) updates.size = size;
-      if (initialContent !== undefined && existing.originalContent === undefined) {
-        updates.originalContent = initialContent;
-        updates.draftContent = initialContent;
-      }
-      nextTabs = state.openTabs.map((t) =>
-        t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+    if (isRemoteTarget) {
+      const existing = state.remoteOpenTabs.find(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
       );
-    } else {
-      const newTab: EditorTab = {
-        path,
-        title: getFileName(path),
-        isDirty: false,
-        draftContent: initialContent,
-        originalContent: initialContent,
-        language: lang,
-        isBinary,
-        isImage: isImg,
-        dataUrl,
-        size,
-      };
-      nextTabs = [...state.openTabs, newTab];
-    }
-
-    const curKey = normalizeRepoKey(state.currentRepoPath);
-    const tabsByRepo = { ...state.tabsByRepo };
-    if (curKey) {
-      tabsByRepo[curKey] = {
-        openTabs: nextTabs,
-        activeTabPath: path,
-        expandedFolders: state.expandedFolders,
-      };
-    }
-
-    set({
-      openTabs: nextTabs,
-      activeTabPath: path,
-      viewMode: "explorer",
-      tabsByRepo,
-    });
-  },
-
-  closeTab: (path) => {
-    const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
-    const tabIndex = state.openTabs.findIndex(
-      (t) => t.path.replace(/\\/g, "/") === cleanPath,
-    );
-    if (tabIndex === -1) return;
-
-    const remaining = state.openTabs.filter(
-      (t) => t.path.replace(/\\/g, "/") !== cleanPath,
-    );
-    let nextActive = state.activeTabPath;
-
-    if (state.activeTabPath && state.activeTabPath.replace(/\\/g, "/") === cleanPath) {
-      if (remaining.length === 0) {
-        nextActive = null;
-      } else if (tabIndex < remaining.length) {
-        nextActive = remaining[tabIndex].path;
-      } else {
-        nextActive = remaining[remaining.length - 1].path;
-      }
-    }
-
-    const curKey = normalizeRepoKey(state.currentRepoPath);
-    const tabsByRepo = { ...state.tabsByRepo };
-    if (curKey) {
-      tabsByRepo[curKey] = {
-        openTabs: remaining,
-        activeTabPath: nextActive,
-        expandedFolders: state.expandedFolders,
-      };
-    }
-
-    set({ openTabs: remaining, activeTabPath: nextActive, tabsByRepo });
-  },
-
-  closeOtherTabs: (path) => {
-    const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
-    const keepTab = state.openTabs.find(
-      (t) => t.path.replace(/\\/g, "/") === cleanPath,
-    );
-    if (!keepTab) return;
-    const nextTabs = [keepTab];
-
-    const curKey = normalizeRepoKey(state.currentRepoPath);
-    const tabsByRepo = { ...state.tabsByRepo };
-    if (curKey) {
-      tabsByRepo[curKey] = {
-        openTabs: nextTabs,
-        activeTabPath: path,
-        expandedFolders: state.expandedFolders,
-      };
-    }
-
-    set({ openTabs: nextTabs, activeTabPath: path, tabsByRepo });
-  },
-
-  closeAllTabs: () => {
-    const state = get();
-    const curKey = normalizeRepoKey(state.currentRepoPath);
-    const tabsByRepo = { ...state.tabsByRepo };
-    if (curKey) {
-      tabsByRepo[curKey] = {
-        openTabs: [],
-        activeTabPath: null,
-        expandedFolders: state.expandedFolders,
-      };
-    }
-    set({ openTabs: [], activeTabPath: null, tabsByRepo });
-  },
-
-  setActiveTab: (path) => {
-    const state = get();
-    const curKey = normalizeRepoKey(state.currentRepoPath);
-    const tabsByRepo = { ...state.tabsByRepo };
-    if (curKey) {
-      tabsByRepo[curKey] = {
-        openTabs: state.openTabs,
-        activeTabPath: path,
-        expandedFolders: state.expandedFolders,
-      };
-    }
-    set({ activeTabPath: path, tabsByRepo });
-  },
-
-  updateDraft: (path, content) => {
-    set((state) => {
-      const cleanPath = path.replace(/\\/g, "/");
-      const nextTabs = state.openTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
-          const isDirty = content !== (tab.originalContent ?? "");
-          return { ...tab, draftContent: content, isDirty };
+      let nextRemoteTabs: EditorTab[];
+      if (existing) {
+        const updates: Partial<EditorTab> = {};
+        if (dataUrl) updates.dataUrl = dataUrl;
+        if (size !== undefined) updates.size = size;
+        if (initialContent !== undefined) {
+          updates.originalContent = initialContent;
+          if (!existing.isDirty || existing.draftContent === undefined || existing.draftContent === "") {
+            updates.draftContent = initialContent;
+          }
         }
-        return tab;
+        updates.isBinary = isBinary;
+        updates.isImage = isImg;
+        updates.isRemote = true;
+        nextRemoteTabs = state.remoteOpenTabs.map((t) =>
+          t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+        );
+      } else {
+        const newTab: EditorTab = {
+          path,
+          title: getFileName(path),
+          isDirty: false,
+          draftContent: initialContent ?? "",
+          originalContent: initialContent ?? "",
+          language: lang,
+          isBinary,
+          isImage: isImg,
+          dataUrl,
+          size,
+          isRemote: true,
+        };
+        nextRemoteTabs = [...state.remoteOpenTabs, newTab];
+      }
+
+      set({
+        remoteOpenTabs: nextRemoteTabs,
+        activeRemoteTabPath: path,
+        viewMode: "sftp",
       });
+    } else {
+      const existing = state.openTabs.find(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
+      );
+      let nextTabs: EditorTab[];
+      if (existing) {
+        const updates: Partial<EditorTab> = {};
+        if (dataUrl) updates.dataUrl = dataUrl;
+        if (size !== undefined) updates.size = size;
+        if (initialContent !== undefined) {
+          updates.originalContent = initialContent;
+          if (!existing.isDirty || existing.draftContent === undefined || existing.draftContent === "") {
+            updates.draftContent = initialContent;
+          }
+        }
+        updates.isBinary = isBinary;
+        updates.isImage = isImg;
+        updates.isRemote = false;
+        nextTabs = state.openTabs.map((t) =>
+          t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+        );
+      } else {
+        const newTab: EditorTab = {
+          path,
+          title: getFileName(path),
+          isDirty: false,
+          draftContent: initialContent ?? "",
+          originalContent: initialContent ?? "",
+          language: lang,
+          isBinary,
+          isImage: isImg,
+          dataUrl,
+          size,
+          isRemote: false,
+        };
+        nextTabs = [...state.openTabs, newTab];
+      }
+
       const curKey = normalizeRepoKey(state.currentRepoPath);
       const tabsByRepo = { ...state.tabsByRepo };
       if (curKey) {
         tabsByRepo[curKey] = {
           openTabs: nextTabs,
+          activeTabPath: path,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      const nextViewMode =
+        state.viewMode === "changes"
+          ? "explorer"
+          : state.viewMode;
+
+      set({
+        openTabs: nextTabs,
+        activeTabPath: path,
+        viewMode: nextViewMode,
+        tabsByRepo,
+      });
+    }
+  },
+
+  closeTab: (path, isRemote) => {
+    const state = get();
+    const cleanPath = path.replace(/\\/g, "/");
+    const isRemoteTarget =
+      isRemote !== undefined
+        ? isRemote
+        : state.viewMode === "sftp" ||
+          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+
+    if (isRemoteTarget) {
+      const tabIndex = state.remoteOpenTabs.findIndex(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
+      );
+      if (tabIndex === -1) return;
+
+      const remaining = state.remoteOpenTabs.filter(
+        (t) => t.path.replace(/\\/g, "/") !== cleanPath,
+      );
+      let nextActive = state.activeRemoteTabPath;
+
+      if (
+        state.activeRemoteTabPath &&
+        state.activeRemoteTabPath.replace(/\\/g, "/") === cleanPath
+      ) {
+        if (remaining.length === 0) {
+          nextActive = null;
+        } else if (tabIndex < remaining.length) {
+          nextActive = remaining[tabIndex].path;
+        } else {
+          nextActive = remaining[remaining.length - 1].path;
+        }
+      }
+
+      set({
+        remoteOpenTabs: remaining,
+        activeRemoteTabPath: nextActive,
+      });
+    } else {
+      const tabIndex = state.openTabs.findIndex(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
+      );
+      if (tabIndex === -1) return;
+
+      const remaining = state.openTabs.filter(
+        (t) => t.path.replace(/\\/g, "/") !== cleanPath,
+      );
+      let nextActive = state.activeTabPath;
+
+      if (
+        state.activeTabPath &&
+        state.activeTabPath.replace(/\\/g, "/") === cleanPath
+      ) {
+        if (remaining.length === 0) {
+          nextActive = null;
+        } else if (tabIndex < remaining.length) {
+          nextActive = remaining[tabIndex].path;
+        } else {
+          nextActive = remaining[remaining.length - 1].path;
+        }
+      }
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: remaining,
+          activeTabPath: nextActive,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      set({ openTabs: remaining, activeTabPath: nextActive, tabsByRepo });
+    }
+  },
+
+  closeOtherTabs: (path, isRemote) => {
+    const state = get();
+    const cleanPath = path.replace(/\\/g, "/");
+    const isRemoteTarget =
+      isRemote !== undefined
+        ? isRemote
+        : state.viewMode === "sftp" ||
+          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+
+    if (isRemoteTarget) {
+      const keepTab = state.remoteOpenTabs.find(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
+      );
+      if (!keepTab) return;
+      set({
+        remoteOpenTabs: [keepTab],
+        activeRemoteTabPath: path,
+      });
+    } else {
+      const keepTab = state.openTabs.find(
+        (t) => t.path.replace(/\\/g, "/") === cleanPath,
+      );
+      if (!keepTab) return;
+      const nextTabs = [keepTab];
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: nextTabs,
+          activeTabPath: path,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      set({ openTabs: nextTabs, activeTabPath: path, tabsByRepo });
+    }
+  },
+
+  closeAllTabs: (scope) => {
+    const state = get();
+    const isRemoteTarget =
+      scope === "remote" || (scope !== "local" && state.viewMode === "sftp");
+
+    if (isRemoteTarget) {
+      set({
+        remoteOpenTabs: [],
+        activeRemoteTabPath: null,
+      });
+    } else {
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: [],
+          activeTabPath: null,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      set({ openTabs: [], activeTabPath: null, tabsByRepo });
+    }
+  },
+
+  setActiveTab: (path, isRemote) => {
+    const state = get();
+    const cleanPath = path.replace(/\\/g, "/");
+    const isRemoteTarget =
+      isRemote !== undefined
+        ? isRemote
+        : state.viewMode === "sftp" ||
+          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+
+    if (isRemoteTarget) {
+      set({ activeRemoteTabPath: path });
+    } else {
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: state.openTabs,
+          activeTabPath: path,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      set({ activeTabPath: path, tabsByRepo });
+    }
+  },
+
+  updateDraft: (path, content) => {
+    set((state) => {
+      const cleanPath = path.replace(/\\/g, "/");
+      let remoteOpenTabs = state.remoteOpenTabs;
+      let openTabs = state.openTabs;
+      let inRemote = false;
+
+      if (state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath)) {
+        inRemote = true;
+        remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
+          if (tab.path.replace(/\\/g, "/") === cleanPath) {
+            const isDirty = content !== (tab.originalContent ?? "");
+            return { ...tab, draftContent: content, isDirty };
+          }
+          return tab;
+        });
+      }
+
+      if (state.openTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath)) {
+        openTabs = state.openTabs.map((tab) => {
+          if (tab.path.replace(/\\/g, "/") === cleanPath) {
+            const isDirty = content !== (tab.originalContent ?? "");
+            return { ...tab, draftContent: content, isDirty };
+          }
+          return tab;
+        });
+      }
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey && !inRemote) {
+        tabsByRepo[curKey] = {
+          openTabs,
           activeTabPath: state.activeTabPath,
           expandedFolders: state.expandedFolders,
         };
       }
-      return { openTabs: nextTabs, tabsByRepo };
+
+      return { openTabs, remoteOpenTabs, tabsByRepo };
+    });
+  },
+
+  markDirty: (path, isDirty = true) => {
+    set((state) => {
+      const cleanPath = path.replace(/\\/g, "/");
+      let remoteChanged = false;
+      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          if (tab.isDirty !== isDirty) {
+            remoteChanged = true;
+            return { ...tab, isDirty };
+          }
+        }
+        return tab;
+      });
+
+      let localChanged = false;
+      const openTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          if (tab.isDirty !== isDirty) {
+            localChanged = true;
+            return { ...tab, isDirty };
+          }
+        }
+        return tab;
+      });
+
+      if (!remoteChanged && !localChanged) return state;
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey && localChanged) {
+        tabsByRepo[curKey] = {
+          openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      return {
+        openTabs: localChanged ? openTabs : state.openTabs,
+        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+        tabsByRepo,
+      };
     });
   },
 
   markSaved: (path, savedContent) => {
     set((state) => {
       const cleanPath = path.replace(/\\/g, "/");
-      const nextTabs = state.openTabs.map((tab) => {
+      let remoteChanged = false;
+      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
         if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          remoteChanged = true;
           return {
             ...tab,
             originalContent: savedContent,
@@ -403,47 +635,91 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         }
         return tab;
       });
+
+      let localChanged = false;
+      const openTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          localChanged = true;
+          return {
+            ...tab,
+            originalContent: savedContent,
+            draftContent: savedContent,
+            isDirty: false,
+          };
+        }
+        return tab;
+      });
+
       const curKey = normalizeRepoKey(state.currentRepoPath);
       const tabsByRepo = { ...state.tabsByRepo };
-      if (curKey) {
+      if (curKey && localChanged) {
         tabsByRepo[curKey] = {
-          openTabs: nextTabs,
+          openTabs,
           activeTabPath: state.activeTabPath,
           expandedFolders: state.expandedFolders,
         };
       }
-      return { openTabs: nextTabs, tabsByRepo };
+
+      return {
+        openTabs: localChanged ? openTabs : state.openTabs,
+        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+        tabsByRepo,
+      };
     });
   },
 
   setTabContent: (path, content, isBinary = false, isImage = false, dataUrl, size) => {
     set((state) => {
       const cleanPath = path.replace(/\\/g, "/");
-      const nextTabs = state.openTabs.map((tab) => {
+      let remoteChanged = false;
+      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
         if (tab.path.replace(/\\/g, "/") === cleanPath) {
-          const isImg = isImage || isImagePath(path);
-          return {
-            ...tab,
+          remoteChanged = true;
+          const updates: Partial<EditorTab> = {
             originalContent: content,
             draftContent: tab.isDirty ? tab.draftContent : content,
-            isBinary,
-            isImage: isImg,
-            dataUrl: dataUrl ?? tab.dataUrl,
-            size: size ?? tab.size,
           };
+          if (isBinary !== undefined) updates.isBinary = isBinary;
+          if (isImage !== undefined) updates.isImage = isImage;
+          if (dataUrl !== undefined) updates.dataUrl = dataUrl;
+          if (size !== undefined) updates.size = size;
+          return { ...tab, ...updates };
         }
         return tab;
       });
+
+      let localChanged = false;
+      const openTabs = state.openTabs.map((tab) => {
+        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          localChanged = true;
+          const updates: Partial<EditorTab> = {
+            originalContent: content,
+            draftContent: tab.isDirty ? tab.draftContent : content,
+          };
+          if (isBinary !== undefined) updates.isBinary = isBinary;
+          if (isImage !== undefined) updates.isImage = isImage;
+          if (dataUrl !== undefined) updates.dataUrl = dataUrl;
+          if (size !== undefined) updates.size = size;
+          return { ...tab, ...updates };
+        }
+        return tab;
+      });
+
       const curKey = normalizeRepoKey(state.currentRepoPath);
       const tabsByRepo = { ...state.tabsByRepo };
-      if (curKey) {
+      if (curKey && localChanged) {
         tabsByRepo[curKey] = {
-          openTabs: nextTabs,
+          openTabs,
           activeTabPath: state.activeTabPath,
           expandedFolders: state.expandedFolders,
         };
       }
-      return { openTabs: nextTabs, tabsByRepo };
+
+      return {
+        openTabs: localChanged ? openTabs : state.openTabs,
+        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+        tabsByRepo,
+      };
     });
   },
 
@@ -455,9 +731,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const c = p.replace(/\\/g, "/");
         return c === cleanOld || c.startsWith(cleanOld + "/");
       };
-      const updatedTabs = state.openTabs.map((tab) => {
+
+      let remoteChanged = false;
+      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
         const c = tab.path.replace(/\\/g, "/");
         if (isPrefix(c)) {
+          remoteChanged = true;
           const replacedPath =
             c === cleanOld ? cleanNew : `${cleanNew}${c.slice(cleanOld.length)}`;
           return {
@@ -465,11 +744,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             path: replacedPath,
             title: getFileName(replacedPath),
             language: detectLanguage(replacedPath),
+            isImage: isImagePath(replacedPath),
           };
         }
         return tab;
       });
-      const nextActive =
+      const activeRemoteTabPath =
+        state.activeRemoteTabPath && isPrefix(state.activeRemoteTabPath)
+          ? state.activeRemoteTabPath.replace(/\\/g, "/") === cleanOld
+            ? cleanNew
+            : `${cleanNew}${state.activeRemoteTabPath.replace(/\\/g, "/").slice(cleanOld.length)}`
+          : state.activeRemoteTabPath;
+
+      let localChanged = false;
+      const openTabs = state.openTabs.map((tab) => {
+        const c = tab.path.replace(/\\/g, "/");
+        if (isPrefix(c)) {
+          localChanged = true;
+          const replacedPath =
+            c === cleanOld ? cleanNew : `${cleanNew}${c.slice(cleanOld.length)}`;
+          return {
+            ...tab,
+            path: replacedPath,
+            title: getFileName(replacedPath),
+            language: detectLanguage(replacedPath),
+            isImage: isImagePath(replacedPath),
+          };
+        }
+        return tab;
+      });
+      const activeTabPath =
         state.activeTabPath && isPrefix(state.activeTabPath)
           ? state.activeTabPath.replace(/\\/g, "/") === cleanOld
             ? cleanNew
@@ -478,17 +782,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
       const curKey = normalizeRepoKey(state.currentRepoPath);
       const tabsByRepo = { ...state.tabsByRepo };
-      if (curKey) {
+      if (curKey && localChanged) {
         tabsByRepo[curKey] = {
-          openTabs: updatedTabs,
-          activeTabPath: nextActive,
+          openTabs,
+          activeTabPath,
           expandedFolders: state.expandedFolders,
         };
       }
 
       return {
-        openTabs: updatedTabs,
-        activeTabPath: nextActive,
+        openTabs: localChanged ? openTabs : state.openTabs,
+        activeTabPath,
+        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+        activeRemoteTabPath,
         tabsByRepo,
       };
     });
@@ -500,6 +806,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       tabsByRepo: {},
       openTabs: [],
       activeTabPath: null,
+      remoteOpenTabs: [],
+      activeRemoteTabPath: null,
       expandedFolders: {},
     }),
 }));

@@ -61,6 +61,10 @@ interface Props {
   selectedCommitFilePath?: string | null;
 }
 
+const BOTTOM_ROW_HEIGHT = 28;
+const RIGHT_ROW_HEIGHT = 56;
+const OVERSCAN = 12;
+
 export function HistoryPane({
   activeRepoId,
   refreshKey = 0,
@@ -88,13 +92,50 @@ export function HistoryPane({
   const [hashed, setHashed] = useState(false);
   const fadeTimerRef = useRef<number | null>(null);
 
+  // Virtual scrolling state & refs for Bottom and Right modes
+  const bottomScrollRef = useRef<HTMLDivElement>(null);
+  const [bottomScrollTop, setBottomScrollTop] = useState(0);
+  const [bottomViewportHeight, setBottomViewportHeight] = useState(400);
+
+  const rightScrollRef = useRef<HTMLDivElement>(null);
+  const [rightScrollTop, setRightScrollTop] = useState(0);
+  const [rightViewportHeight, setRightViewportHeight] = useState(600);
+
+  useEffect(() => {
+    const el = bottomScrollRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setBottomViewportHeight(entry.contentRect.height);
+        }
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [placement, isCollapsed]);
+
+  useEffect(() => {
+    const el = rightScrollRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setRightViewportHeight(entry.contentRect.height);
+        }
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [placement, selectedOid]);
+
   async function refresh() {
     if (!repo) return;
     setLoading(true);
     // const minDelay = new Promise((resolve) => setTimeout(resolve, 400));
     try {
       const [l] = await Promise.all([
-        ipc.repos.commitLog(repo.path, 200, null, allRefs),
+        ipc.repos.commitLog(repo.path, 300, null, allRefs),
         // minDelay,
       ]);
       setLog(l.commits);
@@ -115,7 +156,7 @@ export function HistoryPane({
     let cancelled = false;
     setLoading(true);
     ipc.repos
-      .commitLog(repo.path, 200, null, allRefs)
+      .commitLog(repo.path, 300, null, allRefs)
       .then((l) => !cancelled && setLog(l.commits))
       .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
       .finally(() => !cancelled && setLoading(false));
@@ -198,6 +239,22 @@ export function HistoryPane({
     }
     return max;
   }, [graphMap]);
+
+  // Virtual slicing calculations for bottom mode
+  const totalBottomHeight = filtered.length * BOTTOM_ROW_HEIGHT;
+  const bottomStartIndex = Math.max(0, Math.floor(bottomScrollTop / BOTTOM_ROW_HEIGHT) - OVERSCAN);
+  const bottomVisibleCount = Math.ceil(bottomViewportHeight / BOTTOM_ROW_HEIGHT) + OVERSCAN * 2;
+  const bottomEndIndex = Math.min(filtered.length, bottomStartIndex + bottomVisibleCount);
+  const bottomVisibleItems = filtered.slice(bottomStartIndex, bottomEndIndex);
+  const bottomOffsetY = bottomStartIndex * BOTTOM_ROW_HEIGHT;
+
+  // Virtual slicing calculations for right mode
+  const totalRightHeight = filtered.length * RIGHT_ROW_HEIGHT;
+  const rightStartIndex = Math.max(0, Math.floor(rightScrollTop / RIGHT_ROW_HEIGHT) - OVERSCAN);
+  const rightVisibleCount = Math.ceil(rightViewportHeight / RIGHT_ROW_HEIGHT) + OVERSCAN * 2;
+  const rightEndIndex = Math.min(filtered.length, rightStartIndex + rightVisibleCount);
+  const rightVisibleItems = filtered.slice(rightStartIndex, rightEndIndex);
+  const rightOffsetY = rightStartIndex * RIGHT_ROW_HEIGHT;
 
   function copySha(sha: string) {
     navigator.clipboard
@@ -370,72 +427,90 @@ export function HistoryPane({
             <div className="flex flex-1 min-h-0 w-full overflow-hidden">
               {/* Left Column: Commits Table */}
               <div className="flex flex-1 min-w-0 flex-col h-full overflow-hidden">
-                <ul className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-border/30">
+                <div
+                  ref={bottomScrollRef}
+                  onScroll={(e) => setBottomScrollTop(e.currentTarget.scrollTop)}
+                  className="flex-1 overflow-y-auto scrollbar-thin"
+                >
                   {filtered.length === 0 ? (
-                    <li className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
+                    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
                       <GitCommit className="size-6 opacity-50" />
                       {loading ? t("common.loading", "Loading…") : t("history.empty", "No commits yet")}
-                    </li>
+                    </div>
                   ) : (
-                    filtered.map((c) => (
-                      <li
-                        key={c.id}
-                        onClick={() => setSelectedOid(c.id)}
-                        className={cn(
-                          "group flex items-center justify-between gap-2 px-2 py-1 text-xs transition-colors hover:bg-accent cursor-pointer select-none",
-                          selectedOid === c.id && "bg-accent/80 font-medium",
-                          hashed &&
-                            highlightSha &&
-                            c.id.startsWith(highlightSha.slice(0, 7)) &&
-                            "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
-                        )}
+                    <div style={{ height: `${totalBottomHeight}px`, position: "relative" }}>
+                      <ul
+                        style={{
+                          transform: `translateY(${bottomOffsetY}px)`,
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                        }}
+                        className="divide-y divide-border/30"
                       >
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          {/* Git Graph Node Dot & Branch Lines */}
-                          <GitGraphCell
-                            data={graphMap.get(c.id)}
-                            rowHeight={28}
-                            totalMaxLanes={totalMaxLanes}
-                          />
-
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copySha(c.id);
-                            }}
-                            className="inline-flex items-center gap-1 rounded font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground shrink-0"
-                            title={t("history.copySha", "Copy SHA")}
+                        {bottomVisibleItems.map((c) => (
+                          <li
+                            key={c.id}
+                            onClick={() => setSelectedOid(c.id)}
+                            style={{ height: `${BOTTOM_ROW_HEIGHT}px` }}
+                            className={cn(
+                              "group flex items-center justify-between gap-2 px-2 text-xs transition-colors hover:bg-accent cursor-pointer select-none box-border",
+                              selectedOid === c.id && "bg-accent/80 font-medium",
+                              hashed &&
+                                highlightSha &&
+                                c.id.startsWith(highlightSha.slice(0, 7)) &&
+                                "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
+                            )}
                           >
-                            {c.short_id}
-                            <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
-                          </button>
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              {/* Git Graph Node Dot & Branch Lines */}
+                              <GitGraphCell
+                                data={graphMap.get(c.id)}
+                                rowHeight={28}
+                                totalMaxLanes={totalMaxLanes}
+                              />
 
-                          {c.refs.length > 0 && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              {c.refs.slice(0, 2).map((r) => (
-                                <RefBadge key={r} name={r} />
-                              ))}
-                              {c.refs.length > 2 && (
-                                <span className="text-[10px] text-muted-foreground">
-                                  +{c.refs.length - 2}
-                                </span>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  copySha(c.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground shrink-0"
+                                title={t("history.copySha", "Copy SHA")}
+                              >
+                                {c.short_id}
+                                <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
+                              </button>
+
+                              {c.refs.length > 0 && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {c.refs.slice(0, 2).map((r) => (
+                                    <RefBadge key={r} name={r} />
+                                  ))}
+                                  {c.refs.length > 2 && (
+                                    <span className="text-[10px] text-muted-foreground">
+                                      +{c.refs.length - 2}
+                                    </span>
+                                  )}
+                                </div>
                               )}
+
+                              <span className="truncate text-foreground text-xs">{c.summary}</span>
                             </div>
-                          )}
 
-                          <span className="truncate text-foreground text-xs">{c.summary}</span>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0 text-muted-foreground text-[11px] pl-2">
-                          <span className="truncate max-w-[130px]">{c.author_name}</span>
-                          <time className="shrink-0">
-                            {formatRelativeTime(c.timestamp * 1000)}
-                          </time>
-                        </div>
-                      </li>
-                    ))
+                            <div className="flex items-center gap-3 shrink-0 text-muted-foreground text-[11px] pl-2">
+                              <span className="truncate max-w-[130px]">{c.author_name}</span>
+                              <time className="shrink-0">
+                                {formatRelativeTime(c.timestamp * 1000)}
+                              </time>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
-                </ul>
+                </div>
               </div>
 
               {/* Right Column: Commit Detail */}
@@ -508,76 +583,93 @@ export function HistoryPane({
                 )}
               </AnimatePresence>
 
-              <ul className="flex-1 overflow-y-auto scrollbar-thin">
+              <div
+                ref={rightScrollRef}
+                onScroll={(e) => setRightScrollTop(e.currentTarget.scrollTop)}
+                className="flex-1 overflow-y-auto scrollbar-thin"
+              >
                 {filtered.length === 0 ? (
-                  <li className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
+                  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
                     <GitCommit className="size-6 opacity-50" />
                     {loading ? t("common.loading", "Loading…") : t("history.empty", "No commits yet")}
-                  </li>
+                  </div>
                 ) : (
-                  filtered.map((c) => (
-                    <li
-                      key={c.id}
-                      onClick={() => setSelectedOid(c.id)}
-                      className={cn(
-                        "group flex items-start gap-2 border-b px-3 py-2.5 transition-colors hover:bg-accent cursor-pointer",
-                        selectedOid === c.id && "bg-accent",
-                        hashed &&
-                          highlightSha &&
-                          c.id.startsWith(highlightSha.slice(0, 7)) &&
-                          "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
-                      )}
+                  <div style={{ height: `${totalRightHeight}px`, position: "relative" }}>
+                    <ul
+                      style={{
+                        transform: `translateY(${rightOffsetY}px)`,
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                      }}
                     >
-                      {/* Git Graph Node Dot & Branch Lines */}
-                      <div className="pt-0.5 shrink-0">
-                        <GitGraphCell
-                          data={graphMap.get(c.id)}
-                          rowHeight={36}
-                          totalMaxLanes={totalMaxLanes}
-                        />
-                      </div>
+                      {rightVisibleItems.map((c) => (
+                        <li
+                          key={c.id}
+                          onClick={() => setSelectedOid(c.id)}
+                          style={{ height: `${RIGHT_ROW_HEIGHT}px` }}
+                          className={cn(
+                            "group flex items-start gap-2 border-b px-3 py-2 transition-colors hover:bg-accent cursor-pointer box-border",
+                            selectedOid === c.id && "bg-accent",
+                            hashed &&
+                              highlightSha &&
+                              c.id.startsWith(highlightSha.slice(0, 7)) &&
+                              "bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30",
+                          )}
+                        >
+                          {/* Git Graph Node Dot & Branch Lines */}
+                          <div className="pt-0.5 shrink-0">
+                            <GitGraphCell
+                              data={graphMap.get(c.id)}
+                              rowHeight={36}
+                              totalMaxLanes={totalMaxLanes}
+                            />
+                          </div>
 
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-baseline gap-2">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              copySha(c.id);
-                            }}
-                            className="inline-flex items-center gap-1 rounded font-mono text-xs text-muted-foreground transition-colors hover:text-foreground shrink-0"
-                            title={t("history.copySha", "Copy SHA")}
-                          >
-                            {c.short_id}
-                            <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
-                          </button>
-                          <span className="flex-1 truncate text-sm">{c.summary}</span>
-                          <time className="shrink-0 text-xs text-muted-foreground">
-                            {formatRelativeTime(c.timestamp * 1000)}
-                          </time>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <span>{c.author_name}</span>
-                          {c.refs.length > 0 && (
-                            <span className="flex flex-wrap items-center gap-1">
-                              {c.refs.slice(0, 3).map((r) => (
-                                <RefBadge key={r} name={r} />
-                              ))}
-                              {c.refs.length > 3 && (
-                                <span className="text-[10px] opacity-70">
-                                  +{c.refs.length - 3}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  copySha(c.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded font-mono text-xs text-muted-foreground transition-colors hover:text-foreground shrink-0"
+                                title={t("history.copySha", "Copy SHA")}
+                              >
+                                {c.short_id}
+                                <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
+                              </button>
+                              <span className="flex-1 truncate text-sm">{c.summary}</span>
+                              <time className="shrink-0 text-xs text-muted-foreground">
+                                {formatRelativeTime(c.timestamp * 1000)}
+                              </time>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                              <span>{c.author_name}</span>
+                              {c.refs.length > 0 && (
+                                <span className="flex flex-wrap items-center gap-1">
+                                  {c.refs.slice(0, 3).map((r) => (
+                                    <RefBadge key={r} name={r} />
+                                  ))}
+                                  {c.refs.length > 3 && (
+                                    <span className="text-[10px] opacity-70">
+                                      +{c.refs.length - 3}
+                                    </span>
+                                  )}
                                 </span>
                               )}
-                            </span>
-                          )}
-                          {c.body && (
-                            <span className="truncate">· {c.body.split("\n")[0]}</span>
-                          )}
-                        </div>
-                      </div>
-                    </li>
-                  ))
+                              {c.body && (
+                                <span className="truncate">· {c.body.split("\n")[0]}</span>
+                              )}
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
-              </ul>
+              </div>
             </>
           )}
         </>
@@ -1427,6 +1519,24 @@ function FileGroupList({
   });
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
+  const fileScrollRef = useRef<HTMLDivElement>(null);
+  const [fileScrollTop, setFileScrollTop] = useState(0);
+  const [fileViewportHeight, setFileViewportHeight] = useState(300);
+
+  useEffect(() => {
+    const el = fileScrollRef.current;
+    if (!el) return;
+    const obs = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) {
+          setFileViewportHeight(entry.contentRect.height);
+        }
+      }
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [viewMode]);
+
   useEffect(() => {
     setLimitCount(100);
   }, [files]);
@@ -1445,10 +1555,6 @@ function FileGroupList({
         (f.old_path && f.old_path.toLowerCase().includes(q)),
     );
   }, [files, filter]);
-
-  const displayedFiles = useMemo(() => {
-    return filteredFiles.slice(0, limitCount);
-  }, [filteredFiles, limitCount]);
 
   const treeNodes = useMemo(() => {
     if (viewMode !== "tree") return [];
@@ -1469,6 +1575,15 @@ function FileGroupList({
     return { added, modified, deleted, renamed };
   }, [files]);
 
+  // Virtual calculations for detail file flat list
+  const DETAIL_FILE_ROW_HEIGHT = 28;
+  const totalFileHeight = filteredFiles.length * DETAIL_FILE_ROW_HEIGHT;
+  const fileStartIndex = Math.max(0, Math.floor(fileScrollTop / DETAIL_FILE_ROW_HEIGHT) - 8);
+  const fileVisibleCount = Math.ceil(fileViewportHeight / DETAIL_FILE_ROW_HEIGHT) + 16;
+  const fileEndIndex = Math.min(filteredFiles.length, fileStartIndex + fileVisibleCount);
+  const fileVisibleItems = filteredFiles.slice(fileStartIndex, fileEndIndex);
+  const fileOffsetY = fileStartIndex * DETAIL_FILE_ROW_HEIGHT;
+
   function copyPath(p: string) {
     navigator.clipboard
       .writeText(p)
@@ -1482,16 +1597,16 @@ function FileGroupList({
 
   const getStatusBadge = (status: FileStatus) => {
     switch (status) {
-      case "added":
-        return (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-            A
-          </span>
-        );
       case "modified":
         return (
           <span className="flex size-4 shrink-0 items-center justify-center rounded bg-amber-500/15 font-mono text-[10px] font-bold text-amber-600 dark:text-amber-400">
             M
+          </span>
+        );
+      case "added":
+        return (
+          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+            A
           </span>
         );
       case "deleted":
@@ -1632,7 +1747,11 @@ function FileGroupList({
       )}
 
       {/* File items list / Tree */}
-      <div className="flex-1 overflow-y-auto scrollbar-thin">
+      <div
+        ref={fileScrollRef}
+        onScroll={(e) => setFileScrollTop(e.currentTarget.scrollTop)}
+        className="flex-1 overflow-y-auto scrollbar-thin"
+      >
         {filteredFiles.length === 0 ? (
           <div className="px-3 py-4 text-center text-xs text-muted-foreground">
             No matching files
@@ -1673,100 +1792,100 @@ function FileGroupList({
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-border/20">
-            {displayedFiles.map((f) => {
-              const lastSlash = f.path.lastIndexOf("/");
-              const dir = lastSlash >= 0 ? f.path.slice(0, lastSlash + 1) : "";
-              const filename = lastSlash >= 0 ? f.path.slice(lastSlash + 1) : f.path;
-              const isSelected = selectedPath === f.path;
+          <div style={{ height: `${totalFileHeight}px`, position: "relative" }}>
+            <ul
+              style={{
+                transform: `translateY(${fileOffsetY}px)`,
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: 0,
+              }}
+              className="divide-y divide-border/20"
+            >
+              {fileVisibleItems.map((f) => {
+                const lastSlash = f.path.lastIndexOf("/");
+                const dir = lastSlash >= 0 ? f.path.slice(0, lastSlash + 1) : "";
+                const filename = lastSlash >= 0 ? f.path.slice(lastSlash + 1) : f.path;
+                const isSelected = selectedPath === f.path;
 
-              return (
-                <li
-                  key={`${f.old_path ?? f.path}-${f.status}`}
-                  onClick={() => onSelectFile?.(f)}
-                  className={cn(
-                    "group flex items-center justify-between gap-2 px-3 py-1.5 text-xs transition-colors cursor-pointer select-none",
-                    isSelected
-                      ? "bg-primary/15 font-medium border-l-2 border-primary"
-                      : "hover:bg-accent/60",
-                  )}
-                >
-                  <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
-                    {getStatusBadge(f.status as FileStatus)}
+                return (
+                  <li
+                    key={`${f.old_path ?? f.path}-${f.status}`}
+                    onClick={() => onSelectFile?.(f)}
+                    style={{ height: `${DETAIL_FILE_ROW_HEIGHT}px` }}
+                    className={cn(
+                      "group flex items-center justify-between gap-2 px-3 text-xs transition-colors cursor-pointer select-none box-border",
+                      isSelected
+                        ? "bg-primary/15 font-medium border-l-2 border-primary"
+                        : "hover:bg-accent/60",
+                    )}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
+                      {getStatusBadge(f.status as FileStatus)}
 
-                    <div className="truncate flex items-baseline gap-1.5 min-w-0">
-                      <span
-                        className={cn(
-                          "font-medium shrink-0",
-                          isSelected ? "text-primary font-bold" : "text-foreground",
+                      <div className="truncate flex items-baseline gap-1.5 min-w-0">
+                        <span
+                          className={cn(
+                            "font-medium shrink-0",
+                            isSelected ? "text-primary font-bold" : "text-foreground",
+                          )}
+                        >
+                          {filename}
+                        </span>
+                        {dir && (
+                          <span className="text-[10px] text-muted-foreground/60 truncate font-mono">
+                            {dir}
+                          </span>
+                        )}
+                        {f.old_path && f.old_path !== f.path && (
+                          <span className="text-[10px] text-muted-foreground/60 truncate">
+                            (← {f.old_path})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Hover actions */}
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copyPath(f.path);
+                        }}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                        title={t("history.copyPath", "Copy relative file path")}
+                      >
+                        {copiedPath === f.path ? (
+                          <Check className="size-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCheckout(f.path);
+                        }}
+                        disabled={busy !== null}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+                        title={t(
+                          "history.detail.revertToWorking",
+                          "Restore file to working tree",
                         )}
                       >
-                        {filename}
-                      </span>
-                      {dir && (
-                        <span className="text-[10px] text-muted-foreground/60 truncate font-mono">
-                          {dir}
-                        </span>
-                      )}
-                      {f.old_path && f.old_path !== f.path && (
-                        <span className="text-[10px] text-muted-foreground/60 truncate">
-                          (← {f.old_path})
-                        </span>
-                      )}
+                        {busy === `file-${f.path}` ? (
+                          <RefreshCw className="size-3 animate-spin" />
+                        ) : (
+                          <RotateCcw className="size-3" />
+                        )}
+                      </button>
                     </div>
-                  </div>
-
-                  {/* Hover actions */}
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        copyPath(f.path);
-                      }}
-                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                      title={t("history.copyPath", "Copy relative file path")}
-                    >
-                      {copiedPath === f.path ? (
-                        <Check className="size-3 text-emerald-500" />
-                      ) : (
-                        <Copy className="size-3" />
-                      )}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCheckout(f.path);
-                      }}
-                      disabled={busy !== null}
-                      className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-                      title={t(
-                        "history.detail.revertToWorking",
-                        "Restore file to working tree",
-                      )}
-                    >
-                      {busy === `file-${f.path}` ? (
-                        <RefreshCw className="size-3 animate-spin" />
-                      ) : (
-                        <RotateCcw className="size-3" />
-                      )}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-            {filteredFiles.length > limitCount && (
-              <li className="p-2.5 text-center bg-muted/10">
-                <button
-                  onClick={() => setLimitCount((prev) => prev + 200)}
-                  className="text-xs text-primary font-medium hover:underline py-1 px-3 rounded bg-muted/40 hover:bg-muted/80 transition-colors cursor-pointer"
-                >
-                  {t("common.showMoreFiles", "Show more ({{remaining}} remaining)", {
-                    remaining: filteredFiles.length - limitCount,
-                  })}
-                </button>
-              </li>
-            )}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </div>
     </div>

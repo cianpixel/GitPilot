@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   FilePlus,
   FolderPlus,
@@ -81,6 +82,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
+  // Selection state for multi-select (Ctrl+Click / Ctrl+RightClick)
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+
   // Creation / Rename inline states
   const [creatingType, setCreatingType] = useState<"file" | "folder" | null>(null);
   const [creatingInDir, setCreatingInDir] = useState<string>("");
@@ -104,11 +108,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     expandedFolders,
     toggleFolder,
     setFolderExpanded,
+    expandAllFolders,
     collapseAllFolders,
     setViewMode,
   } = useEditorStore();
 
-  const { activeProfileId, uploadSingle } = useSftpStore();
+  const {
+    activeProfileId,
+    uploadSingle,
+    cancelTransfer,
+    isTransferring,
+    activeTransfer,
+    loadProfiles,
+  } = useSftpStore();
+
+  // Preload SFTP profiles for active repository so upload to sftp works on first click
+  useEffect(() => {
+    if (activeRepoId) {
+      void loadProfiles(activeRepoId);
+    }
+  }, [activeRepoId, loadProfiles]);
 
   const inFlightDirsRef = useRef<Set<string>>(new Set());
 
@@ -167,9 +186,19 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     }
   }, [repoPath, refreshKey, loadDirectory]);
 
-  // Auto-expand parent folders for activeTabPath so the active file is visible in tree
+  const lastExpandedTabPathRef = useRef<string | null>(null);
+
+  // Auto-expand parent folders ONLY when activeTabPath changes (opening a new file or switching tabs)
   useEffect(() => {
-    if (!activeTabPath || !repoPath) return;
+    if (!activeTabPath || !repoPath) {
+      lastExpandedTabPathRef.current = null;
+      return;
+    }
+    if (lastExpandedTabPathRef.current === activeTabPath) {
+      return;
+    }
+    lastExpandedTabPathRef.current = activeTabPath;
+
     const cleanPath = activeTabPath.replace(/\\/g, "/");
     const segments = cleanPath.split("/");
     if (segments.length <= 1) return; // In root dir
@@ -182,16 +211,22 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       parentPaths.push(cur);
     }
 
-    // Expand and load any unexpanded/unloaded parent directories
+    // Expand and load any unexpanded parent directories for this file
+    const curExpanded = useEditorStore.getState().expandedFolders;
     parentPaths.forEach((dir) => {
-      if (!expandedFolders[dir]) {
+      if (!curExpanded[dir]) {
         setFolderExpanded(dir, true);
       }
-      if (!dirMap[dir] && !loadingDirs[dir]) {
-        void loadDirectory(dir);
-      }
+      void loadDirectory(dir);
     });
-  }, [activeTabPath, repoPath, expandedFolders, dirMap, loadingDirs, setFolderExpanded, loadDirectory]);
+  }, [activeTabPath, repoPath, setFolderExpanded, loadDirectory]);
+
+  // Sync selectedPaths with activeTabPath when switching tabs
+  useEffect(() => {
+    if (activeTabPath) {
+      setSelectedPaths(new Set([activeTabPath]));
+    }
+  }, [activeTabPath]);
 
   // Measure container height dynamically
   useEffect(() => {
@@ -220,6 +255,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     },
     [expandedFolders, toggleFolder, dirMap, loadDirectory],
   );
+
+  // Expand all loaded folders
+  const handleExpandAll = useCallback(() => {
+    const allExpanded: Record<string, boolean> = {};
+    for (const dir of Object.keys(dirMap)) {
+      if (dir) allExpanded[dir] = true;
+    }
+    expandAllFolders(allExpanded);
+  }, [dirMap, expandAllFolders]);
 
   // Search on-demand
   useEffect(() => {
@@ -268,9 +312,31 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     }
   }, [creatingType, renamingNode]);
 
-  // Handle clicking a file -> read and open in Editor
+  // Close context menu on outside click
+  useEffect(() => {
+    const handleOutsideClick = () => setContextMenu(null);
+    window.addEventListener("click", handleOutsideClick);
+    return () => window.removeEventListener("click", handleOutsideClick);
+  }, []);
+
+  // Handle clicking a file -> read and open in Editor (or toggle selection with Ctrl/Meta)
   const handleFileClick = useCallback(
-    async (node: TreeNode) => {
+    async (node: TreeNode, e?: React.MouseEvent) => {
+      if (e?.ctrlKey || e?.metaKey) {
+        setSelectedPaths((prev) => {
+          const next = new Set(prev);
+          if (next.has(node.path)) {
+            next.delete(node.path);
+          } else {
+            next.add(node.path);
+          }
+          return next;
+        });
+        return;
+      }
+
+      setSelectedPaths(new Set([node.path]));
+
       if (node.isDir) {
         handleToggleFolder(node.path);
         return;
@@ -453,6 +519,37 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     return rows;
   }, [dirMap, expandedFolders, searchMatches, folderLimits]);
 
+  const targetTabToScrollRef = useRef<string | null>(null);
+
+  // Set target to scroll when activeTabPath changes
+  useEffect(() => {
+    targetTabToScrollRef.current = activeTabPath;
+  }, [activeTabPath]);
+
+  // Auto-scroll active file into view ONLY when activeTabPath changed and target is pending
+  useEffect(() => {
+    const targetPath = targetTabToScrollRef.current;
+    if (!targetPath) return;
+
+    const cleanPath = targetPath.replace(/\\/g, "/");
+    const idx = flatVisibleRows.findIndex(
+      (r) => r.node && r.node.path.replace(/\\/g, "/") === cleanPath,
+    );
+
+    if (idx >= 0 && scrollContainerRef.current) {
+      targetTabToScrollRef.current = null; // Mark as scrolled
+      const targetTop = idx * ROW_HEIGHT;
+      const curScroll = scrollContainerRef.current.scrollTop;
+      const curHeight = scrollContainerRef.current.clientHeight || 600;
+      if (targetTop < curScroll || targetTop > curScroll + curHeight - ROW_HEIGHT * 2) {
+        scrollContainerRef.current.scrollTo({
+          top: Math.max(0, targetTop - curHeight / 2 + ROW_HEIGHT / 2),
+          behavior: "smooth",
+        });
+      }
+    }
+  }, [activeTabPath, flatVisibleRows]);
+
   // Virtual windowing calculations (only renders ~30-40 DOM elements)
   const totalCount = flatVisibleRows.length;
   const totalHeight = totalCount * ROW_HEIGHT;
@@ -510,6 +607,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             <FolderPlus className="size-3.5" />
           </button>
 
+          {/* Expand All */}
+          <button
+            onClick={handleExpandAll}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+            title={t("editor.expandAll", "Expand All")}
+            aria-label="Expand All"
+          >
+            <FolderTree className="size-3.5" />
+          </button>
+
+          {/* Collapse All */}
+          <button
+            onClick={collapseAllFolders}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+            title={t("editor.collapseAll", "Collapse All Folders")}
+            aria-label="Collapse All"
+          >
+            <FolderMinus className="size-3.5" />
+          </button>
+
           {/* Refresh Root */}
           <button
             onClick={() => {
@@ -527,18 +644,69 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
           >
             <RefreshCw className={cn("size-3.5", rootLoading && "animate-spin text-primary")} />
           </button>
-
-          {/* Collapse All */}
-          <button
-            onClick={collapseAllFolders}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
-            title={t("editor.collapseAll", "Collapse All Folders")}
-            aria-label="Collapse All"
-          >
-            <FolderMinus className="size-3.5" />
-          </button>
         </div>
       </header>
+
+      {/* Floating Transfer Progress Overlay */}
+      <AnimatePresence>
+        {isTransferring && activeTransfer && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="px-3 py-1.5 bg-primary/10 border-b border-primary/20 text-xs shrink-0 overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-1.5 truncate font-mono text-[11px] min-w-0 flex-1">
+                <Loader2 className="size-3 animate-spin text-primary shrink-0" />
+                <span className="font-semibold text-primary capitalize shrink-0">
+                  {activeTransfer.direction === "upload" ? "Uploading" : "Downloading"}
+                  {activeTransfer.total > 0 ? ` (${activeTransfer.current}/${activeTransfer.total}):` : ":"}
+                </span>
+                <span className="text-foreground truncate" title={activeTransfer.file}>
+                  {activeTransfer.file}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activeTransfer.total > 1 ? (
+                  <div className="flex items-center gap-1 font-mono text-[10px]">
+                    <span
+                      className="text-muted-foreground bg-background/80 px-1.5 py-0.5 rounded border border-border/50"
+                      title="Current file progress"
+                    >
+                      File: <span className="font-medium text-foreground">{activeTransfer.filePercent ?? activeTransfer.percent}%</span>
+                    </span>
+                    <span
+                      className="text-primary font-semibold bg-primary/15 px-1.5 py-0.5 rounded border border-primary/30"
+                      title="Overall total progress"
+                    >
+                      Total: {activeTransfer.percent}%
+                    </span>
+                  </div>
+                ) : (
+                  <span className="font-mono text-primary font-semibold text-[11px]">
+                    {activeTransfer.percent}%
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void cancelTransfer()}
+                  className="p-1 rounded text-destructive hover:bg-destructive/15 transition-colors cursor-pointer flex items-center justify-center"
+                  title={t("sftp.cancelTransfer", "Cancel transfer")}
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            </div>
+            <div className="w-full h-1 rounded-full bg-primary/20 overflow-hidden">
+              <div
+                className="h-full bg-primary transition-all duration-200 rounded-full"
+                style={{ width: `${Math.max(5, activeTransfer.percent)}%` }}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Filter / Search Bar */}
       <div className="border-b px-2.5 py-1.5 bg-muted/20">
@@ -570,6 +738,11 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       <div
         ref={scrollContainerRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onClick={(e) => {
+          if (e.target === scrollContainerRef.current) {
+            setSelectedPaths(new Set());
+          }
+        }}
         className="flex-1 overflow-y-auto overflow-x-hidden p-0 scrollbar-thin relative"
       >
         {/* Inline Create Input at Root level */}
@@ -730,14 +903,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 const isCreatingHere = creatingInDir === node.path && creatingType !== null;
                 const isRenaming = renamingNode?.path === node.path;
                 const isLoading = Boolean(loadingDirs[node.path]);
+                const isSelected = selectedPaths.has(node.path);
 
                 return (
                   <div key={node.path} className="flex flex-col">
                     <div
-                      onClick={() => handleFileClick(node)}
+                      onClick={(e) => handleFileClick(node, e)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        if (e.ctrlKey || e.metaKey) {
+                          setSelectedPaths((prev) => {
+                            const next = new Set(prev);
+                            next.add(node.path);
+                            return next;
+                          });
+                        } else {
+                          if (!selectedPaths.has(node.path)) {
+                            setSelectedPaths(new Set([node.path]));
+                          }
+                        }
                         setContextMenu({ x: e.clientX, y: e.clientY, node });
                       }}
                       style={{
@@ -746,9 +931,11 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                       }}
                       className={cn(
                         "group relative flex items-center gap-1.5 pr-2 text-xs select-none cursor-pointer transition-colors rounded-sm",
-                        isActive
-                          ? "bg-accent font-medium text-foreground"
-                          : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
+                        isSelected
+                          ? "bg-primary/15 text-primary font-medium border-l-2 border-l-primary"
+                          : isActive
+                            ? "text-primary/90 font-medium"
+                            : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
                       )}
                     >
                       {/* Chevron for directories */}
@@ -756,6 +943,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                         <span
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (!e.ctrlKey && !e.metaKey) {
+                              setSelectedPaths(new Set([node.path]));
+                            }
                             handleToggleFolder(node.path);
                           }}
                           className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground flex items-center justify-center size-4"
@@ -772,10 +962,14 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                         <span className="w-4 shrink-0" />
                       )}
 
-                      {/* Icon */}
-                      <FileIcon name={node.name} isDir={node.isDir} isOpen={isExpanded} />
+                      {/* File / Folder Icon */}
+                      <FileIcon
+                        name={node.name}
+                        isDir={node.isDir}
+                        isOpen={isExpanded}
+                      />
 
-                      {/* Name or Rename Input */}
+                      {/* Name or inline rename input */}
                       {isRenaming ? (
                         <input
                           ref={inputRef}
@@ -788,34 +982,61 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                           }}
                           onBlur={() => void submitRename()}
                           onClick={(e) => e.stopPropagation()}
-                          className="flex-1 min-w-0 bg-background border border-primary rounded px-1 py-0 text-xs font-mono outline-none text-foreground h-5"
+                          className="flex-1 min-w-0 bg-background border border-primary rounded px-1 text-xs font-mono outline-none text-foreground h-5"
                         />
                       ) : (
-                        <span className="truncate flex-1 text-[12px]">{node.name}</span>
+                        <span className="truncate flex-1 font-mono text-[11px] text-foreground">
+                          {node.name}
+                        </span>
                       )}
 
-                      {/* Quick Context Menu trigger icon */}
+                      {/* Transferring spinner indicator for individual file or folder */}
+                      {isTransferring &&
+                        activeTransfer &&
+                        (() => {
+                          const cleanPath = node.path.replace(/\\/g, "/");
+                          const isExact = activeTransfer.file === cleanPath;
+                          const isChild = activeTransfer.file.startsWith(cleanPath + "/");
+                          if (!isExact && !isChild) return null;
+                          const percentToShow = isExact
+                            ? (activeTransfer.filePercent ?? activeTransfer.percent)
+                            : activeTransfer.percent;
+                          return (
+                            <div className="flex items-center gap-1 text-[10px] text-primary shrink-0 animate-pulse font-mono">
+                              <Loader2 className="size-3 animate-spin" />
+                              <span>{percentToShow}%</span>
+                            </div>
+                          );
+                        })()}
+
+                      {/* Three-dots trigger for context menu */}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setContextMenu({ x: rect.right, y: rect.bottom, node });
+                          setSelectedPaths(new Set([node.path]));
+                          setContextMenu({ x: e.clientX, y: e.clientY, node });
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-background/80 text-muted-foreground hover:text-foreground transition-opacity"
-                        title={t("common.more", "More")}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-opacity"
+                        title={t("common.actions", "Actions")}
                       >
                         <MoreVertical className="size-3" />
                       </button>
                     </div>
 
-                    {/* Inline Create Input under folder */}
+                    {/* Inline Create Input directly under expanded folder */}
                     {node.isDir && isExpanded && isCreatingHere && (
                       <div
-                        style={{ paddingLeft: `${(depth + 1) * 14 + 6}px` }}
-                        className="flex items-center gap-1.5 py-0.5 pr-2 text-xs"
+                        style={{
+                          paddingLeft: `${(depth + 1) * 14 + 6}px`,
+                          height: `${ROW_HEIGHT}px`,
+                        }}
+                        className="flex items-center gap-1.5 pr-2 text-xs bg-muted/20"
                       >
                         <span className="w-4 shrink-0" />
-                        <FileIcon name={creatingName || "new"} isDir={creatingType === "folder"} />
+                        <FileIcon
+                          name={creatingName || "new"}
+                          isDir={creatingType === "folder"}
+                        />
                         <input
                           ref={inputRef}
                           type="text"
@@ -843,146 +1064,271 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         )}
       </div>
 
-      {/* Right Click Context Menu */}
+      {/* Context Menu (Single or Multi-select) */}
       {contextMenu && (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 180),
-            top: Math.min(contextMenu.y, window.innerHeight - 240),
+            left: Math.min(contextMenu.x, window.innerWidth - 200),
+            top: Math.min(contextMenu.y, window.innerHeight - 280),
           }}
-          className="fixed z-50 min-w-[170px] rounded-md border bg-popover p-1 shadow-lg text-xs"
+          className="fixed z-50 min-w-[185px] rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
-          {/* New File / Folder inside this folder */}
-          {contextMenu.node.isDir ? (
+          {selectedPaths.size > 1 ? (
             <>
+              {/* Header showing selected count */}
+              <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-b mb-1">
+                {t("sftp.selectedItems", "{{count}} items selected", {
+                  count: selectedPaths.size,
+                })}
+              </div>
+
+              {/* Upload all selected to SFTP */}
+              <button
+                onClick={async () => {
+                  setContextMenu(null);
+                  let currentProfileId = activeProfileId;
+                  if (!currentProfileId) {
+                    await loadProfiles(activeRepoId);
+                    currentProfileId = useSftpStore.getState().activeProfileId;
+                  }
+                  if (!currentProfileId) {
+                    setViewMode("sftp");
+                    notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
+                    return;
+                  }
+                  const profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
+                  if (!profile) return;
+                  const paths = Array.from(selectedPaths);
+                  try {
+                    useSftpStore.setState({
+                      isTransferring: true,
+                      activeTransfer: {
+                        file: paths[0] || "",
+                        current: 0,
+                        total: 0,
+                        percent: 0,
+                        direction: "upload",
+                      },
+                    });
+                    const count = await ipc.sftp.uploadBatch(
+                      currentProfileId,
+                      repoPath,
+                      profile.remote_path,
+                      paths,
+                    );
+                    notify.success(`Uploaded ${count} file(s) to server.`);
+                  } catch (err: unknown) {
+                    const msg = notify.fromError(err);
+                    if (!msg.toLowerCase().includes("cancel")) {
+                      notify.error(notify.humanize(msg));
+                    }
+                  } finally {
+                    useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
+              >
+                <ArrowUpRight className="size-3.5 text-primary" />
+                <span>
+                  {t("sftp.uploadSelected", "Upload to Server")} ({selectedPaths.size})
+                </span>
+              </button>
+
+              {/* Copy Multiple Relative Paths */}
               <button
                 onClick={() => {
-                  setCreatingType("file");
-                  setCreatingInDir(contextMenu.node.path);
-                  setFolderExpanded(contextMenu.node.path, true);
-                  if (!dirMap[contextMenu.node.path]) {
-                    void loadDirectory(contextMenu.node.path);
-                  }
-                  setCreatingName("");
+                  const text = Array.from(selectedPaths).join("\n");
+                  void navigator.clipboard.writeText(text);
+                  notify.info(t("editor.copiedPath", "Paths copied to clipboard"));
                   setContextMenu(null);
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
               >
-                <FilePlus className="size-3.5 text-blue-500" />
-                <span>{t("editor.newFile", "New File...")}</span>
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span>{t("editor.copyPath", "Copy Relative Path")} ({selectedPaths.size})</span>
               </button>
-              <button
-                onClick={() => {
-                  setCreatingType("folder");
-                  setCreatingInDir(contextMenu.node.path);
-                  setFolderExpanded(contextMenu.node.path, true);
-                  if (!dirMap[contextMenu.node.path]) {
-                    void loadDirectory(contextMenu.node.path);
-                  }
-                  setCreatingName("");
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-              >
-                <FolderPlus className="size-3.5 text-amber-500" />
-                <span>{t("editor.newFolder", "New Folder...")}</span>
-              </button>
+
               <div className="my-1 border-t" />
+
+              {/* Delete Multiple */}
+              <button
+                onClick={async () => {
+                  setContextMenu(null);
+                  const count = selectedPaths.size;
+                  const confirmed = await confirmAction({
+                    title: t("common.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
+                    description: t(
+                      "common.confirmDeleteMultiple",
+                      "Are you sure you want to move {{count}} selected items to Trash?",
+                      { count },
+                    ),
+                    confirmText: t("common.delete", "Move to Trash"),
+                    variant: "danger",
+                  });
+                  if (!confirmed || !repoPath) return;
+
+                  try {
+                    const paths = Array.from(selectedPaths);
+                    await ipc.repos.deleteFiles(repoPath, paths);
+                    for (const p of paths) {
+                      closeTab(p);
+                    }
+                    notify.success(t("common.deletedCount", "Deleted {{count}} items", { count: paths.length }));
+                    setSelectedPaths(new Set());
+                    void loadDirectory("");
+                    const currentExpanded = useEditorStore.getState().expandedFolders;
+                    for (const f of Object.keys(currentExpanded)) {
+                      if (f) void loadDirectory(f);
+                    }
+                  } catch (e) {
+                    console.error("Failed to delete selected files:", e);
+                    notify.error(notify.humanize(notify.fromError(e)));
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-destructive hover:bg-accent cursor-pointer"
+              >
+                <Trash2 className="size-3.5" />
+                <span>{t("common.delete", "Delete")} ({selectedPaths.size})</span>
+              </button>
             </>
           ) : (
             <>
-              {onViewDiff && (
-                <button
-                  onClick={() => {
-                    onViewDiff(contextMenu.node.path);
-                    setContextMenu(null);
-                  }}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-                >
-                  <GitCompare className="size-3.5 text-purple-500" />
-                  <span>{t("editor.viewDiff", "View Git Diff")}</span>
-                </button>
+              {/* New File / Folder inside this folder */}
+              {contextMenu.node.isDir ? (
+                <>
+                  <button
+                    onClick={() => {
+                      setCreatingType("file");
+                      setCreatingInDir(contextMenu.node.path);
+                      setFolderExpanded(contextMenu.node.path, true);
+                      if (!dirMap[contextMenu.node.path]) {
+                        void loadDirectory(contextMenu.node.path);
+                      }
+                      setCreatingName("");
+                      setContextMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+                  >
+                    <FilePlus className="size-3.5 text-blue-500" />
+                    <span>{t("editor.newFile", "New File...")}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setCreatingType("folder");
+                      setCreatingInDir(contextMenu.node.path);
+                      setFolderExpanded(contextMenu.node.path, true);
+                      if (!dirMap[contextMenu.node.path]) {
+                        void loadDirectory(contextMenu.node.path);
+                      }
+                      setCreatingName("");
+                      setContextMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+                  >
+                    <FolderPlus className="size-3.5 text-amber-500" />
+                    <span>{t("editor.newFolder", "New Folder...")}</span>
+                  </button>
+                  <div className="my-1 border-t" />
+                </>
+              ) : (
+                <>
+                  {onViewDiff && (
+                    <button
+                      onClick={() => {
+                        onViewDiff(contextMenu.node.path);
+                        setContextMenu(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+                    >
+                      <GitCompare className="size-3.5 text-purple-500" />
+                      <span>{t("editor.viewDiff", "View Git Diff")}</span>
+                    </button>
+                  )}
+                </>
               )}
+
+              {/* Rename */}
+              <button
+                onClick={() => {
+                  setRenamingNode(contextMenu.node);
+                  setRenamingName(contextMenu.node.name);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <Pencil className="size-3.5 text-muted-foreground" />
+                <span>{t("common.rename", "Rename...")}</span>
+              </button>
+
+              {/* Reveal in OS File Explorer */}
+              <button
+                onClick={async () => {
+                  try {
+                    await ipc.repos.openInFileManager(repoPath, contextMenu.node.path);
+                  } catch (e) {
+                    notify.error(notify.humanize(notify.fromError(e)));
+                  }
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FolderOpen className="size-3.5 text-amber-500" />
+                <span>{t("actions.revealInExplorer", "Reveal in Explorer")}</span>
+              </button>
+
+              {/* Copy Relative Path */}
+              <button
+                onClick={() => {
+                  void navigator.clipboard.writeText(contextMenu.node.path);
+                  notify.info(t("editor.copiedPath", "Path copied to clipboard"));
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span>{t("editor.copyPath", "Copy Relative Path")}</span>
+              </button>
+
+              {/* SFTP Upload / Sync */}
+              <button
+                onClick={async () => {
+                  const node = contextMenu.node;
+                  setContextMenu(null);
+                  let currentProfileId = activeProfileId;
+                  if (!currentProfileId) {
+                    await loadProfiles(activeRepoId);
+                    currentProfileId = useSftpStore.getState().activeProfileId;
+                  }
+                  if (!currentProfileId) {
+                    setViewMode("sftp");
+                    notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
+                    return;
+                  }
+                  await uploadSingle(repoPath, node.path);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
+              >
+                <ArrowUpRight className="size-3.5 text-primary" />
+                <span>{t("sftp.uploadToSftp", "Upload to SFTP Server")}</span>
+              </button>
+
+              <div className="my-1 border-t" />
+
+              {/* Delete */}
+              <button
+                onClick={() => {
+                  const node = contextMenu.node;
+                  setContextMenu(null);
+                  void handleDelete(node);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-destructive hover:bg-accent cursor-pointer"
+              >
+                <Trash2 className="size-3.5" />
+                <span>{t("common.delete", "Delete")}</span>
+              </button>
             </>
           )}
-
-          {/* Rename */}
-          <button
-            onClick={() => {
-              setRenamingNode(contextMenu.node);
-              setRenamingName(contextMenu.node.name);
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-          >
-            <Pencil className="size-3.5 text-muted-foreground" />
-            <span>{t("common.rename", "Rename...")}</span>
-          </button>
-
-          {/* Reveal in OS File Explorer */}
-          <button
-            onClick={async () => {
-              try {
-                await ipc.repos.openInFileManager(repoPath, contextMenu.node.path);
-              } catch (e) {
-                notify.error(notify.humanize(notify.fromError(e)));
-              }
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-          >
-            <FolderOpen className="size-3.5 text-amber-500" />
-            <span>{t("actions.revealInExplorer", "Reveal in Explorer")}</span>
-          </button>
-
-          {/* Copy Relative Path */}
-          <button
-            onClick={() => {
-              void navigator.clipboard.writeText(contextMenu.node.path);
-              notify.info(t("editor.copiedPath", "Path copied to clipboard"));
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-          >
-            <Copy className="size-3.5 text-muted-foreground" />
-            <span>{t("editor.copyPath", "Copy Relative Path")}</span>
-          </button>
-
-          {/* SFTP Upload / Sync */}
-          {!contextMenu.node.isDir && (
-            <button
-              onClick={async () => {
-                const node = contextMenu.node;
-                setContextMenu(null);
-                if (!activeProfileId) {
-                  setViewMode("sftp");
-                  notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
-                  return;
-                }
-                await uploadSingle(repoPath, node.path);
-              }}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
-            >
-              <ArrowUpRight className="size-3.5 text-primary" />
-              <span>{t("sftp.uploadToSftp", "Upload to SFTP Server")}</span>
-            </button>
-          )}
-
-          <div className="my-1 border-t" />
-
-          {/* Delete */}
-          <button
-            onClick={() => {
-              const node = contextMenu.node;
-              setContextMenu(null);
-              void handleDelete(node);
-            }}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-destructive hover:bg-accent cursor-pointer"
-          >
-            <Trash2 className="size-3.5" />
-            <span>{t("common.delete", "Delete")}</span>
-          </button>
         </div>
       )}
     </div>
