@@ -16,6 +16,7 @@ import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
 import { useEditorStore, detectLanguage, isImagePath } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
+import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
@@ -225,7 +226,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const handleSave = useCallback(async () => {
     const curPath = activeTabPathRef.current;
     const activeTab = activeTabRef.current;
-    if (!activeTab || saving || !curPath) return;
+    if (!activeTab || activeTab.isImage || activeTab.isDiff || saving || !curPath) return;
 
     // Read directly from editor model if available for exact fresh content
     const model = editorRef.current?.getModel();
@@ -261,7 +262,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     } finally {
       setSaving(false);
     }
-  }, [repoPath, saving, markSaved, onFileSaved, t]);
+  }, [openTabs, activeTabPath, repoPath, saving, markSaved, onFileSaved, t]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S at window level
   useEffect(() => {
@@ -302,10 +303,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     const isRemote =
       curPath.startsWith("/") ||
       curPath.startsWith("\\") ||
+      curPath.startsWith("diff:") ||
       !curRepo;
 
     if (isRemote) {
-      // Remote files are loaded directly from SFTP
+      // Remote or Diff files are loaded directly from SFTP
       return;
     }
 
@@ -381,7 +383,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       }
 
       const tab = openTabsRef.current.find((t) => t.path === targetPath);
-      if (!tab || tab.isImage) {
+      if (!tab || tab.isImage || tab.isDiff) {
         editor.setModel(null);
         return;
       }
@@ -597,7 +599,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                 )}
                 title={tab.path}
               >
-                <FileIcon name={tab.title} isDir={false} />
+                {tab.isDiff ? (
+                  <GitCompare className="size-3.5 text-primary shrink-0" />
+                ) : (
+                  <FileIcon name={tab.title} isDir={false} />
+                )}
                 <span className="truncate max-w-[140px] text-[12px]">{tab.title}</span>
 
                 {/* Dirty indicator or Close button */}
@@ -630,7 +636,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         </div>
 
         {/* Editor Actions */}
-        {activeTab && !activeTab.isImage && (
+        {activeTab && !activeTab.isImage && !activeTab.isDiff && (
           <div className="flex items-center gap-1 shrink-0 px-1">
             {/* Save Button */}
             <button
@@ -746,6 +752,14 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
               </div>
             </div>
           </div>
+        ) : activeTab.isDiff ? (
+          <SftpDiffViewer
+            key={activeTab.path}
+            localBase={repoPath}
+            relativePath={activeTab.path.replace(/^diff:/, "")}
+            onClose={() => closeTab(activeTab.path)}
+            onFileSaved={onFileSaved}
+          />
         ) : activeTab.isImage ? (
           /* High-Performance Image Viewer */
           <ImageViewer
@@ -761,7 +775,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       </div>
 
       {/* Editor Status Bar Footer */}
-      {activeTab && !activeTab.isImage && (
+      {activeTab && !activeTab.isImage && !activeTab.isDiff && (
         <footer className="flex h-6 shrink-0 items-center justify-between border-t bg-muted/20 px-3 text-[11px] text-muted-foreground font-mono select-none">
           <div className="flex items-center gap-3">
             <span>

@@ -12,6 +12,8 @@ import {
   ChevronRight,
   ChevronDown,
   CheckCheck,
+  Check,
+  Minus,
   FolderTree,
   FolderMinus,
   FileCode2,
@@ -625,6 +627,10 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     flatVisibleRows.length > 0 &&
     flatVisibleRows.every((r) => r.item && selectedRemotePaths.has(r.item.path));
 
+  const someVisibleSelected =
+    !allVisibleSelected &&
+    flatVisibleRows.some((r) => r.item && selectedRemotePaths.has(r.item.path));
+
   const toggleSelectAll = () => {
     if (allVisibleSelected) {
       setSelectedRemotePaths(new Set());
@@ -761,27 +767,39 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
       {/* Batch Action Bar */}
       {selectedRemotePaths.size > 0 && (
-        <div className="flex items-center justify-between px-3 py-1 bg-primary/10 border-b border-primary/20 text-xs shrink-0 animate-in slide-in-from-top-1">
-          <span className="font-medium text-primary text-[11px]">
-            {t("sftp.selectedItems", "{{count}} items selected", {
-              count: selectedRemotePaths.size,
-            })}
-          </span>
+        <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/60 text-xs shrink-0 animate-in slide-in-from-top-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-semibold text-foreground text-[11px]">
+              {t("sftp.selectedItems", "{{count}} items selected", {
+                count: selectedRemotePaths.size,
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedRemotePaths(new Set())}
+              className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+              title={t("actions.clearSelection", "Clear selection")}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
           <div className="flex items-center gap-1.5">
             <button
               disabled={isTransferring}
               onClick={handleBatchDownload}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500 text-white hover:bg-amber-600 text-[11px] font-medium cursor-pointer"
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded border border-border bg-background hover:bg-accent hover:text-foreground text-foreground text-[11px] font-medium transition-all shadow-xs disabled:opacity-50 cursor-pointer"
+              title={t("sftp.downloadSelected", "Download to Local")}
             >
-              <Download className="size-3" />
-              <span>{t("sftp.downloadSelected", "Download")}</span>
+              <Download className="size-3 text-primary" />
+              <span>{t("sftp.downloadSelected", "Download to Local")}</span>
             </button>
             <button
               onClick={handleBatchDelete}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-destructive text-destructive-foreground hover:bg-destructive/90 text-[11px] font-medium cursor-pointer"
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 text-[11px] font-medium transition-all shadow-xs cursor-pointer"
+              title={t("actions.delete", "Delete")}
             >
               <Trash2 className="size-3" />
-              <span>{t("actions.remove", "Delete")}</span>
+              <span>{t("actions.delete", "Delete")}</span>
             </button>
           </div>
         </div>
@@ -791,13 +809,26 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       {flatVisibleRows.length > 0 && (
         <div className="flex items-center justify-between px-2.5 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <input
-              type="checkbox"
-              checked={allVisibleSelected}
-              onChange={toggleSelectAll}
-              className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
+            <div
+              role="checkbox"
+              aria-checked={allVisibleSelected}
+              onClick={toggleSelectAll}
+              className={cn(
+                "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                allVisibleSelected
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : someVisibleSelected
+                    ? "border-primary bg-primary/20 text-primary"
+                    : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+              )}
               title="Select / Deselect all visible"
-            />
+            >
+              {allVisibleSelected ? (
+                <Check className="size-2.5 stroke-[2.5]" />
+              ) : someVisibleSelected ? (
+                <Minus className="size-2.5 stroke-[2.5]" />
+              ) : null}
+            </div>
             <CheckCheck className="size-3.5 text-primary shrink-0" />
             <span className="truncate">
               {t("editor.showingFilesCount", "{{count}} items", {
@@ -962,15 +993,22 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                     {/* Left node label */}
                     <div className="flex items-center gap-1.5 flex-1 min-w-0">
                       {/* Checkbox */}
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={(e) => {
+                      <div
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        onClick={(e) => {
                           e.stopPropagation();
                           toggleSelectPath(item.path);
                         }}
-                        className="rounded border-input text-primary focus:ring-primary size-3 cursor-pointer shrink-0"
-                      />
+                        className={cn(
+                          "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                        )}
+                      >
+                        {isSelected && <Check className="size-2.5 stroke-[2.5]" />}
+                      </div>
 
                       {/* Expand / Collapse Chevron for Folders */}
                       {item.is_dir ? (

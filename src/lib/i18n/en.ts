@@ -21,6 +21,7 @@ export default {
   },
   actions: {
     add: "Add",
+    delete: "Delete",
     remove: "Remove",
     edit: "Edit",
     manage: "Manage",

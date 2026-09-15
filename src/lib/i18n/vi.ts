@@ -28,6 +28,7 @@ export default {
   },
   actions: {
     add: "Thêm",
+    delete: "Xóa",
     remove: "Xoá",
     edit: "Sửa",
     manage: "Quản lý",

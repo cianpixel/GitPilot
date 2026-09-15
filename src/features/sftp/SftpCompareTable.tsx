@@ -13,8 +13,11 @@ import {
   PlusCircle,
   DownloadCloud,
   CheckCheck,
+  Check,
+  Minus,
 } from "lucide-react";
 import { FileIcon } from "@/features/editor/fileIcons";
+import { cn } from "@/lib/utils";
 import type { SftpCompareResult, SftpSyncStatus } from "@/lib/ipc";
 import { useSftpStore } from "./store";
 
@@ -287,6 +290,10 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     filteredFiles.length > 0 &&
     filteredFiles.every((f) => selectedPaths.has(f.relative_path));
 
+  const someSelected =
+    !allSelected &&
+    filteredFiles.some((f) => selectedPaths.has(f.relative_path));
+
   const handleToggleAll = () => {
     if (allSelected) {
       clearSelectedPaths();
@@ -367,13 +374,26 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
       {/* Quick Selection Helpers */}
       <div className="flex items-center justify-between px-3 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground select-none shrink-0">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={handleToggleAll}
-            className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
+          <div
+            role="checkbox"
+            aria-checked={allSelected}
+            onClick={handleToggleAll}
+            className={cn(
+              "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+              allSelected
+                ? "border-primary bg-primary text-primary-foreground"
+                : someSelected
+                  ? "border-primary bg-primary/20 text-primary"
+                  : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+            )}
             title="Select / Deselect all"
-          />
+          >
+            {allSelected ? (
+              <Check className="size-2.5 stroke-[2.5]" />
+            ) : someSelected ? (
+              <Minus className="size-2.5 stroke-[2.5]" />
+            ) : null}
+          </div>
           <CheckCheck className="size-3.5 text-primary" />
           <span>{t("sftp.quickSelect", "Select:")}</span>
           <button
@@ -520,13 +540,11 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                       )}
                     </button>
 
-                    <input
-                      type="checkbox"
-                      checked={isAllChecked}
-                      ref={(el) => {
-                        if (el) el.indeterminate = !isAllChecked && isSomeChecked;
-                      }}
-                      onChange={() => {
+                    <div
+                      role="checkbox"
+                      aria-checked={isAllChecked}
+                      onClick={(e) => {
+                        e.stopPropagation();
                         const next = new Set(selectedPaths);
                         if (isAllChecked) {
                           for (const p of childPaths) next.delete(p);
@@ -535,8 +553,21 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                         }
                         selectAllPaths(Array.from(next));
                       }}
-                      className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
-                    />
+                      className={cn(
+                        "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                        isAllChecked
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : isSomeChecked
+                            ? "border-primary bg-primary/20 text-primary"
+                            : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                      )}
+                    >
+                      {isAllChecked ? (
+                        <Check className="size-2.5 stroke-[2.5]" />
+                      ) : isSomeChecked ? (
+                        <Minus className="size-2.5 stroke-[2.5]" />
+                      ) : null}
+                    </div>
 
                     <div
                       onClick={() => toggleFolder(row.path)}
@@ -572,12 +603,22 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                   }`}
                 >
                   <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelectPath(item.relative_path)}
-                      className="rounded border-input text-primary focus:ring-primary size-3.5 cursor-pointer shrink-0"
-                    />
+                    <div
+                      role="checkbox"
+                      aria-checked={isSelected}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelectPath(item.relative_path);
+                      }}
+                      className={cn(
+                        "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                        isSelected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                      )}
+                    >
+                      {isSelected && <Check className="size-2.5 stroke-[2.5]" />}
+                    </div>
                     <FileIcon name={row.name} isDir={false} />
                     <span
                       className="truncate text-foreground"

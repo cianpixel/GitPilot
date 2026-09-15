@@ -115,7 +115,7 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
     const ok = await confirmAction({
       title: t("sftp.deleteProfileTitle", "Delete SFTP Profile"),
       description: t("sftp.confirmDelete", 'Delete SFTP profile "{{name}}"?', { name: editingProfile.name }),
-      confirmText: t("actions.remove", "Delete"),
+      confirmText: t("actions.delete", "Delete"),
       variant: "danger",
     });
     if (!ok) return;
@@ -337,7 +337,7 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
                   onClick={handleDelete}
                   className="px-3 py-1.5 rounded-md text-destructive hover:bg-destructive/10 text-xs font-medium transition-colors cursor-pointer"
                 >
-                  {t("actions.remove", "Delete")}
+                  {t("actions.delete", "Delete")}
                 </button>
               )}
             </div>

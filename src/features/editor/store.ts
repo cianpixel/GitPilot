@@ -12,6 +12,7 @@ export interface EditorTab {
   dataUrl?: string;
   size?: number;
   isRemote?: boolean;
+  isDiff?: boolean;
 }
 
 export type WorkspaceViewMode = "changes" | "explorer" | "sftp";
@@ -56,6 +57,7 @@ interface EditorState {
     size?: number,
     isRemote?: boolean,
   ) => void;
+  openDiffTab: (relativePath: string) => void;
   closeTab: (path: string, isRemote?: boolean) => void;
   closeOtherTabs: (path: string, isRemote?: boolean) => void;
   closeAllTabs: (scope?: "local" | "remote" | "current") => void;
@@ -364,6 +366,59 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         openTabs: nextTabs,
         activeTabPath: path,
         viewMode: nextViewMode,
+        tabsByRepo,
+      });
+    }
+  },
+
+  openDiffTab: (relativePath: string) => {
+    const state = get();
+    const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const diffPath = `diff:${cleanRel}`;
+    const fileName = cleanRel.split("/").pop() || cleanRel;
+    const isRemoteTarget = state.viewMode === "sftp";
+
+    if (isRemoteTarget) {
+      const existing = state.remoteOpenTabs.find((t) => t.path === diffPath);
+      if (existing) {
+        set({ activeRemoteTabPath: diffPath });
+        return;
+      }
+      const newTab: EditorTab = {
+        path: diffPath,
+        title: `${fileName} (Diff)`,
+        isDiff: true,
+        isRemote: true,
+      };
+      set({
+        remoteOpenTabs: [...state.remoteOpenTabs, newTab],
+        activeRemoteTabPath: diffPath,
+      });
+    } else {
+      const existing = state.openTabs.find((t) => t.path === diffPath);
+      if (existing) {
+        set({ activeTabPath: diffPath });
+        return;
+      }
+      const newTab: EditorTab = {
+        path: diffPath,
+        title: `${fileName} (Diff)`,
+        isDiff: true,
+        isRemote: false,
+      };
+      const nextTabs = [...state.openTabs, newTab];
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs: nextTabs,
+          activeTabPath: diffPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+      set({
+        openTabs: nextTabs,
+        activeTabPath: diffPath,
         tabsByRepo,
       });
     }

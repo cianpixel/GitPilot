@@ -443,9 +443,33 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
         );
-        set({ isTransferring: false, activeTransfer: null });
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Uploaded ${count} file(s) to server.`);
-        get().scanCompare(localBase).catch(console.error);
+        
+        // Optimistic in-memory update for compare list
+        const { compareResults, currentRemoteDir } = get();
+        if (compareResults.length > 0) {
+          const pathSet = new Set(
+            paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+          );
+          const updated = compareResults.map((item) => {
+            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const isMatched =
+              pathSet.has(itemPath) ||
+              Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
+            if (!isMatched) return item;
+            return {
+              ...item,
+              status: "synced" as const,
+              remote_size: item.local_size ?? item.remote_size,
+              remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
+            };
+          });
+          set({ compareResults: updated });
+        }
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
@@ -480,9 +504,33 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
         );
-        set({ isTransferring: false, activeTransfer: null });
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Downloaded ${count} file(s) from server.`);
-        get().scanCompare(localBase).catch(console.error);
+        
+        // Optimistic in-memory update for compare list
+        const { compareResults, currentRemoteDir } = get();
+        if (compareResults.length > 0) {
+          const pathSet = new Set(
+            paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+          );
+          const updated = compareResults.map((item) => {
+            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const isMatched =
+              pathSet.has(itemPath) ||
+              Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
+            if (!isMatched) return item;
+            return {
+              ...item,
+              status: "synced" as const,
+              local_size: item.remote_size ?? item.local_size,
+              local_modified_at: item.remote_modified_at ?? item.local_modified_at,
+            };
+          });
+          set({ compareResults: updated });
+        }
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
@@ -525,9 +573,29 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
         );
-        set({ isTransferring: false, activeTransfer: null });
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Sync Up completed: ${count} file(s) uploaded.`);
-        get().scanCompare(localBase).catch(console.error);
+        
+        // Optimistic in-memory update for compare list
+        const targetSet = new Set(
+          targets.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+        );
+        const updated = compareResults.map((item) => {
+          const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+          if (!targetSet.has(itemPath)) return item;
+          return {
+            ...item,
+            status: "synced" as const,
+            remote_size: item.local_size ?? item.remote_size,
+            remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
+          };
+        });
+        set({ compareResults: updated });
+
+        const { currentRemoteDir } = get();
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
@@ -570,9 +638,29 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
         );
-        set({ isTransferring: false, activeTransfer: null });
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Sync Down completed: ${count} file(s) downloaded.`);
-        get().scanCompare(localBase).catch(console.error);
+        
+        // Optimistic in-memory update for compare list
+        const targetSet = new Set(
+          targets.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+        );
+        const updated = compareResults.map((item) => {
+          const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+          if (!targetSet.has(itemPath)) return item;
+          return {
+            ...item,
+            status: "synced" as const,
+            local_size: item.remote_size ?? item.local_size,
+            local_modified_at: item.remote_modified_at ?? item.local_modified_at,
+          };
+        });
+        set({ compareResults: updated });
+
+        const { currentRemoteDir } = get();
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
@@ -619,7 +707,27 @@ export const useSftpStore = create<SftpState>((set, get) => {
         } else {
           notify.success(`Uploaded ${cleanRel}`);
         }
-        get().scanCompare(localBase).catch(console.error);
+
+        // Optimistic in-memory update for compare list
+        const { compareResults, currentRemoteDir } = get();
+        if (compareResults.length > 0) {
+          const cleanLower = cleanRel.toLowerCase();
+          const updated = compareResults.map((item) => {
+            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
+            if (!isMatched) return item;
+            return {
+              ...item,
+              status: "synced" as const,
+              remote_size: item.local_size ?? item.remote_size,
+              remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
+            };
+          });
+          set({ compareResults: updated });
+        }
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
@@ -666,7 +774,27 @@ export const useSftpStore = create<SftpState>((set, get) => {
         } else {
           notify.success(`Downloaded ${cleanRel}`);
         }
-        get().scanCompare(localBase).catch(console.error);
+
+        // Optimistic in-memory update for compare list
+        const { compareResults, currentRemoteDir } = get();
+        if (compareResults.length > 0) {
+          const cleanLower = cleanRel.toLowerCase();
+          const updated = compareResults.map((item) => {
+            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
+            if (!isMatched) return item;
+            return {
+              ...item,
+              status: "synced" as const,
+              local_size: item.remote_size ?? item.local_size,
+              local_modified_at: item.remote_modified_at ?? item.local_modified_at,
+            };
+          });
+          set({ compareResults: updated });
+        }
+        if (currentRemoteDir) {
+          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
         const msg = notify.fromError(err);
