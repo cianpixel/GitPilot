@@ -13,7 +13,7 @@ export interface EditorTab {
   size?: number;
 }
 
-export type WorkspaceViewMode = "changes" | "explorer";
+export type WorkspaceViewMode = "changes" | "explorer" | "sftp";
 
 interface RepoEditorState {
   openTabs: EditorTab[];

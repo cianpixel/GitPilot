@@ -14,6 +14,7 @@ import {
   X,
   FolderTree,
   GitBranch,
+  Server,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
@@ -24,6 +25,7 @@ import { HistoryPane } from "@/features/repos/HistoryPane";
 import { DiffPane, type CommitDiffContext } from "@/features/repos/DiffPane";
 import { ExplorerPane } from "@/features/editor/ExplorerPane";
 import { EditorPane } from "@/features/editor/EditorPane";
+import { SftpPane } from "@/features/sftp/SftpPane";
 import { useEditorStore } from "@/features/editor/store";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
@@ -608,6 +610,18 @@ export default function App() {
                         <FolderTree className="size-3 text-amber-500" />
                         <span>{t("workspace.explorer", "Explorer")}</span>
                       </button>
+                      <button
+                        onClick={() => setViewMode("sftp")}
+                        className={cn(
+                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
+                          viewMode === "sftp"
+                            ? "bg-background text-foreground shadow-xs font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <Server className="size-3 text-emerald-500" />
+                        <span>{t("workspace.sftp", "SFTP")}</span>
+                      </button>
                     </div>
                   </div>
 
@@ -632,7 +646,7 @@ export default function App() {
                           setFocusFile(null);
                         }}
                       />
-                    ) : (
+                    ) : viewMode === "explorer" ? (
                       <ExplorerPane
                         refreshKey={refreshKey}
                         onRefresh={triggerRefresh}
@@ -641,6 +655,8 @@ export default function App() {
                           setViewMode("changes");
                         }}
                       />
+                    ) : (
+                      <SftpPane />
                     )}
                   </div>
                 </div>

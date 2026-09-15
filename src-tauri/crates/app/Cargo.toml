@@ -19,6 +19,7 @@ gitpilot-git-providers = { workspace = true }
 gitpilot-ai-engine = { workspace = true }
 gitpilot-accounts = { workspace = true }
 gitpilot-db = { workspace = true }
+gitpilot-sftp = { workspace = true }
 
 tauri = { workspace = true }
 tauri-plugin-shell = { workspace = true }

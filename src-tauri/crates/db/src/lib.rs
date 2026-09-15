@@ -8,12 +8,14 @@ pub mod backup;
 pub mod git_identities;
 pub mod migrations;
 pub mod repos;
+pub mod sftp;
 
 pub use backup::{
     export_backup, import_backup, validate_backup, BackupDataV1, BackupSummary, ImportMode,
     ImportOptions, ImportReport,
 };
 pub use repos::{RepoRecord, RepoSettings};
+pub use sftp::SftpProfileRecord;
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};

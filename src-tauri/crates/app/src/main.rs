@@ -134,6 +134,20 @@ fn main() {
             commands::backup::read_backup_file,
             commands::backup::validate_backup_content,
             commands::backup::import_backup_data,
+            commands::sftp::sftp_list_profiles,
+            commands::sftp::sftp_get_profile,
+            commands::sftp::sftp_upsert_profile,
+            commands::sftp::sftp_delete_profile,
+            commands::sftp::sftp_test_connection,
+            commands::sftp::sftp_list_remote,
+            commands::sftp::sftp_compare_workspace,
+            commands::sftp::sftp_upload_file,
+            commands::sftp::sftp_upload_batch,
+            commands::sftp::sftp_download_file,
+            commands::sftp::sftp_download_batch,
+            commands::sftp::sftp_read_remote_file,
+            commands::sftp::sftp_delete_remote,
+            commands::sftp::sftp_create_remote_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -7,6 +7,7 @@ members = [
     "crates/ai-engine",
     "crates/accounts",
     "crates/db",
+    "crates/sftp",
 ]
 
 # `tauri` CLI requires a `[package]` section when parsing the root
@@ -91,12 +92,16 @@ tauri-plugin-store = "2.3"
 tauri-plugin-os = "2.2"
 tauri-plugin-updater = "2.7"
 
+# SSH & SFTP
+ssh2 = "0.9"
+
 # Internal crates
 gitpilot-git-core = { path = "crates/git-core" }
 gitpilot-git-providers = { path = "crates/git-providers" }
 gitpilot-ai-engine = { path = "crates/ai-engine" }
 gitpilot-accounts = { path = "crates/accounts" }
 gitpilot-db = { path = "crates/db" }
+gitpilot-sftp = { path = "crates/sftp" }
 
 [profile.release]
 panic = "abort"

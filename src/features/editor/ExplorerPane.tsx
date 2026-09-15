@@ -16,11 +16,13 @@ import {
   Copy,
   GitCompare,
   Loader2,
+  ArrowUpRight,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
+import { useSftpStore } from "@/features/sftp/store";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -103,7 +105,10 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     toggleFolder,
     setFolderExpanded,
     collapseAllFolders,
+    setViewMode,
   } = useEditorStore();
+
+  const { activeProfileId, uploadSingle } = useSftpStore();
 
   const inFlightDirsRef = useRef<Set<string>>(new Set());
 
@@ -943,6 +948,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             <Copy className="size-3.5 text-muted-foreground" />
             <span>{t("editor.copyPath", "Copy Relative Path")}</span>
           </button>
+
+          {/* SFTP Upload / Sync */}
+          {!contextMenu.node.isDir && (
+            <button
+              onClick={async () => {
+                const node = contextMenu.node;
+                setContextMenu(null);
+                if (!activeProfileId) {
+                  setViewMode("sftp");
+                  notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
+                  return;
+                }
+                await uploadSingle(repoPath, node.path);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
+            >
+              <ArrowUpRight className="size-3.5 text-primary" />
+              <span>{t("sftp.uploadToSftp", "Upload to SFTP Server")}</span>
+            </button>
+          )}
 
           <div className="my-1 border-t" />
 

@@ -855,3 +855,133 @@ export const editor = {
     }),
 };
 
+// ----- SFTP -----
+
+export type SftpAuthType = "password" | "private_key";
+
+export interface SftpProfile {
+  id: string;
+  repo_id: string | null;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: SftpAuthType;
+  key_path: string | null;
+  password?: string | null;
+  passphrase?: string | null;
+  remote_path: string;
+  ignore_patterns: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SftpRemoteItem {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified_at: string | null;
+  permissions?: number | null;
+}
+
+export type SftpSyncStatus = "synced" | "modified" | "local_only" | "remote_only";
+
+export interface SftpCompareResult {
+  relative_path: string;
+  is_dir: boolean;
+  status: SftpSyncStatus;
+  local_size: number | null;
+  local_modified_at: string | null;
+  remote_size: number | null;
+  remote_modified_at: string | null;
+}
+
+export interface SftpRemoteFileContent {
+  path: string;
+  content: string;
+  is_binary: boolean;
+  size: number;
+}
+
+export const sftp = {
+  listProfiles: (repoId?: string | null) =>
+    tauriInvoke<SftpProfile[]>("sftp_list_profiles", { repoId: repoId ?? null }),
+  getProfile: (id: string) =>
+    tauriInvoke<SftpProfile | null>("sftp_get_profile", { id }),
+  upsertProfile: (profile: SftpProfile) =>
+    tauriInvoke<void>("sftp_upsert_profile", { profile }),
+  deleteProfile: (id: string) =>
+    tauriInvoke<boolean>("sftp_delete_profile", { id }),
+  testConnection: (profile: SftpProfile) =>
+    tauriInvoke<string>("sftp_test_connection", { profile }),
+  listRemote: (profileId: string, remoteDir?: string | null) =>
+    tauriInvoke<SftpRemoteItem[]>("sftp_list_remote", {
+      profileId,
+      remoteDir: remoteDir ?? null,
+    }),
+  compareWorkspace: (
+    profileId: string,
+    localBase: string,
+    remoteBase?: string | null,
+  ) =>
+    tauriInvoke<SftpCompareResult[]>("sftp_compare_workspace", {
+      profileId,
+      localBase,
+      remoteBase: remoteBase ?? null,
+    }),
+  uploadFile: (profileId: string, localPath: string, remotePath: string) =>
+    tauriInvoke<number>("sftp_upload_file", {
+      profileId,
+      localPath,
+      remotePath,
+    }),
+  uploadBatch: (
+    profileId: string,
+    localBase: string,
+    remoteBase: string,
+    relativePaths: string[],
+  ) =>
+    tauriInvoke<number>("sftp_upload_batch", {
+      profileId,
+      localBase,
+      remoteBase,
+      relativePaths,
+    }),
+  downloadFile: (profileId: string, remotePath: string, localPath: string) =>
+    tauriInvoke<number>("sftp_download_file", {
+      profileId,
+      remotePath,
+      localPath,
+    }),
+  downloadBatch: (
+    profileId: string,
+    localBase: string,
+    remoteBase: string,
+    relativePaths: string[],
+  ) =>
+    tauriInvoke<number>("sftp_download_batch", {
+      profileId,
+      localBase,
+      remoteBase,
+      relativePaths,
+    }),
+  readRemoteFile: (profileId: string, remotePath: string) =>
+    tauriInvoke<SftpRemoteFileContent>("sftp_read_remote_file", {
+      profileId,
+      remotePath,
+    }),
+  deleteRemote: (profileId: string, remotePath: string, isDir: boolean) =>
+    tauriInvoke<void>("sftp_delete_remote", {
+      profileId,
+      remotePath,
+      isDir,
+    }),
+  createRemoteDir: (profileId: string, remotePath: string) =>
+    tauriInvoke<void>("sftp_create_remote_dir", {
+      profileId,
+      remotePath,
+    }),
+};
+
+

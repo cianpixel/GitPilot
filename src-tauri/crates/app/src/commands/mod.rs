@@ -11,6 +11,7 @@ pub mod git_identities;
 pub mod health;
 pub mod history;
 pub mod repos;
+pub mod sftp;
 pub mod share;
 
 use serde::Serialize;

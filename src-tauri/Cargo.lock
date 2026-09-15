@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-accounts"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "keyring",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-ai-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -1326,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1335,6 +1335,7 @@ dependencies = [
  "gitpilot-db",
  "gitpilot-git-core",
  "gitpilot-git-providers",
+ "gitpilot-sftp",
  "notify",
  "notify-debouncer-mini",
  "secrecy",
@@ -1358,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-db"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "gitpilot-accounts",
@@ -1374,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-git-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1391,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-git-providers"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -1404,8 +1405,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitpilot-sftp"
+version = "0.1.5"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "gitpilot-db",
+ "ignore",
+ "serde",
+ "serde_json",
+ "ssh2",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "gitpilot-workspace"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "glib"
@@ -4062,6 +4080,18 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
+]
+
+[[package]]
+name = "ssh2"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c95eb3c09e378543395a3fa9796f897861862466ee331d59140ade4ea0dcfdfc"
+dependencies = [
+ "bitflags 2.13.1",
+ "libc",
+ "libssh2-sys",
+ "parking_lot",
 ]
 
 [[package]]
