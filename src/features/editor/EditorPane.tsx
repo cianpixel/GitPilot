@@ -10,6 +10,7 @@ import {
   Loader2,
   Minus,
   Plus,
+  Sparkles,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { monaco } from "@/lib/monaco";
@@ -18,6 +19,8 @@ import { useEditorStore, detectLanguage, isImagePath } from "@/features/editor/s
 import { useSftpStore } from "@/features/sftp/store";
 import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
+import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
+import { formatActiveDocument } from "./formatCode";
 import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -569,6 +572,42 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           void handleSaveRef.current?.();
         });
 
+        // Add Format Document shortcut (Shift + Alt + F) & Context Menu Action
+        editor.addAction({
+          id: "gitpilot.formatDocument",
+          label: "Format Document",
+          keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 1.5,
+          run: (ed) => {
+            void formatActiveDocument(ed);
+          },
+        });
+
+        // Add Smart Line Comment shortcut (Ctrl + /) & Context Menu Action
+        editor.addAction({
+          id: "gitpilot.smartLineComment",
+          label: "Toggle Line Comment",
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Slash],
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 2,
+          run: (ed) => {
+            toggleSmartLineComment(ed, monaco);
+          },
+        });
+
+        // Add Smart Block Comment shortcut (Shift + Alt + A) & Context Menu Action
+        editor.addAction({
+          id: "gitpilot.smartBlockComment",
+          label: "Toggle Block Comment",
+          keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyA],
+          contextMenuGroupId: "1_modification",
+          contextMenuOrder: 2.1,
+          run: (ed) => {
+            toggleSmartBlockComment(ed);
+          },
+        });
+
         // Cursor position change listener
         editor.onDidChangeCursorPosition((e) => {
           setCursorPos({ line: e.position.lineNumber, col: e.position.column });
@@ -790,6 +829,20 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
               <FolderOpen className="size-3.5" />
             </button>
 
+            {/* Format Document */}
+            <button
+              onClick={() => {
+                if (editorRef.current) {
+                  void formatActiveDocument(editorRef.current);
+                }
+              }}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"
+              title={t("editor.formatDocument", "Format Document (Shift+Alt+F)")}
+              aria-label="Format Document"
+            >
+              <Sparkles className="size-3.5 text-amber-500/90" />
+            </button>
+
             {/* Word Wrap Toggle */}
             <button
               onClick={() => setWordWrap((v) => !v)}
@@ -909,6 +962,20 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           }}
           className="fixed z-50 min-w-[160px] rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
+          {tabContextMenu.path === activeTabPath && editorRef.current && (
+            <button
+              onClick={() => {
+                if (editorRef.current) {
+                  void formatActiveDocument(editorRef.current);
+                }
+                setTabContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+            >
+              <Sparkles className="size-3.5 text-amber-500" />
+              <span>{t("editor.formatDocument", "Format Document")}</span>
+            </button>
+          )}
           <button
             onClick={() => {
               closeTab(tabContextMenu.path);
