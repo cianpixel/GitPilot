@@ -587,7 +587,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     addIgnorePattern: async (pattern: string) => {
-      const cleanPattern = pattern.trim().replace(/^[\/\\]+/, "").replace(/\\/g, "/");
+      const cleanPattern = pattern.trim().replace(/\\/g, "/").replace(/^[\/\\]+|[\/\\]+$/g, "");
       if (!cleanPattern) return;
 
       let { activeProfileId, profiles } = get();
@@ -609,8 +609,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!profile) return;
 
       const existing = (profile.ignore_patterns || "")
-        .split(",")
-        .map((p) => p.trim())
+        .split(/[\r\n,]+/)
+        .map((p) => p.trim().replace(/\\/g, "/").replace(/^[\/\\]+|[\/\\]+$/g, ""))
         .filter(Boolean);
 
       if (existing.includes(cleanPattern)) {
@@ -618,7 +618,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         return;
       }
 
-      const newPatterns = [...existing, cleanPattern].join(",");
+      const newPatterns = [...existing, cleanPattern].join("\n");
       const updatedProfile: ipc.SftpProfile = {
         ...profile,
         ignore_patterns: newPatterns,
@@ -631,8 +631,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
         set({
           profiles: updatedProfiles,
           compareResults: get().compareResults.filter((item) => {
-            const path = item.relative_path.replace(/\\/g, "/").replace(/^[\/\\]+/, "");
-            return path !== cleanPattern && !path.startsWith(`${cleanPattern}/`);
+            const path = item.relative_path.replace(/\\/g, "/").replace(/^[\/\\]+|[\/\\]+$/g, "");
+            const clean = cleanPattern;
+            return (
+              path !== clean &&
+              !path.startsWith(`${clean}/`) &&
+              !path.endsWith(`/${clean}`) &&
+              !path.includes(`/${clean}/`)
+            );
           }),
         });
         notify.success(`Added "${cleanPattern}" to SFTP ignore patterns.`);

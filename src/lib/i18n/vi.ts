@@ -561,7 +561,7 @@ export default {
     keyPath: "Đường dẫn khóa riêng",
     passphrase: "Cụm mật khẩu (Passphrase)",
     remotePath: "Thư mục gốc trên Server",
-    ignorePatterns: "Mẫu bỏ qua (cách nhau bởi dấu phẩy)",
+    ignorePatterns: "Quy tắc bỏ qua (mỗi dòng một mẫu)",
     addToIgnore: "Thêm vào SFTP Ignore",
     testConnection: "Kiểm tra kết nối",
     enterHostAndUser: "Vui lòng nhập Host và Username",

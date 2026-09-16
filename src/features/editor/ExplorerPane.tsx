@@ -1371,8 +1371,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 onClick={async () => {
                   const node = contextMenu.node;
                   setContextMenu(null);
-                  const pattern = node.isDir ? `${node.path}/` : node.path;
-                  await useSftpStore.getState().addIgnorePattern(pattern);
+                  await useSftpStore.getState().addIgnorePattern(node.path);
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
               >

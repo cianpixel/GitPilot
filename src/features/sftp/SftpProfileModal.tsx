@@ -23,25 +23,33 @@ interface SftpProfileModalProps {
   onClose: () => void;
 }
 
-export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalProps) {
+const DEFAULT_IGNORE_PATTERNS = [
+  ".git",
+  "node_modules",
+  "target",
+  "dist",
+  ".DS_Store",
+  ".vscode",
+  ".idea",
+].join("\n");
+
+export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalProps) {
   const { t } = useTranslation();
   const {
     servers,
     editingProfile,
     saveProfile,
-    deleteProfile,
     duplicateProfile,
-    setEditingServer,
+    deleteProfile,
     isServerModalOpen,
     setIsServerModalOpen,
+    setEditingServer,
   } = useSftpStore();
 
   const [name, setName] = useState("");
   const [serverId, setServerId] = useState<string>("");
   const [remotePath, setRemotePath] = useState("/");
-  const [ignorePatterns, setIgnorePatterns] = useState(
-    ".git,node_modules,target,dist,.DS_Store,.vscode,.idea",
-  );
+  const [ignorePatterns, setIgnorePatterns] = useState(DEFAULT_IGNORE_PATTERNS);
   const [targetRepoId, setTargetRepoId] = useState<string | null>(repoId);
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState(false);
 
@@ -51,16 +59,19 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
       setServerId(editingProfile.server_id || servers[0]?.id || "");
       setRemotePath(editingProfile.remote_path || "/");
       setTargetRepoId(editingProfile.repo_id);
-      setIgnorePatterns(
-        editingProfile.ignore_patterns ||
-          ".git,node_modules,target,dist,.DS_Store,.vscode,.idea",
-      );
+      const raw = editingProfile.ignore_patterns || DEFAULT_IGNORE_PATTERNS;
+      const formatted = raw
+        .split(/[\r\n,]+/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .join("\n");
+      setIgnorePatterns(formatted);
     } else {
       setName("");
       setServerId(servers[0]?.id || "");
       setRemotePath("/");
       setTargetRepoId(repoId);
-      setIgnorePatterns(".git,node_modules,target,dist,.DS_Store,.vscode,.idea");
+      setIgnorePatterns(DEFAULT_IGNORE_PATTERNS);
     }
     setIsFolderBrowserOpen(false);
   }, [editingProfile, isOpen, repoId, servers]);
@@ -72,13 +83,19 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
   const buildProfileData = (): SftpProfile | null => {
     if (!selectedServer) return null;
     const now = new Date().toISOString();
+    const cleanIgnore = ignorePatterns
+      .split(/[\r\n,]+/)
+      .map((p) => p.trim().replace(/\\/g, "/").replace(/^[\/\\]+|[\/\\]+$/g, ""))
+      .filter(Boolean)
+      .join("\n");
+
     return {
       id: editingProfile ? editingProfile.id : crypto.randomUUID(),
       server_id: selectedServer.id,
       repo_id: targetRepoId,
       name: name.trim() || `${selectedServer.name} (${remotePath.trim() || "/"})`,
       remote_path: remotePath.trim() || "/",
-      ignore_patterns: ignorePatterns.trim(),
+      ignore_patterns: cleanIgnore,
       created_at: editingProfile ? editingProfile.created_at : now,
       updated_at: now,
 
@@ -309,13 +326,14 @@ export function SftpProfileModal({ repoId, isOpen, onClose }: SftpProfileModalPr
             {/* 5. Ignore Patterns */}
             <div>
               <label className="block font-medium text-foreground mb-1">
-                {t("sftp.ignorePatterns", "Ignore Patterns (comma separated)")}
+                {t("sftp.ignorePatterns", "Ignore Patterns (one per line)")}
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={5}
                 value={ignorePatterns}
                 onChange={(e) => setIgnorePatterns(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-primary"
+                placeholder={DEFAULT_IGNORE_PATTERNS}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono focus:outline-hidden focus:ring-1 focus:ring-primary resize-y leading-relaxed"
               />
             </div>
 

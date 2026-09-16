@@ -8,6 +8,24 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+pub fn is_path_ignored(rel_path: &str, file_name: &str, ignore_patterns: &[String]) -> bool {
+    let clean_rel = rel_path.replace('\\', "/").trim_matches('/').to_string();
+    let clean_file_name = file_name.replace('\\', "/").trim_matches('/').to_string();
+
+    ignore_patterns.iter().any(|pattern| {
+        let p = pattern.trim().replace('\\', "/").trim_matches('/').to_string();
+        if p.is_empty() {
+            return false;
+        }
+
+        clean_file_name == p
+            || clean_rel == p
+            || clean_rel.starts_with(&format!("{}/", p))
+            || clean_rel.ends_with(&format!("/{}", p))
+            || clean_rel.contains(&format!("/{}/", p))
+    })
+}
+
 pub fn test_connection(profile: &SftpProfileRecord) -> Result<String, SftpError> {
     let conn = SftpConnection::connect(profile)?;
     let banner = conn
@@ -125,18 +143,7 @@ fn collect_remote_tree(
         };
 
         // Check ignore patterns
-        let is_ignored = ignore_set.iter().any(|pattern| {
-            let p = pattern.trim();
-            if p.is_empty() {
-                return false;
-            }
-            if file_name == p || rel_path == p || rel_path.starts_with(&format!("{}/", p)) {
-                return true;
-            }
-            false
-        });
-
-        if is_ignored {
+        if is_path_ignored(&rel_path, file_name, ignore_set) {
             continue;
         }
 
@@ -156,13 +163,22 @@ fn collect_remote_tree(
         );
 
         if is_dir {
-            let _ = collect_remote_tree(sftp, base_path, &rel_path, ignore_set, map, depth + 1);
+            collect_remote_tree(
+                sftp,
+                base_path,
+                &rel_path,
+                ignore_set,
+                map,
+                depth + 1,
+            )?;
         }
     }
 
     Ok(())
 }
 
+/// Compare local directory with remote directory.
+/// Returns a list of FileCompareResult for files that differ or are unique.
 pub fn compare_workspace(
     profile: &SftpProfileRecord,
     local_base: &Path,
@@ -172,7 +188,7 @@ pub fn compare_workspace(
 
     let ignore_patterns: Vec<String> = profile
         .ignore_patterns
-        .split(',')
+        .split(|c| c == ',' || c == '\n' || c == '\r')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -219,15 +235,7 @@ pub fn compare_workspace(
         };
 
         let file_name = entry.file_name().to_string_lossy();
-        let is_ignored = ignore_patterns.iter().any(|pattern| {
-            let p = pattern.trim();
-            if p.is_empty() {
-                return false;
-            }
-            file_name == p || rel == *p || rel.starts_with(&format!("{}/", p))
-        });
-
-        if is_ignored {
+        if is_path_ignored(&rel, &file_name, &ignore_patterns) {
             continue;
         }
 
@@ -504,7 +512,7 @@ pub fn upload_batch_cancel(
 ) -> Result<usize, SftpError> {
     let ignore_patterns: Vec<String> = profile
         .ignore_patterns
-        .split(',')
+        .split(|c| c == ',' || c == '\n' || c == '\r')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -527,13 +535,7 @@ pub fn upload_batch_cancel(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("");
-            let is_ignored = ignore_patterns.iter().any(|pattern| {
-                let p = pattern.trim();
-                !p.is_empty()
-                    && (file_name == p
-                        || clean_rel == *p
-                        || clean_rel.starts_with(&format!("{}/", p)))
-            });
+            let is_ignored = is_path_ignored(&clean_rel, file_name, &ignore_patterns);
             if !is_ignored && !files_to_upload.contains(&clean_rel) {
                 files_to_upload.push(clean_rel);
             }
@@ -560,14 +562,7 @@ pub fn upload_batch_cancel(
                     Err(_) => continue,
                 };
                 let file_name = entry.file_name().to_string_lossy();
-                let is_ignored = ignore_patterns.iter().any(|pattern| {
-                    let p = pattern.trim();
-                    !p.is_empty()
-                        && (file_name == *p
-                            || sub_rel == *p
-                            || sub_rel.starts_with(&format!("{}/", p)))
-                });
-                if is_ignored {
+                if is_path_ignored(&sub_rel, &file_name, &ignore_patterns) {
                     continue;
                 }
 

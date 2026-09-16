@@ -561,7 +561,7 @@ export default {
     keyPath: "Private Key Path",
     passphrase: "Passphrase (optional)",
     remotePath: "Remote Root Path",
-    ignorePatterns: "Ignore Patterns (comma separated)",
+    ignorePatterns: "Ignore Patterns (one per line)",
     addToIgnore: "Add to SFTP Ignore",
     testConnection: "Test Connection",
     enterHostAndUser: "Please enter Host and Username",
