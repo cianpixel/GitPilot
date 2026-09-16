@@ -560,12 +560,13 @@ pub fn import_backup(
                     email = excluded.email,
                     display_name = excluded.display_name,
                     avatar_url = excluded.avatar_url,
+                    keyring_key = excluded.keyring_key,
                     is_default = excluded.is_default",
             )?;
 
             for a in backup.accounts {
                 let is_def = if a.is_default { 1 } else { 0 };
-                let keyring_key = format!("{}:{}", a.provider, a.id);
+                let keyring_key = format!("gitpilot:{}:{}", a.provider, a.id);
                 insert_acc_stmt.execute(params![
                     a.id,
                     a.provider,

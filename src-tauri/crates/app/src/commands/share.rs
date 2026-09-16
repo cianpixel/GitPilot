@@ -20,6 +20,20 @@ fn resolve_token(
         .map_err(|_| CommandError::Invalid("invalid account id".into()))?;
     let acct = db::accounts::get(&state.db, id)?.ok_or(CommandError::NotFound)?;
     let store = KeyringStore::new();
+    // Dual-key fallback (commented out):
+    // let secret = match store.get(&acct.keyring_key) {
+    //     Ok(s) => s,
+    //     Err(_) => {
+    //         let alt_key = if acct.keyring_key.starts_with("gitpilot:") {
+    //             acct.keyring_key.strip_prefix("gitpilot:").unwrap_or(&acct.keyring_key).to_string()
+    //         } else {
+    //             format!("gitpilot:{}", acct.keyring_key)
+    //         };
+    //         store
+    //             .get(&alt_key)
+    //             .map_err(|e| CommandError::Auth(format!("keyring error: {e}")))?
+    //     }
+    // };
     let secret = store
         .get(&acct.keyring_key)
         .map_err(|e| CommandError::Auth(format!("keyring error: {e}")))?;

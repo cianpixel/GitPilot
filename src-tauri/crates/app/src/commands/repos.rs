@@ -48,6 +48,15 @@ fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Creden
     let secret = match store.get(&acct.keyring_key) {
         Ok(s) => s,
         Err(e) => {
+            // Dual-key fallback (commented out):
+            // let alt_key = if acct.keyring_key.starts_with("gitpilot:") {
+            //     acct.keyring_key.strip_prefix("gitpilot:").unwrap_or(&acct.keyring_key).to_string()
+            // } else {
+            //     format!("gitpilot:{}", acct.keyring_key)
+            // };
+            // if let Ok(s) = store.get(&alt_key) {
+            //     return gc::Credentials { ... };
+            // }
             tracing::error!(
                 "resolve_credentials: keyring lookup failed for key={} (provider={:?}): {e:?}",
                 acct.keyring_key,

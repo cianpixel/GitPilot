@@ -44,7 +44,7 @@ pub async fn sftp_list_servers(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<SftpServerRecord>> {
     let mut servers = gitpilot_db::sftp::list_servers(&state.db)?;
-    let store = KeyringStore::new();
+    // let store = KeyringStore::new();
     for s in &mut servers {
         // Auto-migrate legacy DB plaintext into OS keyring if present
         // if let Some(pwd) = s.password.take() {

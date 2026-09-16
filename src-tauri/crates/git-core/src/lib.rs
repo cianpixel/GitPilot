@@ -46,6 +46,8 @@ pub use status::{
 pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
+    cmd.env("GCM_INTERACTIVE", "never");
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
