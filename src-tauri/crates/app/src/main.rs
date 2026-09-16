@@ -134,6 +134,11 @@ fn main() {
             commands::backup::read_backup_file,
             commands::backup::validate_backup_content,
             commands::backup::import_backup_data,
+            commands::sftp::sftp_list_servers,
+            commands::sftp::sftp_get_server,
+            commands::sftp::sftp_upsert_server,
+            commands::sftp::sftp_delete_server,
+            commands::sftp::sftp_test_server,
             commands::sftp::sftp_list_profiles,
             commands::sftp::sftp_get_profile,
             commands::sftp::sftp_upsert_profile,
@@ -153,6 +158,8 @@ fn main() {
             commands::sftp::sftp_rename_remote,
             commands::sftp::sftp_create_remote_file,
             commands::sftp::sftp_write_remote_file,
+            commands::sftp::sftp_list_remote_with_profile,
+            commands::sftp::sftp_detect_vscode_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

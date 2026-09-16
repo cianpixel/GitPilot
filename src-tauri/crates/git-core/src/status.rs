@@ -55,6 +55,8 @@ impl FileStatus {
 pub struct StatusEntry {
     pub path: String,
     pub status: FileStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,26 +104,45 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
                         entries.push(StatusEntry {
                             path,
                             status: FileStatus::Conflicted,
+                            change_type: Some("conflicted".to_string()),
                         });
                     } else if index_char == '?' && wt_char == '?' {
                         untracked += 1;
                         entries.push(StatusEntry {
                             path,
                             status: FileStatus::Untracked,
+                            change_type: Some("untracked".to_string()),
                         });
                     } else {
                         if index_char != ' ' && index_char != '?' {
                             staged += 1;
+                            let staged_type = match index_char {
+                                'D' => "deleted",
+                                'A' => "added",
+                                'R' => "renamed",
+                                'C' => "copied",
+                                'T' => "typechange",
+                                _ => "modified",
+                            };
                             entries.push(StatusEntry {
                                 path: path.clone(),
                                 status: FileStatus::Staged,
+                                change_type: Some(staged_type.to_string()),
                             });
                         }
                         if wt_char != ' ' && wt_char != '?' {
                             unstaged += 1;
+                            let unstaged_type = match wt_char {
+                                'D' => "deleted",
+                                'A' => "added",
+                                'R' => "renamed",
+                                'T' => "typechange",
+                                _ => "modified",
+                            };
                             entries.push(StatusEntry {
                                 path,
                                 status: FileStatus::Unstaged,
+                                change_type: Some(unstaged_type.to_string()),
                             });
                         }
                     }
@@ -162,6 +183,23 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
                 continue;
             };
             let path = s.path().unwrap_or("").to_string();
+            let st = s.status();
+            let change_type = if st.is_conflicted() {
+                "conflicted"
+            } else if st.is_index_deleted() || st.is_wt_deleted() {
+                "deleted"
+            } else if st.is_index_new() {
+                "added"
+            } else if st.is_wt_new() {
+                "untracked"
+            } else if st.is_index_renamed() || st.is_wt_renamed() {
+                "renamed"
+            } else if st.is_index_typechange() || st.is_wt_typechange() {
+                "typechange"
+            } else {
+                "modified"
+            };
+
             match status {
                 FileStatus::Staged => staged += 1,
                 FileStatus::Unstaged => unstaged += 1,
@@ -171,7 +209,11 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
                     unstaged += 1;
                 }
             }
-            entries.push(StatusEntry { path, status });
+            entries.push(StatusEntry {
+                path,
+                status,
+                change_type: Some(change_type.to_string()),
+            });
         }
 
         tracing::info!(
@@ -236,6 +278,7 @@ pub fn scan_uninitialized_directory(
                                     lock.push(StatusEntry {
                                         path: rel_str,
                                         status: FileStatus::Untracked,
+                                        change_type: Some("untracked".to_string()),
                                     });
                                 }
                             }

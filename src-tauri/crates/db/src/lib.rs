@@ -15,7 +15,7 @@ pub use backup::{
     ImportOptions, ImportReport,
 };
 pub use repos::{RepoRecord, RepoSettings};
-pub use sftp::SftpProfileRecord;
+pub use sftp::{SftpProfileRecord, SftpServerRecord};
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};

@@ -38,11 +38,26 @@ interface SftpState {
   subView: "compare" | "remote_tree";
   treeViewMode: "tree" | "list";
 
+  // Servers state
+  servers: ipc.SftpServer[];
+  isLoadingServers: boolean;
+  editingServer: ipc.SftpServer | null;
+  isServerModalOpen: boolean;
+  isServerManagerOpen: boolean;
+
   // Profile modal state
   editingProfile: ipc.SftpProfile | null;
   isProfileModalOpen: boolean;
 
   // Actions
+  loadServers: () => Promise<void>;
+  saveServer: (server: ipc.SftpServer) => Promise<void>;
+  deleteServer: (id: string) => Promise<void>;
+  testServerConnection: (server: ipc.SftpServer) => Promise<boolean>;
+  setEditingServer: (server: ipc.SftpServer | null) => void;
+  setIsServerModalOpen: (open: boolean) => void;
+  setIsServerManagerOpen: (open: boolean) => void;
+
   loadProfiles: (repoId?: string | null) => Promise<void>;
   setActiveProfileId: (id: string | null) => void;
   setFilterStatus: (filter: "changes" | "all" | "modified" | "local_only" | "remote_only") => void;
@@ -60,6 +75,9 @@ interface SftpState {
   testConnection: (profile: ipc.SftpProfile) => Promise<boolean>;
   saveProfile: (profile: ipc.SftpProfile) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
+  duplicateProfile: (profile: ipc.SftpProfile) => void;
+  detectVsCodeConfig: (repoPath: string, repoId?: string | null) => Promise<ipc.SftpProfile[]>;
+  importVsCodeProfiles: (profiles: ipc.SftpProfile[], repoId?: string | null) => Promise<number>;
 
   scanCompare: (localBase: string) => Promise<void>;
   fetchRemoteDir: (dir?: string) => Promise<void>;
@@ -253,6 +271,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
     subView: "compare",
     treeViewMode: "tree",
 
+    servers: [],
+    isLoadingServers: false,
+    editingServer: null,
+    isServerModalOpen: false,
+    isServerManagerOpen: false,
+
     editingProfile: null,
     isProfileModalOpen: false,
 
@@ -361,9 +385,74 @@ export const useSftpStore = create<SftpState>((set, get) => {
       });
     },
 
+    loadServers: async () => {
+      set({ isLoadingServers: true });
+      try {
+        const list = await ipc.sftp.listServers();
+        set({ servers: list });
+      } catch (err: unknown) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      } finally {
+        set({ isLoadingServers: false });
+      }
+    },
+
+    saveServer: async (server) => {
+      try {
+        await ipc.sftp.upsertServer(server);
+        notify.success("SFTP server saved.");
+        await get().loadServers();
+        // Refresh profiles too since their joined server details may have updated
+        const { profiles, activeProfileId } = get();
+        if (activeProfileId) {
+          const activeProf = profiles.find((p) => p.id === activeProfileId);
+          await get().loadProfiles(activeProf?.repo_id);
+        } else {
+          await get().loadProfiles();
+        }
+        set({
+          isServerModalOpen: false,
+          editingServer: null,
+        });
+      } catch (err: unknown) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
+    },
+
+    deleteServer: async (id) => {
+      try {
+        await ipc.sftp.deleteServer(id);
+        notify.success("SFTP server removed.");
+        await get().loadServers();
+        await get().loadProfiles();
+      } catch (err: unknown) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
+    },
+
+    testServerConnection: async (server) => {
+      set({ isConnecting: true });
+      try {
+        const banner = await ipc.sftp.testServer(server);
+        notify.success(banner || "Server connection test successful!");
+        return true;
+      } catch (err: unknown) {
+        notify.error(notify.humanize(notify.fromError(err)));
+        return false;
+      } finally {
+        set({ isConnecting: false });
+      }
+    },
+
+    setEditingServer: (editingServer) => set({ editingServer }),
+    setIsServerModalOpen: (isServerModalOpen) => set({ isServerModalOpen }),
+    setIsServerManagerOpen: (isServerManagerOpen) => set({ isServerManagerOpen }),
+
     loadProfiles: async (repoId) => {
       set({ isLoadingProfiles: true });
       try {
+        // Always ensure servers are loaded in tandem
+        get().loadServers();
         const list = await ipc.sftp.listProfiles(repoId);
         set({ profiles: list });
 
@@ -467,6 +556,84 @@ export const useSftpStore = create<SftpState>((set, get) => {
       } catch (err: unknown) {
         notify.error(notify.humanize(notify.fromError(err)));
       }
+    },
+
+    duplicateProfile: (profile) => {
+      const cloned: ipc.SftpProfile = {
+        ...profile,
+        id: crypto.randomUUID(),
+        name: `${profile.name} (Copy)`,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      set({
+        editingProfile: cloned,
+        isProfileModalOpen: true,
+      });
+    },
+
+    detectVsCodeConfig: async (repoPath, repoId) => {
+      try {
+        return await ipc.sftp.detectVsCodeConfig(repoPath, repoId);
+      } catch (err: unknown) {
+        console.error("detectVsCodeConfig error:", err);
+        return [];
+      }
+    },
+
+    importVsCodeProfiles: async (profilesToImport, repoId) => {
+      let count = 0;
+      await get().loadServers();
+      const currentServers = get().servers;
+
+      for (const prof of profilesToImport) {
+        try {
+          // Find matching existing server or create new one
+          let targetServerId = prof.server_id;
+          const matchingServer = currentServers.find(
+            (s) => s.host === prof.host && s.port === prof.port && s.username === prof.username
+          );
+
+          if (matchingServer) {
+            targetServerId = matchingServer.id;
+          } else {
+            const newServer: ipc.SftpServer = {
+              id: prof.server_id || crypto.randomUUID(),
+              name: prof.server_name || `${prof.name} Server`,
+              host: prof.host,
+              port: prof.port,
+              username: prof.username,
+              auth_type: prof.auth_type,
+              key_path: prof.key_path,
+              password: prof.password,
+              passphrase: prof.passphrase,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            };
+            await ipc.sftp.upsertServer(newServer);
+            targetServerId = newServer.id;
+            currentServers.push(newServer);
+          }
+
+          await ipc.sftp.upsertProfile({
+            ...prof,
+            server_id: targetServerId,
+            repo_id: repoId ?? prof.repo_id,
+          });
+          count++;
+        } catch (e) {
+          console.error("Failed to import profile", prof.name, e);
+        }
+      }
+      if (count > 0) {
+        notify.success(`Imported ${count} SFTP profile(s) from .vscode/sftp.json`);
+        await get().loadProfiles(repoId);
+        const allProfiles = get().profiles;
+        if (allProfiles.length > 0 && !get().activeProfileId) {
+          set({ activeProfileId: allProfiles[0].id });
+        }
+      }
+      return count;
     },
 
     scanCompare: async (localBase) => {

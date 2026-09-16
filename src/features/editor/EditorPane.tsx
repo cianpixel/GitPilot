@@ -194,6 +194,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
+  const viewStatesRef = useRef<Map<string, monaco.editor.ICodeEditorViewState>>(new Map());
+  const currentModelKeyRef = useRef<string | null>(null);
   const loadedPathsRef = useRef<Set<string>>(new Set());
   const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
   const promptingPathsRef = useRef<Set<string>>(new Set());
@@ -504,9 +506,24 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       }
 
       if (editor.getModel() !== model) {
+        // Save view state (cursor position, scroll offsets, folding) of previous tab
+        if (currentModelKeyRef.current && editor.getModel()) {
+          const currentViewState = editor.saveViewState();
+          if (currentViewState) {
+            viewStatesRef.current.set(currentModelKeyRef.current, currentViewState);
+          }
+        }
+
         isSettingModelRef.current = true;
         editor.setModel(model);
         isSettingModelRef.current = false;
+        currentModelKeyRef.current = modelKey;
+
+        // Restore saved view state for target tab
+        const savedViewState = viewStatesRef.current.get(modelKey);
+        if (savedViewState) {
+          editor.restoreViewState(savedViewState);
+        }
       }
       editor.focus();
     },
@@ -607,7 +624,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     syncActiveModel(activeTabPath);
   }, [activeTabPath, syncActiveModel]);
 
-  // Clean up closed tab models for the current repo or remote
+  // Clean up closed tab models and view states for the current repo or remote
   useEffect(() => {
     const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
     if (isSftp) {
@@ -619,6 +636,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           if (!openRemoteKeys.has(key)) {
             model.dispose();
             modelsRef.current.delete(key);
+            viewStatesRef.current.delete(key);
           }
         }
       });
@@ -633,6 +651,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           if (!openKeys.has(key)) {
             model.dispose();
             modelsRef.current.delete(key);
+            viewStatesRef.current.delete(key);
           }
         }
       });

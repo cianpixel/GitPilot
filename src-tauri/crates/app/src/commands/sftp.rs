@@ -2,17 +2,80 @@
 
 use crate::commands::{CommandError, CommandResult};
 use crate::state::AppState;
-use gitpilot_db::SftpProfileRecord;
+use gitpilot_db::{SftpProfileRecord, SftpServerRecord};
 use gitpilot_sftp as sftp;
 use std::path::Path;
 use tauri::State;
+
+// ----- SFTP Servers Commands -----
+
+#[tauri::command]
+pub async fn sftp_list_servers(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<SftpServerRecord>> {
+    let servers = gitpilot_db::sftp::list_servers(&state.db)?;
+    Ok(servers)
+}
+
+#[tauri::command]
+pub async fn sftp_get_server(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<Option<SftpServerRecord>> {
+    let server = gitpilot_db::sftp::get_server(&state.db, &id)?;
+    Ok(server)
+}
+
+#[tauri::command]
+pub async fn sftp_upsert_server(
+    state: State<'_, AppState>,
+    server: SftpServerRecord,
+) -> CommandResult<()> {
+    gitpilot_db::sftp::upsert_server(&state.db, &server)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sftp_delete_server(state: State<'_, AppState>, id: String) -> CommandResult<bool> {
+    let deleted = gitpilot_db::sftp::delete_server(&state.db, &id)?;
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub async fn sftp_test_server(server: SftpServerRecord) -> CommandResult<String> {
+    let dummy_profile = SftpProfileRecord {
+        id: server.id.clone(),
+        server_id: server.id.clone(),
+        repo_id: None,
+        name: server.name.clone(),
+        remote_path: "/".to_string(),
+        ignore_patterns: String::new(),
+        created_at: server.created_at,
+        updated_at: server.updated_at,
+        server_name: Some(server.name),
+        host: server.host,
+        port: server.port,
+        username: server.username,
+        auth_type: server.auth_type,
+        key_path: server.key_path,
+        password: server.password,
+        passphrase: server.passphrase,
+    };
+    tokio::task::spawn_blocking(move || {
+        sftp::test_connection(&dummy_profile).map_err(|e| CommandError::Auth(e.to_string()))
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+// ----- SFTP Profiles Commands -----
 
 #[tauri::command]
 pub async fn sftp_list_profiles(
     state: State<'_, AppState>,
     repo_id: Option<String>,
 ) -> CommandResult<Vec<SftpProfileRecord>> {
-    let profiles = gitpilot_db::sftp::list(&state.db, repo_id.as_deref())?;
+    let profiles = gitpilot_db::sftp::list_profiles(&state.db, repo_id.as_deref())?;
     Ok(profiles)
 }
 
@@ -21,7 +84,7 @@ pub async fn sftp_get_profile(
     state: State<'_, AppState>,
     id: String,
 ) -> CommandResult<Option<SftpProfileRecord>> {
-    let profile = gitpilot_db::sftp::get(&state.db, &id)?;
+    let profile = gitpilot_db::sftp::get_profile(&state.db, &id)?;
     Ok(profile)
 }
 
@@ -30,13 +93,13 @@ pub async fn sftp_upsert_profile(
     state: State<'_, AppState>,
     profile: SftpProfileRecord,
 ) -> CommandResult<()> {
-    gitpilot_db::sftp::upsert(&state.db, &profile)?;
+    gitpilot_db::sftp::upsert_profile(&state.db, &profile)?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn sftp_delete_profile(state: State<'_, AppState>, id: String) -> CommandResult<bool> {
-    let deleted = gitpilot_db::sftp::delete(&state.db, &id)?;
+    let deleted = gitpilot_db::sftp::delete_profile(&state.db, &id)?;
     Ok(deleted)
 }
 
@@ -50,7 +113,7 @@ pub async fn sftp_test_connection(profile: SftpProfileRecord) -> CommandResult<S
 }
 
 fn resolve_profile(state: &AppState, profile_id: &str) -> Result<SftpProfileRecord, CommandError> {
-    gitpilot_db::sftp::get(&state.db, profile_id)?.ok_or(CommandError::NotFound)
+    gitpilot_db::sftp::get_profile(&state.db, profile_id)?.ok_or(CommandError::NotFound)
 }
 
 #[tauri::command]
@@ -465,4 +528,234 @@ pub async fn sftp_write_remote_file(
     })
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn sftp_list_remote_with_profile(
+    profile: SftpProfileRecord,
+    remote_dir: Option<String>,
+) -> CommandResult<Vec<sftp::RemoteItem>> {
+    let dir = remote_dir.unwrap_or_default();
+
+    tokio::task::spawn_blocking(move || {
+        sftp::list_remote_dir(&profile, &dir).map_err(|e| CommandError::Io(e.to_string()))
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+fn strip_json_comments(json_str: &str) -> String {
+    let mut out = String::new();
+    let mut chars = json_str.chars().peekable();
+    let mut in_string = false;
+    let mut escape = false;
+
+    while let Some(c) = chars.next() {
+        if escape {
+            out.push(c);
+            escape = false;
+            continue;
+        }
+
+        if in_string {
+            if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            out.push(c);
+            continue;
+        }
+
+        if c == '"' {
+            in_string = true;
+            out.push(c);
+            continue;
+        }
+
+        if c == '/' {
+            if let Some(&'/') = chars.peek() {
+                // Line comment: skip until newline
+                chars.next();
+                for next_c in chars.by_ref() {
+                    if next_c == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+                continue;
+            } else if let Some(&'*') = chars.peek() {
+                // Block comment: skip until */
+                chars.next();
+                let mut prev = ' ';
+                for next_c in chars.by_ref() {
+                    if prev == '*' && next_c == '/' {
+                        break;
+                    }
+                    prev = next_c;
+                }
+                continue;
+            }
+        }
+
+        out.push(c);
+    }
+
+    out
+}
+
+#[tauri::command]
+pub async fn sftp_detect_vscode_config(
+    repo_path: String,
+    repo_id: Option<String>,
+) -> CommandResult<Vec<SftpProfileRecord>> {
+    let base_path = Path::new(&repo_path);
+    let sftp_json_path = base_path.join(".vscode").join("sftp.json");
+
+    if !sftp_json_path.exists() {
+        return Ok(Vec::new());
+    }
+
+    let raw_content = std::fs::read_to_string(&sftp_json_path)
+        .map_err(|e| CommandError::Io(format!("Failed to read .vscode/sftp.json: {}", e)))?;
+
+    let clean_json = strip_json_comments(&raw_content);
+    let parsed: serde_json::Value = serde_json::from_str(&clean_json)
+        .map_err(|e| CommandError::Internal(format!("Failed to parse .vscode/sftp.json: {}", e)))?;
+
+    let now = chrono::Utc::now();
+    let mut profiles = Vec::new();
+
+    let parse_single_profile = |val: &serde_json::Value, fallback_name: &str| -> Option<SftpProfileRecord> {
+        let host = val.get("host").and_then(|v| v.as_str())?.trim().to_string();
+        if host.is_empty() {
+            return None;
+        }
+
+        let name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_name)
+            .to_string();
+
+        let port = val
+            .get("port")
+            .and_then(|v| v.as_u64())
+            .map(|p| p as u16)
+            .unwrap_or(22);
+
+        let username = val
+            .get("username")
+            .and_then(|v| v.as_str())
+            .unwrap_or("root")
+            .trim()
+            .to_string();
+
+        let password = val
+            .get("password")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let key_path = val
+            .get("privateKeyPath")
+            .or_else(|| val.get("private_key_path"))
+            .or_else(|| val.get("key_path"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let passphrase = val
+            .get("passphrase")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        let auth_type = if key_path.is_some() {
+            "private_key".to_string()
+        } else {
+            "password".to_string()
+        };
+
+        let remote_path = val
+            .get("remotePath")
+            .or_else(|| val.get("remote_path"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("/")
+            .trim()
+            .to_string();
+
+        let ignore_patterns = if let Some(arr) = val.get("ignore").and_then(|v| v.as_array()) {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        } else {
+            ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
+        };
+
+        let server_id = uuid::Uuid::new_v4().to_string();
+        let server_name = Some(format!("{} Server", name));
+
+        Some(SftpProfileRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            server_id,
+            repo_id: repo_id.clone(),
+            name,
+            server_name,
+            host,
+            port,
+            username,
+            auth_type,
+            key_path,
+            password,
+            passphrase,
+            remote_path: if remote_path.is_empty() { "/".to_string() } else { remote_path },
+            ignore_patterns: if ignore_patterns.is_empty() {
+                ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
+            } else {
+                ignore_patterns
+            },
+            created_at: now,
+            updated_at: now,
+        })
+    };
+
+    if parsed.is_array() {
+        if let Some(arr) = parsed.as_array() {
+            for (idx, item) in arr.iter().enumerate() {
+                let default_name = format!("SFTP Server {}", idx + 1);
+                if let Some(p) = parse_single_profile(item, &default_name) {
+                    profiles.push(p);
+                }
+            }
+        }
+    } else if parsed.is_object() {
+        // Check if there is a root profile
+        let root_name = parsed
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("SFTP Server");
+
+        if let Some(base_profile) = parse_single_profile(&parsed, root_name) {
+            profiles.push(base_profile.clone());
+
+            // Check if sub-profiles exist inside "profiles": { "staging": { ... }, "prod": { ... } }
+            if let Some(sub_profiles) = parsed.get("profiles").and_then(|v| v.as_object()) {
+                for (sub_name, sub_val) in sub_profiles {
+                    let mut merged_val = parsed.clone();
+                    if let Some(sub_obj) = sub_val.as_object() {
+                        for (k, v) in sub_obj {
+                            merged_val[k] = v.clone();
+                        }
+                    }
+                    let profile_title = format!("{} ({})", root_name, sub_name);
+                    if let Some(mut sub_prof) = parse_single_profile(&merged_val, &profile_title) {
+                        sub_prof.name = profile_title;
+                        profiles.push(sub_prof);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(profiles)
 }

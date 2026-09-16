@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Server,
@@ -14,15 +14,19 @@ import {
   UploadCloud,
   DownloadCloud,
   X,
+  Copy,
+  FileCode,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "./store";
 import { cn } from "@/lib/utils";
+import type { SftpProfile } from "@/lib/ipc";
 import { SftpProfileModal } from "./SftpProfileModal";
 import { SftpCompareTable } from "./SftpCompareTable";
 import { SftpRemoteTree } from "./SftpRemoteTree";
+import { SftpServerManagerModal } from "./SftpServerManagerModal";
 
 export function SftpPane() {
   const { t } = useTranslation();
@@ -32,6 +36,7 @@ export function SftpPane() {
   const repoPath = activeRepo?.path ?? "";
 
   const {
+    servers,
     profiles,
     activeProfileId,
     loadProfiles,
@@ -39,11 +44,16 @@ export function SftpPane() {
     setEditingProfile,
     isProfileModalOpen,
     setIsProfileModalOpen,
+    isServerManagerOpen,
+    setIsServerManagerOpen,
     isScanning,
     isTransferring,
     activeTransfer,
     cancelTransfer,
     scanCompare,
+    duplicateProfile,
+    detectVsCodeConfig,
+    importVsCodeProfiles,
     subView,
     setSubView,
     treeViewMode,
@@ -61,9 +71,26 @@ export function SftpPane() {
     syncDown,
   } = useSftpStore();
 
+  const [detectedVsCodeProfiles, setDetectedVsCodeProfiles] = useState<SftpProfile[]>([]);
+  const [isDismissedVsCode, setIsDismissedVsCode] = useState<boolean>(false);
+
   useEffect(() => {
     loadProfiles(repoId);
   }, [repoId, loadProfiles]);
+
+  useEffect(() => {
+    if (!repoPath) {
+      setDetectedVsCodeProfiles([]);
+      return;
+    }
+    setIsDismissedVsCode(false);
+    detectVsCodeConfig(repoPath, repoId).then((found) => {
+      const newProfiles = found.filter(
+        (f) => !profiles.some((p) => p.host === f.host && p.remote_path === f.remote_path)
+      );
+      setDetectedVsCodeProfiles(newProfiles);
+    });
+  }, [repoPath, repoId, detectVsCodeConfig, profiles]);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
 
@@ -101,15 +128,49 @@ export function SftpPane() {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none">
+      {/* VS Code SFTP Auto-Detect Banner */}
+      {detectedVsCodeProfiles.length > 0 && !isDismissedVsCode && (
+        <div className="flex items-center justify-between px-3 py-1.5 bg-primary/10 border-b border-primary/20 text-xs text-foreground shrink-0 animate-in slide-in-from-top-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileCode className="size-3.5 text-primary shrink-0" />
+            <span className="truncate">
+              {t(
+                "sftp.detectedVsCodeConfig",
+                "Found {{count}} SFTP profile(s) in .vscode/sftp.json",
+                { count: detectedVsCodeProfiles.length }
+              )}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={async () => {
+                await importVsCodeProfiles(detectedVsCodeProfiles, repoId);
+                setDetectedVsCodeProfiles([]);
+              }}
+              className="px-2 py-0.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-medium transition-colors cursor-pointer shadow-2xs"
+            >
+              {t("sftp.importNow", "Import")}
+            </button>
+            <button
+              onClick={() => setIsDismissedVsCode(true)}
+              className="p-1 rounded hover:bg-primary/20 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              title={t("actions.dismiss", "Dismiss")}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* SFTP Profile Header Row 1 */}
-      <div className="flex items-center justify-between gap-1.5 border-b border-border/80 bg-card/60 px-2.5 py-1.5 shrink-0">
+      <div className="flex items-center justify-between gap-1 border-b border-border/80 bg-card/60 px-2 py-1 shrink-0">
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
           <Server className="size-3.5 text-primary shrink-0" />
           {profiles.length > 0 ? (
             <select
               value={activeProfileId || ""}
               onChange={(e) => setActiveProfileId(e.target.value || null)}
-              className="rounded-md border border-input/80 bg-background hover:border-input px-2 py-1 text-xs font-mono font-medium focus:outline-hidden focus:ring-1 focus:ring-primary truncate flex-1 min-w-0 transition-colors shadow-xs"
+              className="rounded border border-input/80 bg-background hover:border-input px-1.5 py-0.5 text-[11px] font-mono font-medium focus:outline-hidden focus:ring-1 focus:ring-primary truncate flex-1 min-w-0 transition-colors shadow-2xs"
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -118,7 +179,7 @@ export function SftpPane() {
               ))}
             </select>
           ) : (
-            <span className="text-xs text-muted-foreground italic truncate">
+            <span className="text-[11px] text-muted-foreground italic truncate">
               {t("sftp.noProfiles", "No SFTP profiles")}
             </span>
           )}
@@ -126,16 +187,25 @@ export function SftpPane() {
 
         <div className="flex items-center gap-0.5 shrink-0">
           {activeProfile && (
-            <button
-              onClick={() => {
-                setEditingProfile(activeProfile);
-                setIsProfileModalOpen(true);
-              }}
-              title={t("sftp.editProfile", "Edit Profile")}
-              className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Settings className="size-3.5" />
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  setEditingProfile(activeProfile);
+                  setIsProfileModalOpen(true);
+                }}
+                title={t("sftp.editProfile", "Edit Profile")}
+                className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <Settings className="size-3.5" />
+              </button>
+              <button
+                onClick={() => duplicateProfile(activeProfile)}
+                title={t("sftp.duplicateProfile", "Duplicate Profile (New Path)")}
+                className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <Copy className="size-3.5" />
+              </button>
+            </>
           )}
 
           <button
@@ -143,10 +213,20 @@ export function SftpPane() {
               setEditingProfile(null);
               setIsProfileModalOpen(true);
             }}
-            title={t("sftp.newProfile", "Add SFTP Profile")}
-            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            title={t("sftp.newProfile", "Add SFTP Folder Profile")}
+            className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
           >
             <Plus className="size-3.5" />
+          </button>
+
+          <button
+            onClick={() => setIsServerManagerOpen(true)}
+            title={t("sftp.manageServers", "Manage SFTP Servers ({{count}} saved)", {
+              count: servers.length,
+            })}
+            className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer relative"
+          >
+            <Server className="size-3.5" />
           </button>
 
           {activeProfile && (
@@ -160,7 +240,7 @@ export function SftpPane() {
                 }
               }}
               title={subView === "compare" ? t("sftp.scanCompare", "Scan & Compare") : t("actions.refresh", "Refresh")}
-              className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
+              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={cn("size-3.5", isScanning && "animate-spin text-primary")}
@@ -171,14 +251,14 @@ export function SftpPane() {
       </div>
 
       {/* Header Row 2: Subview & ViewMode Switcher & Quick Sync */}
-      <div className="flex items-center justify-between gap-1.5 border-b border-border/60 bg-muted/20 px-2.5 py-1.5 shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-center justify-between gap-1 border-b border-border/60 bg-muted/20 px-2 py-1 shrink-0 overflow-x-auto scrollbar-thin">
+        <div className="flex items-center gap-1 shrink-0">
           {/* Subviews: Compare / Remote */}
-          <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/50 text-xs">
+          <div className="flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50 text-[11px] shrink-0">
             <button
               onClick={() => setSubView("compare")}
               className={cn(
-                "px-2.5 py-0.5 rounded-md font-medium cursor-pointer transition-all text-xs",
+                "px-2 py-0.5 rounded font-medium cursor-pointer transition-all text-[11px] whitespace-nowrap",
                 subView === "compare"
                   ? "bg-background text-foreground shadow-xs font-semibold"
                   : "text-muted-foreground hover:text-foreground hover:bg-background/40",
@@ -191,7 +271,7 @@ export function SftpPane() {
                 setSubView("remote_tree");
               }}
               className={cn(
-                "px-2.5 py-0.5 rounded-md font-medium cursor-pointer transition-all text-xs",
+                "px-2 py-0.5 rounded font-medium cursor-pointer transition-all text-[11px] whitespace-nowrap",
                 subView === "remote_tree"
                   ? "bg-background text-foreground shadow-xs font-semibold"
                   : "text-muted-foreground hover:text-foreground hover:bg-background/40",
@@ -203,30 +283,30 @@ export function SftpPane() {
 
           {/* Tree / List view toggle */}
           {subView === "compare" && (
-            <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/50">
+            <div className="flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50 shrink-0">
               <button
                 onClick={() => setTreeViewMode("tree")}
                 title="Tree View"
                 className={cn(
-                  "p-1 rounded-md cursor-pointer transition-all",
+                  "p-1 rounded cursor-pointer transition-all",
                   treeViewMode === "tree"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground hover:bg-background/40",
                 )}
               >
-                <FolderTree className="size-3.5" />
+                <FolderTree className="size-3" />
               </button>
               <button
                 onClick={() => setTreeViewMode("list")}
                 title="List View"
                 className={cn(
-                  "p-1 rounded-md cursor-pointer transition-all",
+                  "p-1 rounded cursor-pointer transition-all",
                   treeViewMode === "list"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground hover:bg-background/40",
                 )}
               >
-                <List className="size-3.5" />
+                <List className="size-3" />
               </button>
             </div>
           )}
@@ -234,17 +314,17 @@ export function SftpPane() {
 
         {/* Quick Sync 1-Click Buttons */}
         {activeProfile && subView === "compare" && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             {hasUpChanges && (
               <button
                 disabled={isScanning || isTransferring || !repoPath}
                 onClick={() => syncUp(repoPath)}
                 title={t("sftp.syncUpHint", "Upload all modified and local-only files")}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-xs font-medium cursor-pointer transition-all shadow-xs disabled:opacity-50"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
               >
-                <UploadCloud className="size-3.5" />
+                <UploadCloud className="size-3" />
                 <span>Sync Up</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-primary/20 text-primary text-[10px] font-mono font-semibold">
+                <span className="px-1 py-0 rounded-full bg-primary/20 text-primary text-[9px] font-mono font-semibold leading-tight">
                   {stats.modified + stats.localOnly}
                 </span>
               </button>
@@ -254,11 +334,11 @@ export function SftpPane() {
                 disabled={isScanning || isTransferring || !repoPath}
                 onClick={() => syncDown(repoPath)}
                 title={t("sftp.syncDownHint", "Download all modified and remote-only files")}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-xs font-medium cursor-pointer transition-all shadow-xs disabled:opacity-50"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
               >
-                <DownloadCloud className="size-3.5" />
+                <DownloadCloud className="size-3" />
                 <span>Sync Down</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-mono font-semibold">
+                <span className="px-1 py-0 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[9px] font-mono font-semibold leading-tight">
                   {stats.modified + stats.remoteOnly}
                 </span>
               </button>
@@ -269,12 +349,12 @@ export function SftpPane() {
 
       {/* Header Row 3: Filter Tabs & Search */}
       {subView === "compare" && (
-        <div className="flex items-center justify-between gap-1.5 border-b border-border/40 bg-muted/10 px-2.5 py-1.5 shrink-0 overflow-x-auto scrollbar-none">
-          <div className="flex items-center gap-1 text-xs shrink-0">
+        <div className="flex items-center justify-between gap-1 border-b border-border/40 bg-muted/10 px-2 py-1 shrink-0 overflow-x-auto scrollbar-thin">
+          <div className="flex items-center gap-0.5 text-[11px] shrink-0">
             <button
               onClick={() => setFilterStatus("changes")}
               className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                "flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors",
                 filterStatus === "changes"
                   ? "bg-primary/15 text-primary font-semibold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
@@ -283,7 +363,7 @@ export function SftpPane() {
               <span>{t("sftp.filterChanges", "Changes")}</span>
               <span
                 className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums",
+                  "px-1 py-0 rounded-full text-[9px] font-mono tabular-nums leading-tight",
                   filterStatus === "changes"
                     ? "bg-primary/25 text-primary font-bold"
                     : "bg-muted text-muted-foreground",
@@ -295,7 +375,7 @@ export function SftpPane() {
             <button
               onClick={() => setFilterStatus("modified")}
               className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                "flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors",
                 filterStatus === "modified"
                   ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
@@ -304,7 +384,7 @@ export function SftpPane() {
               <span>{t("sftp.statusModified", "Modified")}</span>
               <span
                 className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums",
+                  "px-1 py-0 rounded-full text-[9px] font-mono tabular-nums leading-tight",
                   filterStatus === "modified"
                     ? "bg-amber-500/25 text-amber-600 dark:text-amber-400 font-bold"
                     : "bg-muted text-muted-foreground",
@@ -316,7 +396,7 @@ export function SftpPane() {
             <button
               onClick={() => setFilterStatus("local_only")}
               className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                "flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors",
                 filterStatus === "local_only"
                   ? "bg-blue-500/15 text-blue-600 dark:text-blue-400 font-semibold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
@@ -325,7 +405,7 @@ export function SftpPane() {
               <span>{t("sftp.statusLocalOnly", "Local")}</span>
               <span
                 className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums",
+                  "px-1 py-0 rounded-full text-[9px] font-mono tabular-nums leading-tight",
                   filterStatus === "local_only"
                     ? "bg-blue-500/25 text-blue-600 dark:text-blue-400 font-bold"
                     : "bg-muted text-muted-foreground",
@@ -337,7 +417,7 @@ export function SftpPane() {
             <button
               onClick={() => setFilterStatus("remote_only")}
               className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                "flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors",
                 filterStatus === "remote_only"
                   ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 font-semibold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
@@ -346,7 +426,7 @@ export function SftpPane() {
               <span>{t("sftp.statusRemoteOnly", "Remote")}</span>
               <span
                 className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums",
+                  "px-1 py-0 rounded-full text-[9px] font-mono tabular-nums leading-tight",
                   filterStatus === "remote_only"
                     ? "bg-purple-500/25 text-purple-600 dark:text-purple-400 font-bold"
                     : "bg-muted text-muted-foreground",
@@ -358,7 +438,7 @@ export function SftpPane() {
             <button
               onClick={() => setFilterStatus("all")}
               className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                "flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors",
                 filterStatus === "all"
                   ? "bg-muted text-foreground font-semibold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/50",
@@ -367,7 +447,7 @@ export function SftpPane() {
               <span>{t("sftp.all", "All")}</span>
               <span
                 className={cn(
-                  "px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums",
+                  "px-1 py-0 rounded-full text-[9px] font-mono tabular-nums leading-tight",
                   filterStatus === "all"
                     ? "bg-foreground/15 text-foreground font-bold"
                     : "bg-muted text-muted-foreground",
@@ -379,21 +459,21 @@ export function SftpPane() {
           </div>
 
           {/* Search input */}
-          <div className="relative min-w-[90px] max-w-[130px] shrink-0">
-            <Search className="absolute left-2 top-2 size-3 text-muted-foreground pointer-events-none" />
+          <div className="relative min-w-[75px] max-w-[110px] shrink-0">
+            <Search className="absolute left-1.5 top-1.5 size-3 text-muted-foreground pointer-events-none" />
             <input
               type="text"
               placeholder={t("actions.search", "Search...")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-md border border-input/60 bg-background pl-6 pr-5 py-0.5 text-xs focus:outline-hidden focus:ring-1 focus:ring-primary font-mono shadow-xs"
+              className="w-full rounded border border-input/60 bg-background pl-5 pr-4 py-0.5 text-[11px] focus:outline-hidden focus:ring-1 focus:ring-primary font-mono shadow-2xs"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery("")}
-                className="absolute right-1.5 top-1.5 text-muted-foreground hover:text-foreground"
+                className="absolute right-1 top-1 text-muted-foreground hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-2.5" />
               </button>
             )}
           </div>
@@ -517,6 +597,12 @@ export function SftpPane() {
         repoId={repoId}
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
+      />
+
+      {/* Server Manager Modal */}
+      <SftpServerManagerModal
+        isOpen={isServerManagerOpen}
+        onClose={() => setIsServerManagerOpen(false)}
       />
     </div>
   );

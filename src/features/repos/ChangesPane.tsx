@@ -2297,6 +2297,9 @@ function Row({
   const fileName = parts.pop() || entry.path;
   const dirPath = parts.join("/");
 
+  const isDeleted = entry.change_type === "deleted";
+  const badge = getStatusBadge(entry);
+
   return (
     <motion.div
       layout
@@ -2366,6 +2369,7 @@ function Row({
         <span
           className={cn(
             "font-mono font-medium truncate shrink-0",
+            isDeleted && "line-through opacity-70",
             selected ? "text-foreground font-semibold" : !checked && "text-muted-foreground/80",
           )}
         >
@@ -2447,15 +2451,15 @@ function Row({
         </button>
       </div>
 
-      {/* Subtle status badge — info only */}
+      {/* Subtle status badge */}
       <span
         className={cn(
-          "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide",
-          STATUS_BADGE[entry.status],
+          "w-4 text-center shrink-0 font-mono text-xs select-none",
+          badge.className,
         )}
-        title={statusTooltip(entry.status)}
+        title={badge.tooltip}
       >
-        {STATUS_SHORT[entry.status]}
+        {badge.letter}
       </span>
     </motion.div>
   );
@@ -2904,31 +2908,56 @@ function DeleteConfirmDialog({
   );
 }
 
-const STATUS_SHORT: Record<ipc.FileStatus, string> = {
-  staged: "S",
-  unstaged: "M",
-  untracked: "U",
-  conflicted: "C",
-};
-
-const STATUS_BADGE: Record<ipc.FileStatus, string> = {
-  staged: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  unstaged: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  untracked: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  conflicted: "bg-red-500/15 text-red-700 dark:text-red-300",
-};
-
-function statusTooltip(status: ipc.FileStatus): string {
-  switch (status) {
-    case "staged":
-      return "Staged — will be committed";
-    case "unstaged":
-      return "Modified — checked = will commit, unchecked = leave in working tree";
-    case "untracked":
-      return "Untracked — checked = will add and commit";
-    case "conflicted":
-      return "Conflicted — resolve conflicts before committing";
+function getStatusBadge(entry: ipc.StatusEntry): { letter: string; className: string; tooltip: string } {
+  const changeType = entry.change_type;
+  if (changeType === "deleted") {
+    return {
+      letter: "D",
+      className: "text-red-500 dark:text-red-400 font-semibold",
+      tooltip: entry.status === "staged" ? "Staged (Deleted)" : "Deleted",
+    };
   }
+  if (changeType === "added") {
+    return {
+      letter: "A",
+      className: "text-emerald-500 dark:text-emerald-400 font-semibold",
+      tooltip: entry.status === "staged" ? "Staged (Added)" : "Added",
+    };
+  }
+  if (changeType === "renamed") {
+    return {
+      letter: "R",
+      className: "text-blue-500 dark:text-blue-400 font-semibold",
+      tooltip: entry.status === "staged" ? "Staged (Renamed)" : "Renamed",
+    };
+  }
+  if (changeType === "copied") {
+    return {
+      letter: "C",
+      className: "text-indigo-500 dark:text-indigo-400 font-semibold",
+      tooltip: entry.status === "staged" ? "Staged (Copied)" : "Copied",
+    };
+  }
+  if (changeType === "untracked" || entry.status === "untracked") {
+    return {
+      letter: "U",
+      className: "text-emerald-500 dark:text-emerald-400 font-semibold",
+      tooltip: "Untracked — checked = will add and commit",
+    };
+  }
+  if (changeType === "conflicted" || entry.status === "conflicted") {
+    return {
+      letter: "C",
+      className: "text-red-500 dark:text-red-400 font-semibold",
+      tooltip: "Conflicted — resolve conflicts before committing",
+    };
+  }
+  // Default modified
+  return {
+    letter: "M",
+    className: "text-amber-500 dark:text-amber-400 font-semibold",
+    tooltip: entry.status === "staged" ? "Staged (Modified)" : "Modified",
+  };
 }
 
 function FileGlyph({ path }: { path: string }) {

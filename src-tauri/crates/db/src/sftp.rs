@@ -1,4 +1,4 @@
-//! SFTP profile storage in SQLite.
+//! SFTP server and profile storage in SQLite.
 
 use crate::{Db, DbResult};
 use chrono::{DateTime, Utc};
@@ -6,9 +6,8 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SftpProfileRecord {
+pub struct SftpServerRecord {
     pub id: String,
-    pub repo_id: Option<String>,
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -17,10 +16,58 @@ pub struct SftpProfileRecord {
     pub key_path: Option<String>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpProfileRecord {
+    pub id: String,
+    pub server_id: String,
+    pub repo_id: Option<String>,
+    pub name: String,
     pub remote_path: String,
     pub ignore_patterns: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+
+    // Fields populated from linked server
+    #[serde(default)]
+    pub server_name: Option<String>,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: String,
+    pub key_path: Option<String>,
+    pub password: Option<String>,
+    pub passphrase: Option<String>,
+}
+
+fn row_to_server(row: &Row<'_>) -> rusqlite::Result<SftpServerRecord> {
+    let created_str: String = row.get("created_at")?;
+    let updated_str: String = row.get("updated_at")?;
+    let created_at = DateTime::parse_from_rfc3339(&created_str)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now());
+    let updated_at = DateTime::parse_from_rfc3339(&updated_str)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now());
+
+    let port_i: i64 = row.get("port")?;
+
+    Ok(SftpServerRecord {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        host: row.get("host")?,
+        port: port_i as u16,
+        username: row.get("username")?,
+        auth_type: row.get("auth_type")?,
+        key_path: row.get("key_path")?,
+        password: row.get("password")?,
+        passphrase: row.get("passphrase")?,
+        created_at,
+        updated_at,
+    })
 }
 
 fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<SftpProfileRecord> {
@@ -37,8 +84,14 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<SftpProfileRecord> {
 
     Ok(SftpProfileRecord {
         id: row.get("id")?,
+        server_id: row.get("server_id")?,
         repo_id: row.get("repo_id")?,
         name: row.get("name")?,
+        remote_path: row.get("remote_path")?,
+        ignore_patterns: row.get("ignore_patterns")?,
+        created_at,
+        updated_at,
+        server_name: row.get("server_name")?,
         host: row.get("host")?,
         port: port_i as u16,
         username: row.get("username")?,
@@ -46,22 +99,92 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<SftpProfileRecord> {
         key_path: row.get("key_path")?,
         password: row.get("password")?,
         passphrase: row.get("passphrase")?,
-        remote_path: row.get("remote_path")?,
-        ignore_patterns: row.get("ignore_patterns")?,
-        created_at,
-        updated_at,
     })
 }
 
-pub fn list(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfileRecord>> {
+// ----- Servers CRUD -----
+
+pub fn list_servers(db: &Db) -> DbResult<Vec<SftpServerRecord>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, name, host, port, username, auth_type, key_path, password, passphrase, created_at, updated_at
+             FROM sftp_servers
+             ORDER BY name ASC",
+        )?;
+        let rows = stmt.query_map([], row_to_server)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    })
+}
+
+pub fn get_server(db: &Db, id: &str) -> DbResult<Option<SftpServerRecord>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT id, name, host, port, username, auth_type, key_path, password, passphrase, created_at, updated_at
+             FROM sftp_servers
+             WHERE id = ?1",
+        )?;
+        let server = stmt.query_row(params![id], row_to_server).optional()?;
+        Ok(server)
+    })
+}
+
+pub fn upsert_server(db: &Db, server: &SftpServerRecord) -> DbResult<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO sftp_servers (id, name, host, port, username, auth_type, key_path, password, passphrase, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                host = excluded.host,
+                port = excluded.port,
+                username = excluded.username,
+                auth_type = excluded.auth_type,
+                key_path = excluded.key_path,
+                password = excluded.password,
+                passphrase = excluded.passphrase,
+                updated_at = excluded.updated_at",
+            params![
+                server.id,
+                server.name,
+                server.host,
+                server.port as i64,
+                server.username,
+                server.auth_type,
+                server.key_path,
+                server.password,
+                server.passphrase,
+                server.created_at.to_rfc3339(),
+                server.updated_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn delete_server(db: &Db, id: &str) -> DbResult<bool> {
+    db.with_conn(|c| {
+        let count = c.execute("DELETE FROM sftp_servers WHERE id = ?1", params![id])?;
+        Ok(count > 0)
+    })
+}
+
+// ----- Profiles CRUD -----
+
+pub fn list_profiles(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfileRecord>> {
     db.with_conn(|c| {
         let mut out = Vec::new();
         if let Some(rid) = repo_id {
             let mut stmt = c.prepare(
-                "SELECT id, repo_id, name, host, port, username, auth_type, key_path, password, passphrase, remote_path, ignore_patterns, created_at, updated_at
-                 FROM sftp_profiles
-                 WHERE repo_id = ?1 OR repo_id IS NULL
-                 ORDER BY name ASC",
+                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+                        s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
+                 FROM sftp_profiles p
+                 JOIN sftp_servers s ON p.server_id = s.id
+                 WHERE p.repo_id = ?1 OR p.repo_id IS NULL
+                 ORDER BY p.name ASC",
             )?;
             let rows = stmt.query_map(params![rid], row_to_profile)?;
             for r in rows {
@@ -69,9 +192,11 @@ pub fn list(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfileRecord>> 
             }
         } else {
             let mut stmt = c.prepare(
-                "SELECT id, repo_id, name, host, port, username, auth_type, key_path, password, passphrase, remote_path, ignore_patterns, created_at, updated_at
-                 FROM sftp_profiles
-                 ORDER BY name ASC",
+                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+                        s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
+                 FROM sftp_profiles p
+                 JOIN sftp_servers s ON p.server_id = s.id
+                 ORDER BY p.name ASC",
             )?;
             let rows = stmt.query_map([], row_to_profile)?;
             for r in rows {
@@ -82,47 +207,37 @@ pub fn list(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfileRecord>> 
     })
 }
 
-pub fn get(db: &Db, id: &str) -> DbResult<Option<SftpProfileRecord>> {
+pub fn get_profile(db: &Db, id: &str) -> DbResult<Option<SftpProfileRecord>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT id, repo_id, name, host, port, username, auth_type, key_path, password, passphrase, remote_path, ignore_patterns, created_at, updated_at
-             FROM sftp_profiles
-             WHERE id = ?1",
+            "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+                    s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
+             FROM sftp_profiles p
+             JOIN sftp_servers s ON p.server_id = s.id
+             WHERE p.id = ?1",
         )?;
         let profile = stmt.query_row(params![id], row_to_profile).optional()?;
         Ok(profile)
     })
 }
 
-pub fn upsert(db: &Db, profile: &SftpProfileRecord) -> DbResult<()> {
+pub fn upsert_profile(db: &Db, profile: &SftpProfileRecord) -> DbResult<()> {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sftp_profiles (id, repo_id, name, host, port, username, auth_type, key_path, password, passphrase, remote_path, ignore_patterns, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, ignore_patterns, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET
+                server_id = excluded.server_id,
                 repo_id = excluded.repo_id,
                 name = excluded.name,
-                host = excluded.host,
-                port = excluded.port,
-                username = excluded.username,
-                auth_type = excluded.auth_type,
-                key_path = excluded.key_path,
-                password = excluded.password,
-                passphrase = excluded.passphrase,
                 remote_path = excluded.remote_path,
                 ignore_patterns = excluded.ignore_patterns,
                 updated_at = excluded.updated_at",
             params![
                 profile.id,
+                profile.server_id,
                 profile.repo_id,
                 profile.name,
-                profile.host,
-                profile.port as i64,
-                profile.username,
-                profile.auth_type,
-                profile.key_path,
-                profile.password,
-                profile.passphrase,
                 profile.remote_path,
                 profile.ignore_patterns,
                 profile.created_at.to_rfc3339(),
@@ -133,7 +248,7 @@ pub fn upsert(db: &Db, profile: &SftpProfileRecord) -> DbResult<()> {
     })
 }
 
-pub fn delete(db: &Db, id: &str) -> DbResult<bool> {
+pub fn delete_profile(db: &Db, id: &str) -> DbResult<bool> {
     db.with_conn(|c| {
         let count = c.execute("DELETE FROM sftp_profiles WHERE id = ?1", params![id])?;
         Ok(count > 0)

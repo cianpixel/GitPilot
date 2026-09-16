@@ -80,6 +80,15 @@ export interface RepoRecord {
 }
 
 export type FileStatus = "staged" | "unstaged" | "untracked" | "conflicted";
+export type ChangeType =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "typechange"
+  | "untracked"
+  | "conflicted";
 export type DiffTarget =
   | "working_tree_vs_index"
   | "index_vs_head"
@@ -88,6 +97,7 @@ export type DiffTarget =
 export interface StatusEntry {
   path: string;
   status: FileStatus;
+  change_type?: ChangeType;
 }
 
 export interface WorkingTreeStatus {
@@ -859,9 +869,8 @@ export const editor = {
 
 export type SftpAuthType = "password" | "private_key";
 
-export interface SftpProfile {
+export interface SftpServer {
   id: string;
-  repo_id: string | null;
   name: string;
   host: string;
   port: number;
@@ -870,10 +879,29 @@ export interface SftpProfile {
   key_path: string | null;
   password?: string | null;
   passphrase?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SftpProfile {
+  id: string;
+  server_id: string;
+  repo_id: string | null;
+  name: string;
   remote_path: string;
   ignore_patterns: string;
   created_at: string;
   updated_at: string;
+
+  // Joined from linked server
+  server_name?: string | null;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: SftpAuthType;
+  key_path: string | null;
+  password?: string | null;
+  passphrase?: string | null;
 }
 
 export interface SftpRemoteItem {
@@ -905,6 +933,14 @@ export interface SftpRemoteFileContent {
 }
 
 export const sftp = {
+  // Servers CRUD
+  listServers: () => tauriInvoke<SftpServer[]>("sftp_list_servers"),
+  getServer: (id: string) => tauriInvoke<SftpServer | null>("sftp_get_server", { id }),
+  upsertServer: (server: SftpServer) => tauriInvoke<void>("sftp_upsert_server", { server }),
+  deleteServer: (id: string) => tauriInvoke<boolean>("sftp_delete_server", { id }),
+  testServer: (server: SftpServer) => tauriInvoke<string>("sftp_test_server", { server }),
+
+  // Profiles CRUD
   listProfiles: (repoId?: string | null) =>
     tauriInvoke<SftpProfile[]>("sftp_list_profiles", { repoId: repoId ?? null }),
   getProfile: (id: string) =>
@@ -1017,6 +1053,22 @@ export const sftp = {
       profileId,
       remotePath,
       content,
+    }),
+  listRemoteWithProfile: (
+    profile: SftpProfile,
+    remoteDir?: string | null,
+  ) =>
+    tauriInvoke<SftpRemoteItem[]>("sftp_list_remote_with_profile", {
+      profile,
+      remoteDir: remoteDir ?? null,
+    }),
+  detectVsCodeConfig: (
+    repoPath: string,
+    repoId?: string | null,
+  ) =>
+    tauriInvoke<SftpProfile[]>("sftp_detect_vscode_config", {
+      repoPath,
+      repoId: repoId ?? null,
     }),
 };
 
