@@ -8,6 +8,13 @@ import {
   EyeOff,
   UserCircle2,
   ChevronRight,
+  Palette,
+  Database,
+  Sun,
+  Moon,
+  Monitor,
+  Check,
+  Cpu,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -22,6 +29,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
 }
+
+type SettingsTab = "appearance" | "identities" | "ai" | "backup";
 
 interface ProviderConfig {
   id: string;
@@ -111,8 +120,6 @@ const PROVIDERS: readonly ProviderConfig[] = [
     id: "cloudflare",
     label: "Cloudflare Workers AI (free)",
     defaultModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    // The trailing /v1 is required for OpenAI-compatible mode. The
-    // account id is filled in by the user via Base URL on first save.
     defaultBaseUrl:
       "https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1",
     keyPlaceholder: "cf-…",
@@ -130,21 +137,11 @@ const PROVIDERS: readonly ProviderConfig[] = [
   },
 ];
 
-// Per-provider UI state. We keep one entry per provider the user has
-// visited during this dialog session so switching tabs never overwrites
-// values the user just typed. Without this, switching from OpenAI to
-// Gemini would clobber the model name, base URL, and key field the user
-// had typed for OpenAI — which is exactly the "data resets on tab
-// switch" symptom we want to fix.
 interface ProviderFormState {
   model: string;
   baseUrl: string;
   apiKey: string;
   hasApiKey: boolean;
-  // Whether this entry came from the persisted DB row, vs. being
-  // typed-and-not-yet-saved. Once the user hits Save, we flip this on
-  // so a subsequent tab switch + switch-back preserves the saved values
-  // verbatim instead of treating them as unsaved.
   fromDb: boolean;
 }
 
@@ -159,47 +156,32 @@ function freshProviderState(p: ProviderConfig): ProviderFormState {
 }
 
 export function SettingsDialog({ open, onClose }: Props) {
-  const { t } = useTranslation();
-  // The provider whose tab is currently visible. Starts empty so the
-  // DB-load effect can populate it once we know what's saved.
+  const { t, i18n } = useTranslation();
+  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+
+  // AI State
   const [provider, setProvider] = useState<string>("");
-  // Cache of per-provider form state. Lazily filled: when the user
-  // switches to a tab that hasn't been visited yet, we seed it from
-  // PROVIDERS defaults; when the user hits Save we mark that entry as
-  // `fromDb: true` and the entry survives subsequent tab switches.
   const [formByProvider, setFormByProvider] = useState<
     Record<string, ProviderFormState>
   >({});
-  // Mirror of `formByProvider` so effects that read the cache from
-  // inside their callback don't capture a stale closure. Without this
-  // the keyring-probe effect would either have to list `formByProvider`
-  // in deps (re-firing on every keystroke) or see stale data when
-  // deciding whether to short-circuit.
   const formByProviderRef = useRef(formByProvider);
   formByProviderRef.current = formByProvider;
-  // Password visibility toggle. Per-tab so a user opening the eye on
-  // Gemini doesn't expose the key on the OpenAI tab they switch to.
   const [showKeyByProvider, setShowKeyByProvider] = useState<
     Record<string, boolean>
   >({});
   const [maxDiffChars, setMaxDiffChars] = useState<number>(8192);
   const [styleLearningEnabled, setStyleLearningEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
-  // Brief "Saved ✓" flash on the AI Save button so the user gets explicit
-  // confirmation that the key actually landed in the keyring without
-  // having to close and reopen the dialog. Per-tab so flashing Groq
-  // doesn't show a stale "Saved ✓" pill after switching to OpenAI.
   const [justSavedByProvider, setJustSavedByProvider] = useState<
     Record<string, boolean>
   >({});
-  // Tracks whether the initial DB load has run for this dialog open.
-  // Until then, the Save button stays disabled so we don't persist
-  // empty defaults over the user's real saved configuration.
   const [loaded, setLoaded] = useState(false);
 
+  // Appearance & Identity State
   const themeMode = useThemeStore((s) => s.mode);
   const setTheme = useThemeStore((s) => s.set);
-  const identityCount = useGitIdentityStore((s) => s.identities.length);
+  const identities = useGitIdentityStore((s) => s.identities);
+  const identityCount = identities.length;
   const loadIdentities = useGitIdentityStore((s) => s.load);
   const [managerOpen, setManagerOpen] = useState(false);
 
@@ -207,19 +189,9 @@ export function SettingsDialog({ open, onClose }: Props) {
     if (open) loadIdentities();
   }, [open, loadIdentities]);
 
-  // Initial DB load on dialog open. Pulls every persisted provider
-  // configuration plus the active provider id in a single IPC call,
-  // seeds the per-provider cache for all of them at once, and
-  // remembers which provider is "active" (i.e. the one generation
-  // uses) so the Save button can promote the current tab to active.
-  //
-  // We deliberately do NOT wipe the cache when the dialog closes —
-  // any in-session unsaved edits would be lost. The next open rebuilds
-  // the cache from DB; tabs the user has visited but never saved keep
-  // their unsaved values only until that next open.
+  // Initial DB load on dialog open
   useEffect(() => {
     if (!open) {
-      // Reset the load guard so the next open is a fresh load.
       setLoaded(false);
       return;
     }
@@ -228,10 +200,6 @@ export function SettingsDialog({ open, onClose }: Props) {
       .listSettings()
       .then((bundle) => {
         if (cancelled) return;
-        // Seed the cache for every persisted provider row. We pick the
-        // first row as the active provider when the backend doesn't
-        // report one — older installs may have rows but no active
-        // singleton (the active row is only written by new versions).
         const initialProvider =
           bundle.active_provider ?? bundle.providers[0]?.provider ?? "";
         const next: Record<string, ProviderFormState> = {};
@@ -245,10 +213,6 @@ export function SettingsDialog({ open, onClose }: Props) {
             fromDb: true,
           };
         }
-        // Pre-seed every other provider with PROVIDERS defaults so
-        // switching tabs never shows an empty form for a brand-new
-        // configuration. The cache value will be overwritten the
-        // moment the user edits anything.
         for (const p of PROVIDERS) {
           if (!next[p.id]) {
             next[p.id] = freshProviderState(p);
@@ -273,26 +237,20 @@ export function SettingsDialog({ open, onClose }: Props) {
     };
   }, [open]);
 
-  // Esc closes the dialog.
+  // Esc closes the dialog
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !managerOpen) {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, managerOpen]);
 
-  // Safety net: the initial load effect seeds the cache for every
-  // provider (with PROVIDERS defaults for those that don't have a
-  // persisted row), so this should be a no-op in practice. It exists
-  // for the narrow race where a provider id is added to PROVIDERS
-  // after the dialog was first opened in a session — in that case
-  // `formByProvider` wouldn't have an entry for it yet, and we want
-  // to lazily fill it in instead of crashing on `form?.model`.
+  // Safety net for unseeded provider
   useEffect(() => {
     if (!loaded) return;
     if (!provider) return;
@@ -305,18 +263,10 @@ export function SettingsDialog({ open, onClose }: Props) {
     }));
   }, [provider, loaded]);
 
-  // When the user visits a tab for the first time after the initial
-  // load (or any time we want to reflect a key saved outside this
-  // dialog session — e.g. via keyring import), probe the keyring to
-  // update the "saved" pill. We only do this for tabs that don't
-  // already know they have a saved key, so the user's typed-but-
-  // unsaved values are never overwritten by an IPC probe.
+  // Probe keyring for saved key state
   useEffect(() => {
     if (!loaded) return;
     if (!provider) return;
-    // Re-derive from latest state via the ref to avoid the stale-
-    // closure trap without listing `formByProvider` in deps (which
-    // would re-fire this effect on every keystroke and IPC roundtrip).
     const existing = formByProviderRef.current[provider];
     if (existing && existing.hasApiKey) return;
     let cancelled = false;
@@ -327,36 +277,22 @@ export function SettingsDialog({ open, onClose }: Props) {
         setFormByProvider((prev) => {
           const cur = prev[provider];
           if (!cur) return prev;
-          // Skip the no-op update so React's identity check doesn't
-          // force a re-render of the whole Settings dialog on every
-          // probe response.
           if (cur.hasApiKey === v) return prev;
           return { ...prev, [provider]: { ...cur, hasApiKey: v } };
         });
       })
-      .catch(() => {
-        /* swallow — pill just won't show */
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [provider, loaded]);
 
-  // Look up the active provider config and the current tab's form
-  // snapshot. Until the initial load completes (provider === "") we
-  // fall back to OpenAI as a render-stable default so the UI doesn't
-  // flash before data arrives. The form snapshot may not exist yet on
-  // the very first render — `null` is fine, the JSX handles it by
-  // rendering empty inputs against the provider's defaults.
   const activeProvider =
     PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
   const form = provider ? formByProvider[provider] : undefined;
   const showKey = provider ? !!showKeyByProvider[provider] : false;
   const justSaved = provider ? !!justSavedByProvider[provider] : false;
-  // Convenience setters that route writes through the per-provider
-  // cache instead of touching a flat top-level state. Centralizing this
-  // here keeps the JSX free of `formByProvider` plumbing and makes it
-  // impossible for a setter to forget to update the cache.
+
   function updateForm(patch: Partial<ProviderFormState>) {
     if (!provider) return;
     setFormByProvider((prev) => {
@@ -367,24 +303,17 @@ export function SettingsDialog({ open, onClose }: Props) {
       return { ...prev, [provider]: { ...cur, ...patch } };
     });
   }
+
   function setShowKey(v: boolean) {
     if (!provider) return;
     setShowKeyByProvider((prev) => ({ ...prev, [provider]: v }));
   }
 
-  // Whether hitting Save would actually succeed. Ollama doesn't need a
-  // key; every other provider requires either a previously-stored key
-  // (the "saved" pill is on) or a fresh value in the input. Blocking
-  // Save up-front here prevents the user from triggering
-  // `OpenAI requires an API key` errors at the backend with no hint
-  // about what to do.
   const canSaveAndWarn =
     provider === "ollama" ||
     !!(form?.apiKey.trim() || form?.hasApiKey);
 
-  async function save() {
-    // Don't persist before the DB load finishes — we'd otherwise write
-    // defaults on top of the user's real saved configuration.
+  async function saveAiSettings() {
     if (!provider || !loaded || !form) return;
     const trimmedKey = form.apiKey.trim();
     setSaving(true);
@@ -397,30 +326,15 @@ export function SettingsDialog({ open, onClose }: Props) {
         api_key: trimmedKey || null,
         style_learning_enabled: styleLearningEnabled,
         max_diff_chars: maxDiffChars,
-        // Saving on a tab always promotes that tab to the active
-        // generation client. Without this the user would have to
-        // (a) save the configuration, then (b) click an "activate"
-        // button — two steps where one sufficed for the legacy
-        // single-row schema.
         make_active: true,
       });
-      notify.success(t("settings.ai.saved"));
-      // Update the cache so the values the user just saved are now the
-      // baseline for this tab. If they typed a key, clear it from the
-      // input (it's in the keyring now) and flip the "saved" pill on.
-      // If they didn't type a key, leave the pill state alone — whatever
-      // was already stored is still stored.
+      notify.success(t("settings.ai.saved", "AI settings saved"));
       updateForm({
         fromDb: true,
         apiKey: trimmedKey ? "" : form.apiKey,
         hasApiKey: trimmedKey ? true : form.hasApiKey,
       });
       setJustSavedByProvider((prev) => ({ ...prev, [provider]: true }));
-      // Note: we intentionally do NOT close the dialog here. Closing
-      // every time the user hit Save on the AI section made it
-      // impossible to verify the key was actually stored (the field is
-      // a password input and the keyring is opaque), or to tweak a
-      // second provider without reopening the dialog.
       window.setTimeout(
         () =>
           setJustSavedByProvider((prev) => ({
@@ -436,340 +350,660 @@ export function SettingsDialog({ open, onClose }: Props) {
     }
   }
 
+  const tabsConfig = [
+    {
+      id: "appearance" as const,
+      label: t("settings.appearance.title", "Appearance"),
+      icon: Palette,
+      subtitle: t("settings.appearance.subtitle", "Theme & display preferences"),
+    },
+    {
+      id: "identities" as const,
+      label: t("settings.identities.title", "Git Identities"),
+      icon: UserCircle2,
+      subtitle: t("settings.identities.subtitle", "Author profiles & credentials"),
+      badge: identityCount > 0 ? identityCount : undefined,
+    },
+    {
+      id: "ai" as const,
+      label: t("settings.ai.title", "AI Commit Messages"),
+      icon: Sparkles,
+      subtitle: t("settings.ai.subtitle", "LLM providers, models & keys"),
+    },
+    {
+      id: "backup" as const,
+      label: t("settings.backup.sectionTitle", "Backup & Restore"),
+      icon: Database,
+      subtitle: t("settings.backup.subtitle", "Export & import workspace data"),
+    },
+  ];
+
   return (
     <>
       <AnimatePresence>
         {open && (
           <motion.div
             key="settings-dialog"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-        >
-          <motion.div
-            className="w-[520px] max-w-[92vw] max-h-[90vh] overflow-y-auto rounded-lg border border-border bg-background p-6 shadow-xl scrollbar-thin"
-            initial={{ scale: 0.96, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.96, opacity: 0 }}
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
           >
-            <div className="mb-5 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-lg font-semibold">
-                <Settings className="h-5 w-5" />
-                {t("settings.title", "Settings")}
-              </h2>
-              <button
-                className="rounded p-1 text-muted-foreground hover:bg-muted"
-                onClick={onClose}
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Appearance section */}
-            <Section title={t("settings.appearance.title", "Appearance")}>
-              <Field
-                label={t("settings.appearance.theme", "Theme")}
-              >
-                <div className="grid grid-cols-3 gap-2">
-                  {(["light", "dark", "system"] as const).map((m) => (
-                    <button
-                      key={m}
-                      onClick={() => setTheme(m)}
-                      className={cn(
-                        "rounded border px-3 py-2 text-sm transition",
-                        themeMode === m
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border hover:bg-muted",
-                      )}
-                    >
-                      {m === "light"
-                        ? t("settings.appearance.light", "Light")
-                        : m === "dark"
-                          ? t("settings.appearance.dark", "Dark")
-                          : t("settings.appearance.system", "System")}
-                    </button>
-                  ))}
-                </div>
-              </Field>
-            </Section>
-
-            {/* Git identities section */}
-            <Section
-              title={t("settings.identities.title", "Git identities")}
+            <motion.div
+              className="flex h-[600px] max-h-[90vh] w-[880px] max-w-[96vw] overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+              initial={{ scale: 0.96, opacity: 0, y: 8 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.96, opacity: 0, y: 8 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              onClick={(e) => e.stopPropagation()}
             >
-              <button
-                type="button"
-                onClick={() => setManagerOpen(true)}
-                className="group flex w-full items-center justify-between rounded-md border bg-background px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <UserCircle2 className="size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <div className="truncate font-medium">
-                      {t(
-                        "settings.identities.manage",
-                        "Manage git identities",
-                      )}
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {t(
-                        "settings.identities.manageHint",
-                        "Quick-pick author for commits and repos.",
-                      )}
-                    </div>
+              {/* Left Sidebar Tabs */}
+              <div className="flex w-60 shrink-0 flex-col border-r border-border bg-muted/20">
+                {/* Header */}
+                <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border/70 px-4 bg-muted/30">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Settings className="size-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-sm font-semibold text-foreground truncate leading-tight">
+                      {t("settings.title", "Settings")}
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      GitPilot Preferences
+                    </p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                    {t("settings.identities.count", "{{count}} saved", {
-                      count: identityCount,
-                    })}
-                  </span>
-                  <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                </div>
-              </button>
-            </Section>
 
-            {/* AI section */}
-            <Section title={t("settings.ai.title", "AI commit messages")}>
-              <Field label={t("settings.ai.provider", "Provider")}>
-                <div className="grid grid-cols-2 gap-2">
-                  {PROVIDERS.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => setProvider(p.id)}
-                      className={cn(
-                        "flex flex-col items-start gap-0.5 rounded border px-3 py-2 text-sm transition text-left",
-                        provider === p.id
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border hover:bg-muted",
-                      )}
-                      title={p.freeNote ?? undefined}
-                    >
-                      <span className="flex w-full items-center justify-between gap-2">
-                        <span>{p.label}</span>
-                        {p.free && (
-                          <span
+                {/* Vertical Tab List */}
+                <nav className="flex-1 space-y-1 overflow-y-auto p-2 scrollbar-none">
+                  {tabsConfig.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={cn(
+                          "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-all duration-150 cursor-pointer",
+                          isActive
+                            ? "bg-primary/10 text-primary font-medium shadow-2xs"
+                            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                        )}
+                      >
+                        {isActive && (
+                          <motion.div
+                            layoutId="active-tab-indicator"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary"
+                            transition={{ type: "spring", stiffness: 450, damping: 35 }}
+                          />
+                        )}
+                        <Icon
+                          className={cn(
+                            "size-4.5 shrink-0 transition-colors",
+                            isActive
+                              ? "text-primary"
+                              : "text-muted-foreground group-hover:text-foreground"
+                          )}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-xs font-medium">
+                              {tab.label}
+                            </span>
+                            {tab.badge !== undefined && (
+                              <span
+                                className={cn(
+                                  "rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
+                                  isActive
+                                    ? "bg-primary/20 text-primary"
+                                    : "bg-muted text-muted-foreground"
+                                )}
+                              >
+                                {tab.badge}
+                              </span>
+                            )}
+                          </div>
+                          <p
                             className={cn(
-                              "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide",
-                              provider === p.id
-                                ? "bg-primary/20 text-primary"
-                                : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+                              "truncate text-[10px] leading-normal",
+                              isActive
+                                ? "text-primary/70"
+                                : "text-muted-foreground/70"
                             )}
                           >
-                            Free
-                          </span>
-                        )}
-                      </span>
-                      {p.freeNote && provider === p.id && (
-                        <span className="text-[11px] font-normal text-muted-foreground">
-                          {p.freeNote}
-                        </span>
-                      )}
-                    </button>
-                  ))}
+                            {tab.subtitle}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                {/* Footer Info */}
+                <div className="border-t border-border/70 p-3 text-[11px] text-muted-foreground/60 flex items-center justify-between">
+                  <span>GitPilot v0.1.5</span>
+                  <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono">
+                    Tauri
+                  </span>
                 </div>
-              </Field>
+              </div>
 
-              <Field label={t("settings.ai.model", "Model")}>
-                <input
-                  className="w-full rounded border border-input bg-background px-3 py-2 text-sm"
-                  value={form?.model ?? ""}
-                  onChange={(e) => updateForm({ model: e.target.value })}
-                  placeholder={activeProvider?.defaultModel}
-                />
-              </Field>
-
-              <Field
-                label={t(
-                  "settings.ai.baseUrl",
-                  "Base URL (optional)",
-                )}
-              >
-                <input
-                  className="w-full rounded border border-input bg-background px-3 py-2 text-sm"
-                  value={form?.baseUrl ?? ""}
-                  onChange={(e) => updateForm({ baseUrl: e.target.value })}
-                  placeholder={activeProvider?.defaultBaseUrl}
-                />
-              </Field>
-
-              <Field
-                label={t(
-                  "settings.ai.apiKey",
-                  "API key (stored in OS keyring)",
-                )}
-              >
-                <div className="relative">
-                  <input
-                    type={showKey ? "text" : "password"}
-                    className="w-full rounded border border-input bg-background px-3 py-2 pr-9 text-sm"
-                    value={form?.apiKey ?? ""}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      // Typing clears the "saved" pill until the user
-                      // actually saves again — otherwise we'd lie about
-                      // which value is currently in the keyring.
-                      updateForm({
-                        apiKey: next,
-                        hasApiKey: next.length > 0 ? false : form?.hasApiKey ?? false,
-                      });
-                    }}
-                    placeholder={
-                      form?.hasApiKey
-                        ? t(
-                            "settings.apiKeySavedPlaceholder",
-                            "••• saved — type to replace",
-                          )
-                        : activeProvider?.keyPlaceholder ?? ""
-                    }
-                  />
+              {/* Right Content Area */}
+              <div className="flex flex-1 flex-col min-w-0 bg-background">
+                {/* Top Bar with Title & Close Button */}
+                <div className="flex h-16 shrink-0 items-center justify-between border-b border-border/70 px-6">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      {tabsConfig.find((t) => t.id === activeTab)?.label}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {tabsConfig.find((t) => t.id === activeTab)?.subtitle}
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted"
-                    onClick={() => setShowKey(!showKey)}
-                    aria-label={showKey ? "Hide key" : "Show key"}
+                    onClick={onClose}
+                    className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                    aria-label="Close"
                   >
-                    {showKey ? (
-                      <EyeOff className="h-3.5 w-3.5" />
-                    ) : (
-                      <Eye className="h-3.5 w-3.5" />
-                    )}
+                    <X className="size-4" />
                   </button>
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {form?.hasApiKey
-                    ? t(
-                        "settings.apiKeySavedHint",
-                        "A key for this provider is already stored in the OS keychain. Leave blank to keep it, or type a new value to replace it.",
-                      )
-                    : t(
-                        "settings.apiKeyHint",
-                        `Leave blank to keep the previously stored key for ${activeProvider?.label ?? "this provider"}. Keys are saved per-provider in the OS keychain.`,
-                      )}
-                </p>
-              </Field>
 
-              <Field
-                label={t(
-                  "settings.ai.styleLearning",
-                  "Learn style from recent commits",
-                )}
-              >
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={styleLearningEnabled}
-                    onChange={(e) =>
-                      setStyleLearningEnabled(e.target.checked)
-                    }
-                  />
-                  {t(
-                    "settings.styleLearningHint",
-                    "Pass the last 5 commit subjects to the model so it matches the project's style.",
-                  )}
-                </label>
-              </Field>
+                {/* Scrollable Tab Body */}
+                <div className="flex-1 overflow-y-auto p-6 scrollbar-thin">
+                  <AnimatePresence mode="wait">
+                    {/* TAB 1: APPEARANCE */}
+                    {activeTab === "appearance" && (
+                      <motion.div
+                        key="tab-appearance"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-6"
+                      >
+                        {/* Theme Section */}
+                        <div className="space-y-3">
+                          <div>
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              {t("settings.appearance.theme", "Theme")}
+                            </h4>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {t(
+                                "settings.appearance.themeHint",
+                                "Select your preferred color theme or match system settings."
+                              )}
+                            </p>
+                          </div>
 
-              <Field
-                label={t("settings.ai.maxDiff", "Max diff size (chars)")}
-              >
-                <input
-                  type="number"
-                  min={1024}
-                  max={65536}
-                  step={1024}
-                  className="w-32 rounded border border-input bg-background px-3 py-2 text-sm"
-                  value={maxDiffChars}
-                  onChange={(e) => setMaxDiffChars(Number(e.target.value))}
-                />
-              </Field>
-            </Section>
+                          <div className="grid grid-cols-3 gap-3">
+                            {[
+                              {
+                                id: "light" as const,
+                                label: t("settings.appearance.light", "Light"),
+                                icon: Sun,
+                                desc: "Clean and bright interface",
+                                bg: "bg-white border-zinc-200 text-zinc-900",
+                              },
+                              {
+                                id: "dark" as const,
+                                label: t("settings.appearance.dark", "Dark"),
+                                icon: Moon,
+                                desc: "Easy on the eyes at night",
+                                bg: "bg-zinc-900 border-zinc-800 text-zinc-100",
+                              },
+                              {
+                                id: "system" as const,
+                                label: t("settings.appearance.system", "System"),
+                                icon: Monitor,
+                                desc: "Follow OS light/dark schedule",
+                                bg: "bg-linear-to-r from-white to-zinc-900 border-zinc-300",
+                              },
+                            ].map((item) => {
+                              const Icon = item.icon;
+                              const isSelected = themeMode === item.id;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => setTheme(item.id)}
+                                  className={cn(
+                                    "relative flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all cursor-pointer",
+                                    isSelected
+                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20 shadow-xs"
+                                      : "border-border bg-card/40 hover:bg-accent/40 hover:border-border/80"
+                                  )}
+                                >
+                                  {isSelected && (
+                                    <div className="absolute right-3 top-3 flex size-4.5 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                      <Check className="size-3 stroke-3" />
+                                    </div>
+                                  )}
+                                  <div
+                                    className={cn(
+                                      "flex size-8 items-center justify-center rounded-lg",
+                                      isSelected
+                                        ? "bg-primary text-primary-foreground"
+                                        : "bg-muted text-muted-foreground"
+                                    )}
+                                  >
+                                    <Icon className="size-4" />
+                                  </div>
+                                  <div>
+                                    <span className="text-sm font-semibold block text-foreground">
+                                      {item.label}
+                                    </span>
+                                    <span className="text-[11px] text-muted-foreground line-clamp-1">
+                                      {item.desc}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
 
-            {/* Backup & Restore section */}
-            <Section title={t("settings.backup.sectionTitle", "Data Backup & Restore")}>
-              <BackupSettingsSection />
-            </Section>
+                        {/* Language Section */}
+                        <div className="space-y-3 pt-4 border-t border-border/70">
+                          <div>
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              {t("settings.language", "Language")}
+                            </h4>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {t(
+                                "settings.languageHint",
+                                "Choose interface language for GitPilot."
+                              )}
+                            </p>
+                          </div>
 
-            <div className="mt-6 flex flex-col items-end gap-1.5">
-              {!canSaveAndWarn && (
-                <p
-                  className="text-xs text-amber-600 dark:text-amber-400"
-                  role="status"
-                >
-                  {t(
-                    "settings.ai.missingKey",
-                    `Enter an API key for ${activeProvider?.label ?? "this provider"} before saving — otherwise the AI can't run.`,
-                  )}
-                </p>
-              )}
-              <div className="flex gap-2">
-                <button
-                  className="rounded px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
-                  onClick={onClose}
-                >
-                  {t("actions.cancel")}
-                </button>
-                <button
-                  className="flex items-center gap-1.5 rounded bg-primary px-4 py-1.5 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                  onClick={save}
-                  disabled={saving || !loaded || !provider || !canSaveAndWarn}
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {saving
-                    ? t("common.saving", "Saving…")
-                    : justSaved
-                      ? t("actions.saved", "Saved ✓")
-                      : t("actions.save")}
-                </button>
+                          <div className="grid grid-cols-2 gap-3">
+                            {[
+                              {
+                                code: "vi",
+                                title: "Tiếng Việt",
+                                subtitle: "Vietnamese",
+                                flag: "🇻🇳",
+                              },
+                              {
+                                code: "en",
+                                title: "English",
+                                subtitle: "United States",
+                                flag: "🇺🇸",
+                              },
+                            ].map((lang) => {
+                              const isSelected = i18n.language.startsWith(lang.code);
+                              return (
+                                <button
+                                  key={lang.code}
+                                  type="button"
+                                  onClick={() => {
+                                    i18n.changeLanguage(lang.code);
+                                    localStorage.setItem("gitpilot.lang", lang.code);
+                                  }}
+                                  className={cn(
+                                    "relative flex items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                                    isSelected
+                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                                      : "border-border bg-card/40 hover:bg-accent/40"
+                                  )}
+                                >
+                                  <span className="text-2xl">{lang.flag}</span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-semibold text-foreground">
+                                      {lang.title}
+                                    </div>
+                                    <div className="text-[11px] text-muted-foreground">
+                                      {lang.subtitle}
+                                    </div>
+                                  </div>
+                                  {isSelected && (
+                                    <div className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                      <Check className="size-3 stroke-3" />
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {/* TAB 2: GIT IDENTITIES */}
+                    {activeTab === "identities" && (
+                      <motion.div
+                        key="tab-identities"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-6"
+                      >
+                        <div className="rounded-xl border border-border bg-card/50 p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                              <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                                <UserCircle2 className="size-5" />
+                              </div>
+                              <div>
+                                <h4 className="text-sm font-semibold text-foreground">
+                                  {t("settings.identities.manage", "Manage Git Identities")}
+                                </h4>
+                                <p className="text-xs text-muted-foreground">
+                                  {t(
+                                    "settings.identities.manageHint",
+                                    "Quick-pick author profiles and commit signers across multiple repositories."
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setManagerOpen(true)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground shadow-2xs hover:opacity-90 transition-opacity cursor-pointer shrink-0"
+                            >
+                              <span>{t("settings.identities.openManager", "Open Manager")}</span>
+                              <ChevronRight className="size-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Identity List Preview */}
+                          <div className="mt-3 pt-3 border-t border-border/60">
+                            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 flex items-center justify-between">
+                              <span>{t("settings.identities.savedList", "Saved Profiles")}</span>
+                              <span className="text-xs font-normal">
+                                {identityCount} {identityCount === 1 ? "profile" : "profiles"}
+                              </span>
+                            </div>
+
+                            {identities.length === 0 ? (
+                              <div className="rounded-lg border border-dashed border-border/80 p-4 text-center text-xs text-muted-foreground">
+                                {t(
+                                  "settings.identities.empty",
+                                  "No Git identities configured yet. Click 'Open Manager' to add your profiles."
+                                )}
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
+                                {identities.map((id) => (
+                                  <div
+                                    key={id.id}
+                                    className="flex items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-left text-xs"
+                                  >
+                                    <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-foreground text-[10px]">
+                                      {id.name.slice(0, 2).toUpperCase()}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-medium text-foreground flex items-center gap-1.5">
+                                        <span className="truncate">{id.name}</span>
+                                        {id.is_default && (
+                                          <span className="rounded bg-primary/10 px-1 py-0.2 text-[9px] font-semibold text-primary">
+                                            Default
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="truncate text-[11px] text-muted-foreground">
+                                        {id.email}
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-border/60 bg-muted/20 p-4 text-xs text-muted-foreground space-y-1.5">
+                          <div className="font-semibold text-foreground flex items-center gap-1.5">
+                            <Cpu className="size-3.5 text-primary" />
+                            <span>{t("settings.identities.tipTitle", "Why use Git Identities?")}</span>
+                          </div>
+                          <p>
+                            Switch smoothly between your work and personal GitHub / GitLab / Bitbucket accounts without manually configuring <code className="rounded bg-muted px-1 py-0.5 text-[10px] font-mono">git config user.name</code> for each repo.
+                          </p>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {/* TAB 3: AI COMMIT MESSAGES */}
+                    {activeTab === "ai" && (
+                      <motion.div
+                        key="tab-ai"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-5"
+                      >
+                        {/* Provider Selection */}
+                        <div className="space-y-2">
+                          <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
+                            {t("settings.ai.provider", "LLM Provider")}
+                          </label>
+                          <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                            {PROVIDERS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => setProvider(p.id)}
+                                className={cn(
+                                  "flex flex-col items-start gap-1 rounded-lg border p-2.5 text-left text-xs transition-all cursor-pointer",
+                                  provider === p.id
+                                    ? "border-primary bg-primary/10 text-primary shadow-2xs font-medium"
+                                    : "border-border bg-card/30 hover:bg-muted hover:text-foreground"
+                                )}
+                              >
+                                <div className="flex w-full items-center justify-between gap-1.5">
+                                  <span className="font-medium truncate">{p.label}</span>
+                                  {p.free && (
+                                    <span
+                                      className={cn(
+                                        "shrink-0 rounded px-1.5 py-0.2 text-[9px] font-semibold uppercase tracking-wide",
+                                        provider === p.id
+                                          ? "bg-primary/20 text-primary"
+                                          : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                      )}
+                                    >
+                                      Free
+                                    </span>
+                                  )}
+                                </div>
+                                {p.freeNote && provider === p.id && (
+                                  <span className="text-[10px] font-normal text-muted-foreground line-clamp-1">
+                                    {p.freeNote}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Model & Base URL */}
+                        <div className="grid grid-cols-2 gap-3 pt-2">
+                          <div>
+                            <label className="mb-1 text-xs font-medium text-muted-foreground block">
+                              {t("settings.ai.model", "Model Name")}
+                            </label>
+                            <input
+                              className="w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none"
+                              value={form?.model ?? ""}
+                              onChange={(e) => updateForm({ model: e.target.value })}
+                              placeholder={activeProvider?.defaultModel}
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-1 text-xs font-medium text-muted-foreground block">
+                              {t("settings.ai.baseUrl", "Base URL (optional)")}
+                            </label>
+                            <input
+                              className="w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none"
+                              value={form?.baseUrl ?? ""}
+                              onChange={(e) => updateForm({ baseUrl: e.target.value })}
+                              placeholder={activeProvider?.defaultBaseUrl}
+                            />
+                          </div>
+                        </div>
+
+                        {/* API Key */}
+                        <div>
+                          <label className="mb-1 text-xs font-medium text-muted-foreground block">
+                            {t("settings.ai.apiKey", "API Key (OS Keyring)")}
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showKey ? "text" : "password"}
+                              className="w-full rounded-lg border border-input bg-background px-3 py-1.5 pr-9 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none font-mono"
+                              value={form?.apiKey ?? ""}
+                              onChange={(e) => {
+                                const next = e.target.value;
+                                updateForm({
+                                  apiKey: next,
+                                  hasApiKey: next.length > 0 ? false : form?.hasApiKey ?? false,
+                                });
+                              }}
+                              placeholder={
+                                form?.hasApiKey
+                                  ? t(
+                                      "settings.apiKeySavedPlaceholder",
+                                      "••• saved in keychain — type to replace",
+                                    )
+                                  : activeProvider?.keyPlaceholder ?? ""
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted cursor-pointer"
+                              onClick={() => setShowKey(!showKey)}
+                              aria-label={showKey ? "Hide key" : "Show key"}
+                            >
+                              {showKey ? (
+                                <EyeOff className="size-3.5" />
+                              ) : (
+                                <Eye className="size-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            {form?.hasApiKey
+                              ? t(
+                                  "settings.apiKeySavedHint",
+                                  "A key for this provider is stored securely in your OS keychain. Leave blank to keep it.",
+                                )
+                              : t(
+                                  "settings.apiKeyHint",
+                                  `Leave blank to keep stored key for ${activeProvider?.label ?? "this provider"}. Keys are isolated per provider.`,
+                                )}
+                          </p>
+                        </div>
+
+                        {/* Advanced Toggles: Style learning & Max diff */}
+                        <div className="pt-3 border-t border-border/70 space-y-3">
+                          <label className="flex items-start gap-2.5 text-xs text-foreground cursor-pointer">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 rounded border-border text-primary focus:ring-primary"
+                              checked={styleLearningEnabled}
+                              onChange={(e) =>
+                                setStyleLearningEnabled(e.target.checked)
+                              }
+                            />
+                            <div>
+                              <span className="font-medium block">
+                                {t("settings.ai.styleLearning", "Learn commit style from repository history")}
+                              </span>
+                              <span className="text-muted-foreground text-[11px]">
+                                {t(
+                                  "settings.styleLearningHint",
+                                  "Extracts patterns from your last 5 commits to match tone and conventions.",
+                                )}
+                              </span>
+                            </div>
+                          </label>
+
+                          <div className="flex items-center justify-between gap-4">
+                            <div>
+                              <span className="text-xs font-medium text-foreground block">
+                                {t("settings.ai.maxDiff", "Max diff context size")}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                Limit diff length sent to the LLM to prevent context overflow.
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={1024}
+                                max={65536}
+                                step={1024}
+                                className="w-24 rounded-lg border border-input bg-background px-2.5 py-1 text-xs text-right font-mono"
+                                value={maxDiffChars}
+                                onChange={(e) => setMaxDiffChars(Number(e.target.value))}
+                              />
+                              <span className="text-xs text-muted-foreground">chars</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Save Action Bar */}
+                        <div className="pt-4 flex items-center justify-between border-t border-border/70">
+                          <div>
+                            {!canSaveAndWarn && (
+                              <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                                {t(
+                                  "settings.ai.missingKey",
+                                  `Enter an API key for ${activeProvider?.label ?? "this provider"}.`,
+                                )}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground shadow-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+                            onClick={saveAiSettings}
+                            disabled={saving || !loaded || !provider || !canSaveAndWarn}
+                          >
+                            <Sparkles className="size-3.5" />
+                            {saving
+                              ? t("common.saving", "Saving…")
+                              : justSaved
+                                ? t("actions.saved", "Saved ✓")
+                                : t("actions.save", "Save Changes")}
+                          </button>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {/* TAB 4: BACKUP & RESTORE */}
+                    {activeTab === "backup" && (
+                      <motion.div
+                        key="tab-backup"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-4"
+                      >
+                        <BackupSettingsSection />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </div>
-            </div>
+            </motion.div>
           </motion.div>
-        </motion.div>
-      )}
+        )}
       </AnimatePresence>
+
       <GitIdentityManagerDialog
         open={managerOpen}
         onClose={() => setManagerOpen(false)}
       />
     </>
-  );
-}
-
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="mb-6">
-      <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        {title}
-      </div>
-      <div className="space-y-3">{children}</div>
-    </div>
-  );
-}
-
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <div className="mb-1 text-xs font-medium text-muted-foreground">
-        {label}
-      </div>
-      {children}
-    </div>
   );
 }
