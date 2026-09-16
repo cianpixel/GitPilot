@@ -35,9 +35,12 @@ export function GitIdentityManagerDialog({ open, onClose }: Props) {
     if (open) load();
   }, [open, load]);
 
-  // Reset filter when closed.
+  // Reset state when closed.
   useEffect(() => {
-    if (!open) setFilter("");
+    if (!open) {
+      setFilter("");
+      setFormOpen(false);
+    }
   }, [open]);
 
   const filtered = identities.filter((i) => {
@@ -61,23 +64,25 @@ export function GitIdentityManagerDialog({ open, onClose }: Props) {
   }
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-        >
+    <>
+      <AnimatePresence>
+        {open && (
           <motion.div
-            className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border bg-card shadow-2xl"
-            initial={{ y: 16, opacity: 0, scale: 0.97 }}
-            animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 8, opacity: 0, scale: 0.98 }}
-            transition={{ type: "spring", duration: 0.25, bounce: 0.1 }}
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={onClose}
           >
+            <motion.div
+              className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border bg-card shadow-2xl"
+              initial={{ y: 8, opacity: 0, scale: 0.97 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 8, opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
+              onClick={(e) => e.stopPropagation()}
+            >
             <header className="flex items-center justify-between border-b px-5 py-3">
               <h2 className="flex items-center gap-2 font-semibold">
                 <UserCircle2 className="size-4" />
@@ -263,12 +268,15 @@ export function GitIdentityManagerDialog({ open, onClose }: Props) {
           </motion.div>
         </motion.div>
       )}
+      </AnimatePresence>
 
-      <GitIdentityFormDialog
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        editing={formEditing}
-      />
-    </AnimatePresence>
+      {open && formOpen && (
+        <GitIdentityFormDialog
+          open={formOpen}
+          onClose={() => setFormOpen(false)}
+          editing={formEditing}
+        />
+      )}
+    </>
   );
 }

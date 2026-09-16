@@ -378,24 +378,36 @@ export function SettingsDialog({ open, onClose }: Props) {
     },
   ];
 
+  const handleClose = () => {
+    setManagerOpen(false);
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!open) {
+      setManagerOpen(false);
+    }
+  }, [open]);
+
   return (
     <>
       <AnimatePresence>
         {open && (
           <motion.div
             key="settings-dialog"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            transition={{ duration: 0.15 }}
+            onClick={handleClose}
           >
             <motion.div
               className="flex h-[600px] max-h-[90vh] w-[880px] max-w-[96vw] overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-              initial={{ scale: 0.96, opacity: 0, y: 8 }}
+              initial={{ scale: 0.97, opacity: 0, y: 6 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.96, opacity: 0, y: 8 }}
-              transition={{ duration: 0.18, ease: "easeOut" }}
+              exit={{ scale: 0.97, opacity: 0, y: 6 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
               onClick={(e) => e.stopPropagation()}
             >
               {/* Left Sidebar Tabs */}
@@ -433,11 +445,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                         )}
                       >
                         {isActive && (
-                          <motion.div
-                            layoutId="active-tab-indicator"
-                            className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary"
-                            transition={{ type: "spring", stiffness: 450, damping: 35 }}
-                          />
+                          <div className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary" />
                         )}
                         <Icon
                           className={cn(
@@ -1000,10 +1008,12 @@ export function SettingsDialog({ open, onClose }: Props) {
         )}
       </AnimatePresence>
 
-      <GitIdentityManagerDialog
-        open={managerOpen}
-        onClose={() => setManagerOpen(false)}
-      />
+      {open && managerOpen && (
+        <GitIdentityManagerDialog
+          open={managerOpen}
+          onClose={() => setManagerOpen(false)}
+        />
+      )}
     </>
   );
 }
