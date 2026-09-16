@@ -40,9 +40,7 @@ fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
 // ----- SFTP Servers Commands -----
 
 #[tauri::command]
-pub async fn sftp_list_servers(
-    state: State<'_, AppState>,
-) -> CommandResult<Vec<SftpServerRecord>> {
+pub async fn sftp_list_servers(state: State<'_, AppState>) -> CommandResult<Vec<SftpServerRecord>> {
     let mut servers = gitpilot_db::sftp::list_servers(&state.db)?;
     // let store = KeyringStore::new();
     for s in &mut servers {
@@ -231,7 +229,8 @@ pub async fn sftp_test_connection(mut profile: SftpProfileRecord) -> CommandResu
 }
 
 fn resolve_profile(state: &AppState, profile_id: &str) -> Result<SftpProfileRecord, CommandError> {
-    let mut profile = gitpilot_db::sftp::get_profile(&state.db, profile_id)?.ok_or(CommandError::NotFound)?;
+    let mut profile =
+        gitpilot_db::sftp::get_profile(&state.db, profile_id)?.ok_or(CommandError::NotFound)?;
     hydrate_profile_secrets(&mut profile);
     Ok(profile)
 }
@@ -746,98 +745,103 @@ pub async fn sftp_detect_vscode_config(
     let now = chrono::Utc::now();
     let mut profiles = Vec::new();
 
-    let parse_single_profile = |val: &serde_json::Value, fallback_name: &str| -> Option<SftpProfileRecord> {
-        let host = val.get("host").and_then(|v| v.as_str())?.trim().to_string();
-        if host.is_empty() {
-            return None;
-        }
+    let parse_single_profile =
+        |val: &serde_json::Value, fallback_name: &str| -> Option<SftpProfileRecord> {
+            let host = val.get("host").and_then(|v| v.as_str())?.trim().to_string();
+            if host.is_empty() {
+                return None;
+            }
 
-        let name = val
-            .get("name")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(fallback_name)
-            .to_string();
+            let name = val
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(fallback_name)
+                .to_string();
 
-        let port = val
-            .get("port")
-            .and_then(|v| v.as_u64())
-            .map(|p| p as u16)
-            .unwrap_or(22);
+            let port = val
+                .get("port")
+                .and_then(|v| v.as_u64())
+                .map(|p| p as u16)
+                .unwrap_or(22);
 
-        let username = val
-            .get("username")
-            .and_then(|v| v.as_str())
-            .unwrap_or("root")
-            .trim()
-            .to_string();
+            let username = val
+                .get("username")
+                .and_then(|v| v.as_str())
+                .unwrap_or("root")
+                .trim()
+                .to_string();
 
-        let password = val
-            .get("password")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            let password = val
+                .get("password")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
 
-        let key_path = val
-            .get("privateKeyPath")
-            .or_else(|| val.get("private_key_path"))
-            .or_else(|| val.get("key_path"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            let key_path = val
+                .get("privateKeyPath")
+                .or_else(|| val.get("private_key_path"))
+                .or_else(|| val.get("key_path"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
 
-        let passphrase = val
-            .get("passphrase")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            let passphrase = val
+                .get("passphrase")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
 
-        let auth_type = if key_path.is_some() {
-            "private_key".to_string()
-        } else {
-            "password".to_string()
-        };
-
-        let remote_path = val
-            .get("remotePath")
-            .or_else(|| val.get("remote_path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("/")
-            .trim()
-            .to_string();
-
-        let ignore_patterns = if let Some(arr) = val.get("ignore").and_then(|v| v.as_array()) {
-            arr.iter()
-                .filter_map(|v| v.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        } else {
-            ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
-        };
-
-        let server_id = uuid::Uuid::new_v4().to_string();
-        let server_name = Some(format!("{} Server", name));
-
-        Some(SftpProfileRecord {
-            id: uuid::Uuid::new_v4().to_string(),
-            server_id,
-            repo_id: repo_id.clone(),
-            name,
-            server_name,
-            host,
-            port,
-            username,
-            auth_type,
-            key_path,
-            password,
-            passphrase,
-            remote_path: if remote_path.is_empty() { "/".to_string() } else { remote_path },
-            ignore_patterns: if ignore_patterns.is_empty() {
-                ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
+            let auth_type = if key_path.is_some() {
+                "private_key".to_string()
             } else {
-                ignore_patterns
-            },
-            created_at: now,
-            updated_at: now,
-        })
-    };
+                "password".to_string()
+            };
+
+            let remote_path = val
+                .get("remotePath")
+                .or_else(|| val.get("remote_path"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("/")
+                .trim()
+                .to_string();
+
+            let ignore_patterns = if let Some(arr) = val.get("ignore").and_then(|v| v.as_array()) {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            } else {
+                ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
+            };
+
+            let server_id = uuid::Uuid::new_v4().to_string();
+            let server_name = Some(format!("{} Server", name));
+
+            Some(SftpProfileRecord {
+                id: uuid::Uuid::new_v4().to_string(),
+                server_id,
+                repo_id: repo_id.clone(),
+                name,
+                server_name,
+                host,
+                port,
+                username,
+                auth_type,
+                key_path,
+                password,
+                passphrase,
+                remote_path: if remote_path.is_empty() {
+                    "/".to_string()
+                } else {
+                    remote_path
+                },
+                ignore_patterns: if ignore_patterns.is_empty() {
+                    ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
+                } else {
+                    ignore_patterns
+                },
+                created_at: now,
+                updated_at: now,
+            })
+        };
 
     if parsed.is_array() {
         if let Some(arr) = parsed.as_array() {

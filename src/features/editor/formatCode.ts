@@ -124,11 +124,11 @@ async function formatPhp(content: string, options: FormatOptions = {}): Promise<
 async function replaceAsync(
   str: string,
   regex: RegExp,
-  asyncFn: (match: string, ...args: any[]) => Promise<string>
+  asyncFn: (match: string, ...args: string[]) => Promise<string>
 ): Promise<string> {
   const promises: Promise<string>[] = [];
   str.replace(regex, (match, ...args) => {
-    promises.push(asyncFn(match, ...args));
+    promises.push(asyncFn(match, ...(args.filter((a): a is string => typeof a === "string"))));
     return match;
   });
   const data = await Promise.all(promises);

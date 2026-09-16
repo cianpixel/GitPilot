@@ -241,7 +241,9 @@ pub fn decrypt_backup_json(encrypted_json: &str, password: &str) -> DbResult<Str
         .map_err(|e| DbError::Migration(format!("Invalid encrypted backup format: {e}")))?;
 
     if envelope.format != ENCRYPTED_BACKUP_FORMAT {
-        return Err(DbError::Migration("Not a GitPilot encrypted backup".to_string()));
+        return Err(DbError::Migration(
+            "Not a GitPilot encrypted backup".to_string(),
+        ));
     }
 
     let salt = BASE64_STANDARD
@@ -261,9 +263,9 @@ pub fn decrypt_backup_json(encrypted_json: &str, password: &str) -> DbResult<Str
         .map_err(|e| DbError::Migration(format!("Cipher init error: {e}")))?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
-    let decrypted = cipher
-        .decrypt(nonce, ciphertext.as_ref())
-        .map_err(|_| DbError::Migration("Mật khẩu giải mã không chính xác hoặc dữ liệu bị lỗi".to_string()))?;
+    let decrypted = cipher.decrypt(nonce, ciphertext.as_ref()).map_err(|_| {
+        DbError::Migration("Mật khẩu giải mã không chính xác hoặc dữ liệu bị lỗi".to_string())
+    })?;
 
     String::from_utf8(decrypted)
         .map_err(|e| DbError::Migration(format!("Invalid UTF-8 in decrypted data: {e}")))
@@ -432,7 +434,10 @@ fn validate_backup_inner(json_str: &str) -> DbResult<BackupSummary> {
 
     let contains_secrets = data.accounts.iter().any(|a| a.token.is_some())
         || data.ai_settings.iter().any(|a| a.api_key.is_some())
-        || data.sftp_servers.iter().any(|s| s.password.is_some() || s.passphrase.is_some());
+        || data
+            .sftp_servers
+            .iter()
+            .any(|s| s.password.is_some() || s.passphrase.is_some());
 
     Ok(BackupSummary {
         version: data.version,

@@ -11,14 +11,14 @@ export interface PhpFormatOptions {
 /**
  * Formats a pure PHP code snippet (without <?php / ?> tags, or within a single PHP block).
  */
-export function formatPhpSnippet(code: string, baseIndentLevel: number = 0, tabSize: number = 2): string {
+export function formatPhpSnippet(code: string, baseIndentLevel = 0, tabSize = 2): string {
   const indentStr = " ".repeat(tabSize);
   const lines = code.split("\n");
   const formattedLines: string[] = [];
   let indentLevel = baseIndentLevel;
 
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].trim();
+  for (const rawLine of lines) {
+    let line = rawLine.trim();
 
     if (!line) {
       formattedLines.push("");
@@ -99,7 +99,7 @@ function formatPhpLineOperators(line: string): string {
     s = s.replace(/\b(if|foreach|while|for|switch|catch)\s*\(/g, "$1 (");
 
     // Standardize spacing around binary operators
-    s = s.replace(/([^\s!=<>+\-*\/%&|^])\s*(=|==|===|!=|!==|<=|>=|=>|\+=|-=|\*=|\/=|%=|\.=|&&|\|\|)\s*([^\s=])/g, "$1 $2 $3");
+    s = s.replace(/([^\s!=<>+\-*/%&|^])\s*(=|==|===|!=|!==|<=|>=|=>|\+=|-=|\*=|\/=|%=|\.=|&&|\|\|)\s*([^\s=])/g, "$1 $2 $3");
     s = s.replace(/\s*(=>)\s*/g, " => ");
 
     // Spacing after commas (but not in empty params)
@@ -131,8 +131,7 @@ export function formatPhpTemplateDocument(content: string, options: PhpFormatOpt
   const formatted: string[] = [];
   let indentLevel = 0;
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const rawLine = rawLines[i];
+  for (const rawLine of rawLines) {
     let line = rawLine.trim();
 
     if (!line) {

@@ -9,7 +9,7 @@ export type EmbeddedContextType = "html" | "php" | "js" | "css" | "default";
 export function detectLanguageAtPosition(
   model: Monaco.editor.ITextModel,
   lineNumber: number,
-  column: number = 1
+  column = 1
 ): EmbeddedContextType {
   const fileLanguage = model.getLanguageId().toLowerCase();
   const isMixed = [
