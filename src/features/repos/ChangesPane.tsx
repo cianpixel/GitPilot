@@ -41,7 +41,7 @@ import { GitIdentityPicker } from "@/features/identities/GitIdentityPicker";
 import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDialog";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
-import { t as tr } from "i18next";
+import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
 
 function compressPaths(paths: string[]): string[] {
@@ -738,13 +738,26 @@ export function ChangesPane({
       );
       return;
     }
-    // Build a flat diff string from checked files (working tree vs HEAD)
-    // without modifying the index/staging state.
+    // Build a flat diff string with changed files overview from checked files
     let diff = "";
     try {
       const files = await ipc.repos.diff(repo.path, "working_tree_vs_head");
-      diff = files
-        .filter((f) => checked.has(f.path) || (!!f.old_path && checked.has(f.old_path)))
+      const selectedFiles = files.filter(
+        (f) => checked.has(f.path) || (!!f.old_path && checked.has(f.old_path)),
+      );
+
+      const fileListOverview = selectedFiles
+        .map(
+          (f) =>
+            `- ${f.status || "modified"}: ${
+              f.old_path && f.old_path !== f.path
+                ? `${f.old_path} -> ${f.path}`
+                : f.path
+            }`,
+        )
+        .join("\n");
+
+      const hunksText = selectedFiles
         .flatMap((f) => {
           const head = `diff --git a/${f.old_path ?? f.path} b/${f.path}`;
           const hunks = f.hunks.flatMap((h) =>
@@ -756,6 +769,8 @@ export function ChangesPane({
           return [head, ...hunks, ""];
         })
         .join("\n");
+
+      diff = `# Changed Files Overview:\n${fileListOverview}\n\n# Code Changes Diff:\n${hunksText}`;
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
       return;
@@ -771,7 +786,7 @@ export function ChangesPane({
 
     let recent: string[] = [];
     try {
-      const log = await ipc.repos.commitLog(repo.path, 20, null);
+      const log = await ipc.repos.commitLog(repo.path, 5, null);
       recent = log.commits.map((c) => c.summary);
     } catch {
       /* ignore */
@@ -818,7 +833,7 @@ export function ChangesPane({
         diff,
         branch: branchName,
         recent_commits: recent,
-        locale: null,
+        locale: i18next.language || "vi",
         correlation_id: corrId,
       })
       .catch(async (e) => {

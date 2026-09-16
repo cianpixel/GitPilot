@@ -236,12 +236,32 @@ pub async fn generate_commit_message(
             "AI provider not configured yet".into(),
         ));
     }
+    let (style_learning_enabled, max_diff_chars) = db::ai_settings::get_active(&state.db)
+        .ok()
+        .flatten()
+        .and_then(|active| {
+            db::ai_settings::get_for_provider(&state.db, &active.provider)
+                .ok()
+                .flatten()
+        })
+        .map(|s| (s.style_learning_enabled != 0, s.max_diff_chars as usize))
+        .unwrap_or((true, 8_192));
+
+    let recent_commits = if style_learning_enabled {
+        input.recent_commits
+    } else {
+        Vec::new()
+    };
 
     let req = CommitMessageRequest {
         diff: input.diff,
         branch: input.branch,
-        recent_commits: input.recent_commits,
-        max_diff_chars: 8_192,
+        recent_commits,
+        max_diff_chars: if max_diff_chars > 0 {
+            max_diff_chars
+        } else {
+            8_192
+        },
         locale: input.locale,
     };
 
