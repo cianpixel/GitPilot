@@ -11,8 +11,9 @@ pub mod repos;
 pub mod sftp;
 
 pub use backup::{
-    export_backup, import_backup, validate_backup, BackupDataV1, BackupSummary, ImportMode,
-    ImportOptions, ImportReport,
+    decrypt_backup_json, encrypt_backup_json, export_backup, import_backup, is_encrypted_backup,
+    validate_backup, BackupAccountItem, BackupAiSettingItem, BackupDataV1, BackupSftpProfileItem,
+    BackupSftpServerItem, BackupSummary, ImportMode, ImportOptions, ImportReport,
 };
 pub use repos::{RepoRecord, RepoSettings};
 pub use sftp::{SftpProfileRecord, SftpServerRecord};

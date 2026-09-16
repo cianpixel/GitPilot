@@ -4,10 +4,20 @@ use crate::ai_settings;
 use crate::git_identities;
 use crate::repos::{self, RepoSettings};
 use crate::{Db, DbError, DbResult};
+use aes_gcm::{
+    aead::{Aead, KeyInit},
+    Aes256Gcm, Nonce,
+};
+use base64::prelude::*;
 use chrono::{DateTime, Utc};
-use rusqlite::params;
+use rand::RngCore;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use uuid::Uuid;
+
+const ENCRYPTED_BACKUP_FORMAT: &str = "gitpilot_encrypted_backup";
+const KDF_ITERATIONS: u32 = 100_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupRepoItem {
@@ -27,12 +37,52 @@ pub struct BackupIdentityItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupAccountItem {
+    pub id: String,
+    pub provider: String,
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+    pub is_default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupAiSettingItem {
     pub provider: String,
     pub model: String,
     pub base_url: Option<String>,
     pub style_learning_enabled: bool,
     pub max_diff_chars: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupSftpServerItem {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: String,
+    pub key_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupSftpProfileItem {
+    pub id: String,
+    pub server_id: String,
+    pub repo_path: Option<String>,
+    pub name: String,
+    pub remote_path: String,
+    pub ignore_patterns: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,11 +96,29 @@ pub struct BackupDataV1 {
     #[serde(default)]
     pub git_identities: Vec<BackupIdentityItem>,
     #[serde(default)]
+    pub accounts: Vec<BackupAccountItem>,
+    #[serde(default)]
     pub ai_settings: Vec<BackupAiSettingItem>,
+    #[serde(default)]
+    pub sftp_servers: Vec<BackupSftpServerItem>,
+    #[serde(default)]
+    pub sftp_profiles: Vec<BackupSftpProfileItem>,
     #[serde(default)]
     pub active_ai_provider: Option<String>,
     #[serde(default)]
     pub preferences: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EncryptedBackupEnvelope {
+    pub format: String,
+    pub version: u32,
+    pub algorithm: String,
+    pub kdf: String,
+    pub iterations: u32,
+    pub salt_b64: String,
+    pub nonce_b64: String,
+    pub ciphertext_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,8 +128,20 @@ pub struct BackupSummary {
     pub app_version: Option<String>,
     pub repos_count: usize,
     pub identities_count: usize,
+    #[serde(default)]
+    pub accounts_count: usize,
     pub ai_settings_count: usize,
+    #[serde(default)]
+    pub sftp_servers_count: usize,
+    #[serde(default)]
+    pub sftp_profiles_count: usize,
     pub has_preferences: bool,
+    #[serde(default)]
+    pub is_encrypted: bool,
+    #[serde(default)]
+    pub contains_secrets: bool,
+    #[serde(default)]
+    pub needs_password: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +158,11 @@ pub struct ImportOptions {
     #[serde(default = "default_true")]
     pub include_identities: bool,
     #[serde(default = "default_true")]
+    pub include_accounts: bool,
+    #[serde(default = "default_true")]
     pub include_ai: bool,
+    #[serde(default = "default_true")]
+    pub include_sftp: bool,
     #[serde(default = "default_true")]
     pub include_preferences: bool,
 }
@@ -92,7 +176,9 @@ impl Default for ImportOptions {
         Self {
             include_repos: true,
             include_identities: true,
+            include_accounts: true,
             include_ai: true,
+            include_sftp: true,
             include_preferences: true,
         }
     }
@@ -102,8 +188,95 @@ impl Default for ImportOptions {
 pub struct ImportReport {
     pub repos_imported: usize,
     pub identities_imported: usize,
+    pub accounts_imported: usize,
     pub ai_settings_imported: usize,
+    pub sftp_servers_imported: usize,
+    pub sftp_profiles_imported: usize,
     pub preferences: Option<serde_json::Value>,
+    #[serde(default)]
+    pub secrets_restored: usize,
+}
+
+/// Encrypt plaintext JSON with AES-256-GCM using a PBKDF2-derived key.
+pub fn encrypt_backup_json(json_str: &str, password: &str) -> DbResult<String> {
+    if password.trim().is_empty() {
+        return Err(DbError::Migration("Password cannot be empty".to_string()));
+    }
+
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+
+    let mut key = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, KDF_ITERATIONS, &mut key);
+
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| DbError::Migration(format!("Cipher init error: {e}")))?;
+
+    let mut nonce_bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, json_str.as_bytes())
+        .map_err(|e| DbError::Migration(format!("Encryption error: {e}")))?;
+
+    let envelope = EncryptedBackupEnvelope {
+        format: ENCRYPTED_BACKUP_FORMAT.to_string(),
+        version: 1,
+        algorithm: "AES-256-GCM".to_string(),
+        kdf: "PBKDF2-HMAC-SHA256".to_string(),
+        iterations: KDF_ITERATIONS,
+        salt_b64: BASE64_STANDARD.encode(salt),
+        nonce_b64: BASE64_STANDARD.encode(nonce_bytes),
+        ciphertext_b64: BASE64_STANDARD.encode(ciphertext),
+    };
+
+    serde_json::to_string_pretty(&envelope)
+        .map_err(|e| DbError::Migration(format!("Serialization error: {e}")))
+}
+
+/// Decrypt an encrypted backup envelope using password.
+pub fn decrypt_backup_json(encrypted_json: &str, password: &str) -> DbResult<String> {
+    let envelope: EncryptedBackupEnvelope = serde_json::from_str(encrypted_json)
+        .map_err(|e| DbError::Migration(format!("Invalid encrypted backup format: {e}")))?;
+
+    if envelope.format != ENCRYPTED_BACKUP_FORMAT {
+        return Err(DbError::Migration("Not a GitPilot encrypted backup".to_string()));
+    }
+
+    let salt = BASE64_STANDARD
+        .decode(&envelope.salt_b64)
+        .map_err(|e| DbError::Migration(format!("Invalid salt: {e}")))?;
+    let nonce_bytes = BASE64_STANDARD
+        .decode(&envelope.nonce_b64)
+        .map_err(|e| DbError::Migration(format!("Invalid nonce: {e}")))?;
+    let ciphertext = BASE64_STANDARD
+        .decode(&envelope.ciphertext_b64)
+        .map_err(|e| DbError::Migration(format!("Invalid ciphertext: {e}")))?;
+
+    let mut key = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, envelope.iterations, &mut key);
+
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|e| DbError::Migration(format!("Cipher init error: {e}")))?;
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let decrypted = cipher
+        .decrypt(nonce, ciphertext.as_ref())
+        .map_err(|_| DbError::Migration("Mật khẩu giải mã không chính xác hoặc dữ liệu bị lỗi".to_string()))?;
+
+    String::from_utf8(decrypted)
+        .map_err(|e| DbError::Migration(format!("Invalid UTF-8 in decrypted data: {e}")))
+}
+
+/// Check if string is an encrypted backup envelope.
+pub fn is_encrypted_backup(content: &str) -> bool {
+    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(content) {
+        if let Some(format) = envelope.get("format").and_then(|f| f.as_str()) {
+            return format == ENCRYPTED_BACKUP_FORMAT;
+        }
+    }
+    false
 }
 
 /// Export all database configs and optional preferences into BackupDataV1.
@@ -130,6 +303,21 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
         })
         .collect();
 
+    let account_records = crate::accounts::list(db)?;
+    let accounts_backup: Vec<BackupAccountItem> = account_records
+        .into_iter()
+        .map(|a| BackupAccountItem {
+            id: a.id.to_string(),
+            provider: a.provider.as_str().to_string(),
+            username: a.username,
+            email: a.email,
+            display_name: a.display_name,
+            avatar_url: a.avatar_url,
+            is_default: a.is_default,
+            token: None,
+        })
+        .collect();
+
     let ai_rows = ai_settings::list_all(db)?;
     let ai_backup: Vec<BackupAiSettingItem> = ai_rows
         .into_iter()
@@ -139,10 +327,51 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
             base_url: a.base_url,
             style_learning_enabled: a.style_learning_enabled != 0,
             max_diff_chars: a.max_diff_chars,
+            api_key: None,
         })
         .collect();
 
     let active_ai = ai_settings::get_active(db)?.map(|a| a.provider);
+
+    let sftp_server_records = crate::sftp::list_servers(db)?;
+    let sftp_servers_backup: Vec<BackupSftpServerItem> = sftp_server_records
+        .into_iter()
+        .map(|s| BackupSftpServerItem {
+            id: s.id,
+            name: s.name,
+            host: s.host,
+            port: s.port,
+            username: s.username,
+            auth_type: s.auth_type,
+            key_path: s.key_path,
+            // password: s.password,
+            // passphrase: s.passphrase,
+            password: None,
+            passphrase: None,
+        })
+        .collect();
+
+    let sftp_profile_records = crate::sftp::list_profiles(db, None)?;
+    let mut sftp_profiles_backup = Vec::new();
+    for p in sftp_profile_records {
+        let repo_path = if let Some(ref rid) = p.repo_id {
+            if let Ok(uuid) = Uuid::parse_str(rid) {
+                repos::get(db, uuid)?.map(|r| r.path)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        sftp_profiles_backup.push(BackupSftpProfileItem {
+            id: p.id,
+            server_id: p.server_id,
+            repo_path,
+            name: p.name,
+            remote_path: p.remote_path,
+            ignore_patterns: p.ignore_patterns,
+        });
+    }
 
     Ok(BackupDataV1 {
         version: 1,
@@ -150,14 +379,47 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
         app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         repos: repos_backup,
         git_identities: identities_backup,
+        accounts: accounts_backup,
         ai_settings: ai_backup,
+        sftp_servers: sftp_servers_backup,
+        sftp_profiles: sftp_profiles_backup,
         active_ai_provider: active_ai,
         preferences,
     })
 }
 
-/// Validate a backup JSON string and return its summary.
-pub fn validate_backup(json_str: &str) -> DbResult<BackupSummary> {
+/// Validate a backup string (plaintext or encrypted) and return summary.
+pub fn validate_backup(json_str: &str, password: Option<&str>) -> DbResult<BackupSummary> {
+    if is_encrypted_backup(json_str) {
+        if let Some(pwd) = password.filter(|p| !p.trim().is_empty()) {
+            let decrypted_str = decrypt_backup_json(json_str, pwd)?;
+            let mut summary = validate_backup_inner(&decrypted_str)?;
+            summary.is_encrypted = true;
+            summary.needs_password = false;
+            return Ok(summary);
+        } else {
+            return Ok(BackupSummary {
+                version: 1,
+                exported_at: Utc::now(),
+                app_version: None,
+                repos_count: 0,
+                identities_count: 0,
+                accounts_count: 0,
+                ai_settings_count: 0,
+                sftp_servers_count: 0,
+                sftp_profiles_count: 0,
+                has_preferences: false,
+                is_encrypted: true,
+                contains_secrets: true,
+                needs_password: true,
+            });
+        }
+    }
+
+    validate_backup_inner(json_str)
+}
+
+fn validate_backup_inner(json_str: &str) -> DbResult<BackupSummary> {
     let data: BackupDataV1 = serde_json::from_str(json_str)
         .map_err(|e| DbError::Migration(format!("Invalid backup JSON format: {e}")))?;
 
@@ -168,14 +430,24 @@ pub fn validate_backup(json_str: &str) -> DbResult<BackupSummary> {
         )));
     }
 
+    let contains_secrets = data.accounts.iter().any(|a| a.token.is_some())
+        || data.ai_settings.iter().any(|a| a.api_key.is_some())
+        || data.sftp_servers.iter().any(|s| s.password.is_some() || s.passphrase.is_some());
+
     Ok(BackupSummary {
         version: data.version,
         exported_at: data.exported_at,
         app_version: data.app_version,
         repos_count: data.repos.len(),
         identities_count: data.git_identities.len(),
+        accounts_count: data.accounts.len(),
         ai_settings_count: data.ai_settings.len(),
+        sftp_servers_count: data.sftp_servers.len(),
+        sftp_profiles_count: data.sftp_profiles.len(),
         has_preferences: data.preferences.is_some(),
+        is_encrypted: false,
+        contains_secrets,
+        needs_password: false,
     })
 }
 
@@ -196,12 +468,16 @@ pub fn import_backup(
     let mut report = ImportReport {
         repos_imported: 0,
         identities_imported: 0,
+        accounts_imported: 0,
         ai_settings_imported: 0,
+        sftp_servers_imported: 0,
+        sftp_profiles_imported: 0,
         preferences: if options.include_preferences {
             backup.preferences.clone()
         } else {
             None
         },
+        secrets_restored: 0,
     };
 
     let now = Utc::now().timestamp();
@@ -269,7 +545,44 @@ pub fn import_backup(
             }
         }
 
-        // 3. AI Settings
+        // 3. Git Remote Accounts
+        if options.include_accounts {
+            if mode == ImportMode::CleanReplace {
+                tx.execute("DELETE FROM accounts", [])?;
+            }
+
+            let mut insert_acc_stmt = tx.prepare(
+                "INSERT INTO accounts (id, provider, username, email, display_name, avatar_url, keyring_key, created_at, last_used_at, is_default)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET
+                    provider = excluded.provider,
+                    username = excluded.username,
+                    email = excluded.email,
+                    display_name = excluded.display_name,
+                    avatar_url = excluded.avatar_url,
+                    is_default = excluded.is_default",
+            )?;
+
+            for a in backup.accounts {
+                let is_def = if a.is_default { 1 } else { 0 };
+                let keyring_key = format!("{}:{}", a.provider, a.id);
+                insert_acc_stmt.execute(params![
+                    a.id,
+                    a.provider,
+                    a.username,
+                    a.email,
+                    a.display_name,
+                    a.avatar_url,
+                    keyring_key,
+                    now,
+                    now,
+                    is_def,
+                ])?;
+                report.accounts_imported += 1;
+            }
+        }
+
+        // 4. AI Settings
         if options.include_ai {
             if mode == ImportMode::CleanReplace {
                 tx.execute("DELETE FROM ai_settings_v2", [])?;
@@ -306,6 +619,77 @@ pub fn import_backup(
                         updated_at = excluded.updated_at",
                     params![active_provider, now],
                 )?;
+            }
+        }
+
+        // 5. SFTP Servers & Profiles
+        if options.include_sftp {
+            if mode == ImportMode::CleanReplace {
+                tx.execute("DELETE FROM sftp_profiles", [])?;
+                tx.execute("DELETE FROM sftp_servers", [])?;
+            }
+
+            let mut insert_server_stmt = tx.prepare(
+                "INSERT INTO sftp_servers (id, name, host, port, username, auth_type, key_path, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    host = excluded.host,
+                    port = excluded.port,
+                    username = excluded.username,
+                    auth_type = excluded.auth_type,
+                    key_path = excluded.key_path,
+                    updated_at = excluded.updated_at",
+            )?;
+
+            let now_dt = Utc::now().to_rfc3339();
+
+            for s in backup.sftp_servers {
+                insert_server_stmt.execute(params![
+                    s.id,
+                    s.name,
+                    s.host,
+                    s.port as i64,
+                    s.username,
+                    s.auth_type,
+                    s.key_path,
+                    now_dt,
+                    now_dt,
+                ])?;
+                report.sftp_servers_imported += 1;
+            }
+
+            let mut insert_profile_stmt = tx.prepare(
+                "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, ignore_patterns, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    server_id = excluded.server_id,
+                    repo_id = excluded.repo_id,
+                    name = excluded.name,
+                    remote_path = excluded.remote_path,
+                    ignore_patterns = excluded.ignore_patterns,
+                    updated_at = excluded.updated_at",
+            )?;
+
+            for p in backup.sftp_profiles {
+                let matched_repo_id: Option<String> = if let Some(ref rpath) = p.repo_path {
+                    let mut find_repo_stmt = tx.prepare("SELECT id FROM repos WHERE path = ?1")?;
+                    find_repo_stmt.query_row(params![rpath], |row| row.get(0)).optional()?
+                } else {
+                    None
+                };
+
+                insert_profile_stmt.execute(params![
+                    p.id,
+                    p.server_id,
+                    matched_repo_id,
+                    p.name,
+                    p.remote_path,
+                    p.ignore_patterns,
+                    now_dt,
+                    now_dt,
+                ])?;
+                report.sftp_profiles_imported += 1;
             }
         }
 
@@ -350,10 +734,11 @@ mod tests {
         assert_eq!(backup.git_identities.len(), 1);
 
         let json_str = serde_json::to_string_pretty(&backup).unwrap();
-        let summary = validate_backup(&json_str).unwrap();
+        let summary = validate_backup(&json_str, None).unwrap();
         assert_eq!(summary.repos_count, 1);
         assert_eq!(summary.identities_count, 1);
         assert!(summary.has_preferences);
+        assert!(!summary.is_encrypted);
 
         // Test import in memory
         let db2 = Db::open_in_memory().unwrap();
@@ -364,5 +749,51 @@ mod tests {
         assert_eq!(report.identities_imported, 1);
         assert_eq!(repos::list(&db2).unwrap().len(), 1);
         assert_eq!(git_identities::list(&db2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_encrypted_backup_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        repos::add(&db, "/path/to/repo-enc", "repo-enc").unwrap();
+
+        let mut backup = export_backup(&db, None).unwrap();
+        backup.ai_settings.push(BackupAiSettingItem {
+            provider: "openai".to_string(),
+            model: "gpt-4o".to_string(),
+            base_url: None,
+            style_learning_enabled: true,
+            max_diff_chars: 5000,
+            api_key: Some("sk-secret-12345".to_string()),
+        });
+
+        let json_str = serde_json::to_string(&backup).unwrap();
+        let password = "MySecretMasterPassword123!";
+
+        let encrypted = encrypt_backup_json(&json_str, password).unwrap();
+        assert!(is_encrypted_backup(&encrypted));
+
+        // Validation without password shows encrypted state
+        let summary_locked = validate_backup(&encrypted, None).unwrap();
+        assert!(summary_locked.is_encrypted);
+        assert!(summary_locked.needs_password);
+
+        // Validation with wrong password fails
+        assert!(validate_backup(&encrypted, Some("wrongpass")).is_err());
+
+        // Validation with correct password reveals content
+        let summary_unlocked = validate_backup(&encrypted, Some(password)).unwrap();
+        assert!(summary_unlocked.is_encrypted);
+        assert!(!summary_unlocked.needs_password);
+        assert_eq!(summary_unlocked.repos_count, 1);
+        assert_eq!(summary_unlocked.ai_settings_count, 1);
+        assert!(summary_unlocked.contains_secrets);
+
+        // Decrypt and check secret
+        let decrypted_json = decrypt_backup_json(&encrypted, password).unwrap();
+        let decrypted_backup: BackupDataV1 = serde_json::from_str(&decrypted_json).unwrap();
+        assert_eq!(
+            decrypted_backup.ai_settings[0].api_key.as_deref(),
+            Some("sk-secret-12345")
+        );
     }
 }

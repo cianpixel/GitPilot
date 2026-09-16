@@ -71,6 +71,10 @@ reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], defau
 keyring = { version = "3.6", features = ["windows-native", "apple-native", "linux-native"] }
 secrecy = { version = "0.10", features = ["serde"] }
 zeroize = "1.8"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", features = ["simple"] }
+sha2 = "0.10"
+rand = "0.8"
 
 # Git
 git2 = "0.19"

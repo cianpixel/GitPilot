@@ -788,8 +788,14 @@ export interface BackupSummary {
   app_version: string | null;
   repos_count: number;
   identities_count: number;
+  accounts_count?: number;
   ai_settings_count: number;
+  sftp_servers_count?: number;
+  sftp_profiles_count?: number;
   has_preferences: boolean;
+  is_encrypted?: boolean;
+  contains_secrets?: boolean;
+  needs_password?: boolean;
 }
 
 export type ImportMode = "merge" | "clean_replace";
@@ -797,15 +803,21 @@ export type ImportMode = "merge" | "clean_replace";
 export interface ImportOptions {
   include_repos?: boolean;
   include_identities?: boolean;
+  include_accounts?: boolean;
   include_ai?: boolean;
+  include_sftp?: boolean;
   include_preferences?: boolean;
 }
 
 export interface ImportReport {
   repos_imported: number;
   identities_imported: number;
+  accounts_imported?: number;
   ai_settings_imported: number;
+  sftp_servers_imported?: number;
+  sftp_profiles_imported?: number;
   preferences?: Record<string, unknown> | null;
+  secrets_restored?: number;
 }
 
 export interface BackupFileContent {
@@ -813,16 +825,31 @@ export interface BackupFileContent {
   summary: BackupSummary;
 }
 
+export interface BackupExportResponse {
+  content: string;
+  is_encrypted: boolean;
+  summary: BackupSummary;
+}
+
 export const backup = {
-  export: (preferences?: Record<string, unknown>) =>
-    tauriInvoke<BackupDataV1>("export_backup_data", { preferences }),
-  saveToFile: (filePath: string, preferences?: Record<string, unknown>) =>
-    tauriInvoke<void>("save_backup_to_file", { filePath, preferences }),
-  readFromFile: (filePath: string) =>
-    tauriInvoke<BackupFileContent>("read_backup_file", { filePath }),
-  validate: (content: string) =>
-    tauriInvoke<BackupSummary>("validate_backup_content", { content }),
-  import: (content: string, mode: ImportMode, options?: ImportOptions) =>
+  export: (preferences?: Record<string, unknown>, password?: string | null, includeSecrets?: boolean) =>
+    tauriInvoke<BackupExportResponse>("export_backup_data", {
+      preferences,
+      password: password || null,
+      includeSecrets: includeSecrets ?? true,
+    }),
+  saveToFile: (filePath: string, preferences?: Record<string, unknown>, password?: string | null, includeSecrets?: boolean) =>
+    tauriInvoke<BackupSummary>("save_backup_to_file", {
+      filePath,
+      preferences,
+      password: password || null,
+      includeSecrets: includeSecrets ?? true,
+    }),
+  readFromFile: (filePath: string, password?: string | null) =>
+    tauriInvoke<BackupFileContent>("read_backup_file", { filePath, password: password || null }),
+  validate: (content: string, password?: string | null) =>
+    tauriInvoke<BackupSummary>("validate_backup_content", { content, password: password || null }),
+  import: (content: string, mode: ImportMode, options?: ImportOptions, password?: string | null) =>
     tauriInvoke<ImportReport>("import_backup_data", {
       input: {
         content,
@@ -830,9 +857,12 @@ export const backup = {
         options: {
           include_repos: options?.include_repos ?? true,
           include_identities: options?.include_identities ?? true,
+          include_accounts: options?.include_accounts ?? true,
           include_ai: options?.include_ai ?? true,
+          include_sftp: options?.include_sftp ?? true,
           include_preferences: options?.include_preferences ?? true,
         },
+        password: password || null,
       },
     }),
 };
