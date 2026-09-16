@@ -5,6 +5,7 @@ import {
   FolderPlus,
   RefreshCw,
   FolderMinus,
+  FileX,
   Search,
   X,
   ChevronRight,
@@ -1158,6 +1159,47 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 <span>{t("editor.copyPath", "Copy Relative Path")} ({selectedPaths.size})</span>
               </button>
 
+              {/* Add Multiple to .gitignore */}
+              <button
+                onClick={async () => {
+                  setContextMenu(null);
+                  if (!repoPath) return;
+                  try {
+                    const paths = Array.from(selectedPaths);
+                    for (const p of paths) {
+                      await ipc.repos.ignorePath(repoPath, p);
+                    }
+                    notify.success(
+                      t("actions.addedMultipleToGitignore", "Added {{count}} items to .gitignore", {
+                        count: paths.length,
+                      }),
+                    );
+                    onRefresh?.();
+                  } catch (e) {
+                    notify.error(notify.humanize(notify.fromError(e)));
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FileX className="size-3.5 text-muted-foreground" />
+                <span>{t("actions.addToGitignore", "Add to .gitignore")} ({selectedPaths.size})</span>
+              </button>
+
+              {/* Add Multiple to SFTP Ignore */}
+              <button
+                onClick={async () => {
+                  setContextMenu(null);
+                  const paths = Array.from(selectedPaths);
+                  for (const p of paths) {
+                    await useSftpStore.getState().addIgnorePattern(p);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FolderMinus className="size-3.5 text-muted-foreground" />
+                <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")} ({selectedPaths.size})</span>
+              </button>
+
               <div className="my-1 border-t" />
 
               {/* Delete Multiple */}
@@ -1297,6 +1339,45 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               >
                 <Copy className="size-3.5 text-muted-foreground" />
                 <span>{t("editor.copyPath", "Copy Relative Path")}</span>
+              </button>
+
+              {/* Add to .gitignore */}
+              <button
+                onClick={async () => {
+                  const node = contextMenu.node;
+                  setContextMenu(null);
+                  if (!repoPath) return;
+                  try {
+                    const pattern = node.isDir ? `${node.path}/` : node.path;
+                    await ipc.repos.ignorePath(repoPath, pattern);
+                    notify.success(
+                      t("actions.ignoreSuccess", "Added {{pattern}} to .gitignore", {
+                        pattern,
+                      }),
+                    );
+                    onRefresh?.();
+                  } catch (e) {
+                    notify.error(notify.humanize(notify.fromError(e)));
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FileX className="size-3.5 text-muted-foreground" />
+                <span>{t("actions.addToGitignore", "Add to .gitignore")}</span>
+              </button>
+
+              {/* Add to SFTP Ignore */}
+              <button
+                onClick={async () => {
+                  const node = contextMenu.node;
+                  setContextMenu(null);
+                  const pattern = node.isDir ? `${node.path}/` : node.path;
+                  await useSftpStore.getState().addIgnorePattern(pattern);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FolderMinus className="size-3.5 text-muted-foreground" />
+                <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")}</span>
               </button>
 
               {/* SFTP Upload / Sync */}

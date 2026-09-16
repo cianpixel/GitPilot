@@ -65,6 +65,7 @@ interface EditorState {
   setActiveTab: (path: string, isRemote?: boolean) => void;
   updateDraft: (path: string, content: string) => void;
   markDirty: (path: string, isDirty?: boolean) => void;
+  markTabsClean: (paths: string[]) => void;
   markSaved: (path: string, savedContent: string) => void;
   setTabContent: (
     path: string,
@@ -673,6 +674,38 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
         tabsByRepo,
       };
+    });
+  },
+
+  markTabsClean: (paths) => {
+    set((state) => {
+      const cleanPaths = new Set(paths.map((p) => p.replace(/\\/g, "/")));
+      let localChanged = false;
+      const openTabs = state.openTabs.map((tab) => {
+        if (cleanPaths.has(tab.path.replace(/\\/g, "/"))) {
+          localChanged = true;
+          return {
+            ...tab,
+            isDirty: false,
+            draftContent: tab.originalContent,
+          };
+        }
+        return tab;
+      });
+
+      if (!localChanged) return state;
+
+      const curKey = normalizeRepoKey(state.currentRepoPath);
+      const tabsByRepo = { ...state.tabsByRepo };
+      if (curKey) {
+        tabsByRepo[curKey] = {
+          openTabs,
+          activeTabPath: state.activeTabPath,
+          expandedFolders: state.expandedFolders,
+        };
+      }
+
+      return { openTabs, tabsByRepo };
     });
   },
 

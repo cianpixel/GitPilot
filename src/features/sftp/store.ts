@@ -76,6 +76,7 @@ interface SftpState {
   saveProfile: (profile: ipc.SftpProfile) => Promise<void>;
   deleteProfile: (id: string) => Promise<void>;
   duplicateProfile: (profile: ipc.SftpProfile) => void;
+  addIgnorePattern: (pattern: string) => Promise<void>;
   detectVsCodeConfig: (repoPath: string, repoId?: string | null) => Promise<ipc.SftpProfile[]>;
   importVsCodeProfiles: (profiles: ipc.SftpProfile[], repoId?: string | null) => Promise<number>;
 
@@ -583,6 +584,61 @@ export const useSftpStore = create<SftpState>((set, get) => {
         editingProfile: cloned,
         isProfileModalOpen: true,
       });
+    },
+
+    addIgnorePattern: async (pattern: string) => {
+      const cleanPattern = pattern.trim().replace(/^[\/\\]+/, "").replace(/\\/g, "/");
+      if (!cleanPattern) return;
+
+      let { activeProfileId, profiles } = get();
+      if (!activeProfileId || profiles.length === 0) {
+        const currentRepo = useRepoStore.getState().activeRepoId;
+        if (currentRepo) {
+          await get().loadProfiles(currentRepo);
+          activeProfileId = get().activeProfileId;
+          profiles = get().profiles;
+        }
+      }
+
+      if (!activeProfileId) {
+        notify.warning("No active SFTP profile selected to add ignore pattern.");
+        return;
+      }
+
+      const profile = profiles.find((p) => p.id === activeProfileId);
+      if (!profile) return;
+
+      const existing = (profile.ignore_patterns || "")
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+      if (existing.includes(cleanPattern)) {
+        notify.info(`"${cleanPattern}" is already in SFTP ignore patterns.`);
+        return;
+      }
+
+      const newPatterns = [...existing, cleanPattern].join(",");
+      const updatedProfile: ipc.SftpProfile = {
+        ...profile,
+        ignore_patterns: newPatterns,
+        updated_at: new Date().toISOString(),
+      };
+
+      try {
+        await ipc.sftp.upsertProfile(updatedProfile);
+        const updatedProfiles = profiles.map((p) => (p.id === profile.id ? updatedProfile : p));
+        set({
+          profiles: updatedProfiles,
+          compareResults: get().compareResults.filter((item) => {
+            const path = item.relative_path.replace(/\\/g, "/").replace(/^[\/\\]+/, "");
+            return path !== cleanPattern && !path.startsWith(`${cleanPattern}/`);
+          }),
+        });
+        notify.success(`Added "${cleanPattern}" to SFTP ignore patterns.`);
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
     },
 
     detectVsCodeConfig: async (repoPath, repoId) => {

@@ -355,15 +355,11 @@ pub fn scan_project_tree(
 
     let walker = ignore::WalkBuilder::new(root)
         .hidden(false)
-        .ignore(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
+        .ignore(false)
+        .git_ignore(false)
+        .git_global(false)
+        .git_exclude(false)
         .threads(num_threads)
-        // .filter_entry(|entry| {
-        //     let name = entry.file_name();
-        //     name != ".git" && name != ".hg" && name != ".svn"
-        // })
         .build_parallel();
 
     walker.run(|| {
@@ -419,7 +415,7 @@ pub fn scan_project_tree(
 /// - `root_path`: absolute path to the repository root.
 /// - `relative_path`: relative path inside the repository (empty string or None for root).
 ///
-/// Respects `.gitignore` and skips `.git`.
+/// Lists all files and subdirectories without filtering anything.
 pub fn read_project_directory(
     root_path: impl AsRef<std::path::Path>,
     relative_path: Option<&str>,
@@ -443,27 +439,32 @@ pub fn read_project_directory(
         return Ok(Vec::new());
     }
 
-    let mut walker = ignore::WalkBuilder::new(&target_dir);
-    walker
-        .max_depth(Some(1))
-        .hidden(false)
-        .ignore(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        // .filter_entry(|entry| {
-        //     let name = entry.file_name();
-        //     name != ".git" && name != ".hg" && name != ".svn"
-        // })
-        ;
+    let read_dir = match std::fs::read_dir(&target_dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            eprintln!(
+                "[Rust:read_project_directory] Failed to read dir {:?}: {:?}",
+                target_dir, e
+            );
+            return Ok(Vec::new());
+        }
+    };
 
     let mut entries = Vec::with_capacity(64);
-    for entry in walker.build().flatten() {
-        if entry.path() == target_dir {
-            continue;
-        }
-        if let Some(ft) = entry.file_type() {
-            let is_dir = ft.is_dir();
+    for entry_res in read_dir {
+        if let Ok(entry) = entry_res {
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+
+            let is_dir = file_type.is_dir();
+            let size = if !is_dir {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            } else {
+                0
+            };
+
             if let Ok(rel) = entry.path().strip_prefix(root) {
                 let rel_str = rel.to_string_lossy();
                 if !rel_str.is_empty() {
@@ -475,7 +476,7 @@ pub fn read_project_directory(
                     entries.push(ProjectFileEntry {
                         path,
                         is_dir,
-                        size: 0,
+                        size,
                     });
                 }
             }

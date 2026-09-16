@@ -21,6 +21,7 @@ import {
   Pencil,
   MoreVertical,
   Loader2,
+  FileX,
 } from "lucide-react";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { confirmAction } from "@/lib/confirm";
@@ -70,6 +71,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     isScanning,
     isTransferring,
     downloadSingle,
+    addIgnorePattern,
     remoteDirCacheByProfile,
     remoteExpandedByProfile,
     remoteFolderLimitsByProfile,
@@ -334,18 +336,62 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     }
   };
 
+  const getRelativePath = (remotePath: string) => {
+    const cleanRoot = rootRemotePath.replace(/\/+$/, "");
+    let relativePath = remotePath;
+    if (relativePath.startsWith(cleanRoot)) {
+      relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
+    }
+    return relativePath || remotePath;
+  };
+
   // Download single file or folder to local workspace
   const handleDownloadItem = async (item: SftpRemoteItem) => {
     if (!localBase) return;
-    // Calculate relative path from remote root
-    const cleanRoot = rootRemotePath.replace(/\/+$/, "");
-    let relativePath = item.path;
-    if (relativePath.startsWith(cleanRoot)) {
-      relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
-    } else {
-      relativePath = item.name;
-    }
+    const relativePath = getRelativePath(item.path);
     await downloadSingle(localBase, relativePath);
+  };
+
+  const handleAddToSftpIgnore = async (remotePath: string) => {
+    const rel = getRelativePath(remotePath);
+    if (!rel) return;
+    await addIgnorePattern(rel);
+  };
+
+  const handleAddToGitignore = async (remotePath: string) => {
+    if (!localBase) return;
+    const rel = getRelativePath(remotePath);
+    if (!rel) return;
+    try {
+      await ipc.repos.ignorePath(localBase, rel);
+      notify.success(t("actions.addedToGitignore", "Added to .gitignore: {{path}}", { path: rel }));
+    } catch (e: any) {
+      notify.error(e?.message || t("actions.failedToAddToGitignore", "Failed to add to .gitignore"));
+    }
+  };
+
+  const handleBatchAddToSftpIgnore = async () => {
+    for (const path of selectedRemotePaths) {
+      const rel = getRelativePath(path);
+      if (rel) {
+        await addIgnorePattern(rel);
+      }
+    }
+  };
+
+  const handleBatchAddToGitignore = async () => {
+    if (!localBase) return;
+    for (const path of selectedRemotePaths) {
+      const rel = getRelativePath(path);
+      if (rel) {
+        try {
+          await ipc.repos.ignorePath(localBase, rel);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    }
+    notify.success(t("actions.addedToGitignore", "Added {{count}} items to .gitignore", { count: selectedRemotePaths.size }));
   };
 
   // Delete remote file or folder
@@ -1174,6 +1220,34 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               <div className="my-1 border-t border-border/40" />
 
+              {/* Add to SFTP Ignore (batch) */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleBatchAddToSftpIgnore();
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <FolderMinus className="size-3.5 text-amber-500" />
+                <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")} ({selectedRemotePaths.size})</span>
+              </button>
+
+              {/* Add to .gitignore (batch) */}
+              {localBase && (
+                <button
+                  onClick={() => {
+                    setContextMenu(null);
+                    void handleBatchAddToGitignore();
+                  }}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                >
+                  <FileX className="size-3.5 text-muted-foreground" />
+                  <span>{t("actions.addToGitignore", "Add to .gitignore")} ({selectedRemotePaths.size})</span>
+                </button>
+              )}
+
+              <div className="my-1 border-t border-border/40" />
+
               {/* Batch Delete */}
               <button
                 onClick={() => {
@@ -1288,6 +1362,34 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
               </button>
 
               <div className="my-1 border-t border-border/40" />
+
+              {/* Add to SFTP Ignore */}
+              <button
+                onClick={() => {
+                  const item = contextMenu.item;
+                  setContextMenu(null);
+                  void handleAddToSftpIgnore(item.path);
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <FolderMinus className="size-3.5 text-amber-500" />
+                <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")}</span>
+              </button>
+
+              {/* Add to .gitignore */}
+              {localBase && (
+                <button
+                  onClick={() => {
+                    const item = contextMenu.item;
+                    setContextMenu(null);
+                    void handleAddToGitignore(item.path);
+                  }}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                >
+                  <FileX className="size-3.5 text-muted-foreground" />
+                  <span>{t("actions.addToGitignore", "Add to .gitignore")}</span>
+                </button>
+              )}
 
               {/* Delete */}
               <button

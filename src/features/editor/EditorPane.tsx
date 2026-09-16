@@ -558,19 +558,52 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                 : (currentTab?.draftContent ?? currentTab?.originalContent ?? "");
 
             if (res.content !== currentText) {
+              if (!currentTab?.isDirty) {
+                // Tab has no unsaved changes in editor -> auto reload silently & cleanly
+                if (debounceTimerRef.current) {
+                  clearTimeout(debounceTimerRef.current);
+                  debounceTimerRef.current = null;
+                }
+                isSettingModelRef.current = true;
+                try {
+                  useEditorStore.getState().reloadTabWithContent(curPath, res.content);
+                } finally {
+                  isSettingModelRef.current = false;
+                }
+                return;
+              }
+
+              // Tab has unsaved dirty changes -> ask before overwriting
               if (promptingPathsRef.current.has(curPath)) return;
               promptingPathsRef.current.add(curPath);
               try {
                 const confirmed = await confirmAction({
-                  title: "Tệp đã thay đổi trên đĩa",
-                  description: `Tệp '${currentTab?.title || curPath}' đã bị thay đổi từ bên ngoài hoặc qua thao tác truyền tải. Bạn có muốn nạp lại nội dung mới nhất vào Tab đang mở không?`,
-                  confirmText: "Nạp lại nội dung",
-                  cancelText: "Giữ nguyên",
+                  title: t("editor.fileChangedOnDiskTitle", "File Changed on Disk"),
+                  description: t(
+                    "editor.fileChangedOnDiskDesc",
+                    "File '{{name}}' was modified externally or via a transfer operation. Do you want to reload the latest content into the open tab?",
+                    { name: currentTab?.title || curPath },
+                  ),
+                  confirmText: t("editor.reloadContent", "Reload Content"),
+                  cancelText: t("editor.keepCurrent", "Keep Current"),
                   variant: "default",
                 });
                 if (confirmed) {
-                  useEditorStore.getState().reloadTabWithContent(curPath, res.content);
-                  notify.success(`Đã nạp lại nội dung mới cho ${currentTab?.title || curPath}`);
+                  if (debounceTimerRef.current) {
+                    clearTimeout(debounceTimerRef.current);
+                    debounceTimerRef.current = null;
+                  }
+                  isSettingModelRef.current = true;
+                  try {
+                    useEditorStore.getState().reloadTabWithContent(curPath, res.content);
+                  } finally {
+                    isSettingModelRef.current = false;
+                  }
+                  notify.success(
+                    t("editor.reloadedContentSuccess", "Reloaded latest content for {{name}}", {
+                      name: currentTab?.title || curPath,
+                    }),
+                  );
                 }
               } finally {
                 promptingPathsRef.current.delete(curPath);
@@ -587,6 +620,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     repoPath,
     refreshKey,
     setTabContent,
+    t,
   ]);
 
   // Prompt reload for remote tabs ONLY when activating that remote tab
@@ -615,23 +649,40 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         promptingPathsRef.current.add(activeTabPath);
         try {
           const confirmed = await confirmAction({
-            title: "Tệp trên máy chủ đã thay đổi",
-            description: `Tệp '${currentTab.title}' trên máy chủ SFTP đã được cập nhật từ máy cục bộ qua thao tác tải lên. Bạn có muốn nạp lại nội dung mới nhất vào Tab đang mở không?`,
-            confirmText: "Nạp lại nội dung",
-            cancelText: "Giữ nguyên",
+            title: t("editor.fileChangedOnServerTitle", "File Changed on Server"),
+            description: t(
+              "editor.fileChangedOnServerDesc",
+              "File '{{name}}' on the SFTP server was updated from local via an upload operation. Do you want to reload the latest content into the open tab?",
+              { name: currentTab.title },
+            ),
+            confirmText: t("editor.reloadContent", "Reload Content"),
+            cancelText: t("editor.keepCurrent", "Keep Current"),
             variant: "default",
           });
 
           if (confirmed) {
-            useEditorStore.getState().reloadTabWithContent(activeTabPath, pendingContent);
-            notify.success(`Đã nạp lại nội dung mới cho ${currentTab.title}`);
+            if (debounceTimerRef.current) {
+              clearTimeout(debounceTimerRef.current);
+              debounceTimerRef.current = null;
+            }
+            isSettingModelRef.current = true;
+            try {
+              useEditorStore.getState().reloadTabWithContent(activeTabPath, pendingContent);
+            } finally {
+              isSettingModelRef.current = false;
+            }
+            notify.success(
+              t("editor.reloadedContentSuccess", "Reloaded latest content for {{name}}", {
+                name: currentTab.title,
+              }),
+            );
           }
         } finally {
           promptingPathsRef.current.delete(activeTabPath);
         }
       }
     })();
-  }, [isSftp, activeTabPath, pendingRemoteUpdates, openTabs, setPendingRemoteTabUpdate]);
+  }, [isSftp, activeTabPath, pendingRemoteUpdates, openTabs, setPendingRemoteTabUpdate, t]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
@@ -793,15 +844,28 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           const curPath = activeTabPathRef.current;
           if (!curPath) return;
 
-          markDirtyRef.current?.(curPath, true);
+          const cleanPath = curPath.replace(/\\/g, "/");
+          const state = useEditorStore.getState();
+          const currentTab = (isSftp ? state.remoteOpenTabs : state.openTabs).find(
+            (t) => t.path.replace(/\\/g, "/") === cleanPath,
+          );
+          const currentModel = editor.getModel();
+          const currentVal = currentModel && !currentModel.isDisposed() ? currentModel.getValue() : undefined;
+
+          if (currentVal !== undefined && currentTab) {
+            const isDirty = currentVal !== (currentTab.originalContent ?? "");
+            markDirtyRef.current?.(curPath, isDirty);
+          } else {
+            markDirtyRef.current?.(curPath, true);
+          }
 
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
           }
           debounceTimerRef.current = setTimeout(() => {
-            const currentModel = editor.getModel();
-            if (currentModel && !currentModel.isDisposed()) {
-              updateDraftRef.current?.(curPath, currentModel.getValue());
+            const model = editor.getModel();
+            if (model && !model.isDisposed()) {
+              updateDraftRef.current?.(curPath, model.getValue());
             }
           }, 250);
         });

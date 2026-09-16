@@ -43,6 +43,7 @@ import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
+import { useEditorStore } from "@/features/editor/store";
 
 function compressPaths(paths: string[]): string[] {
   if (paths.length <= 1) return paths;
@@ -652,6 +653,25 @@ export function ChangesPane({
               count: paths.length,
             }),
       );
+
+      // Immediately reload open tabs for discarded paths so originalContent and draftContent are cleanly reset to HEAD
+      const editorStore = useEditorStore.getState();
+      const openTabs = editorStore.openTabs;
+      for (const p of paths) {
+        const cleanP = p.replace(/\\/g, "/");
+        const matchingTab = openTabs.find(
+          (tab) => tab.path.replace(/\\/g, "/") === cleanP,
+        );
+        if (matchingTab) {
+          try {
+            const res = await ipc.repos.readFileContent(repo.path, p);
+            editorStore.reloadTabWithContent(matchingTab.path, res.content);
+          } catch {
+            editorStore.closeTab(matchingTab.path);
+          }
+        }
+      }
+
       onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -685,6 +705,20 @@ export function ChangesPane({
               count: paths.length,
             }),
       );
+
+      // Close open tabs for deleted paths
+      const editorStore = useEditorStore.getState();
+      const openTabs = editorStore.openTabs;
+      for (const p of paths) {
+        const cleanP = p.replace(/\\/g, "/");
+        const matchingTab = openTabs.find(
+          (tab) => tab.path.replace(/\\/g, "/") === cleanP,
+        );
+        if (matchingTab) {
+          editorStore.closeTab(matchingTab.path);
+        }
+      }
+
       if (selectedFile && paths.includes(selectedFile)) {
         setSelectedFile(null);
       }
