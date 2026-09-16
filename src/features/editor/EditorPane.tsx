@@ -11,6 +11,8 @@ import {
   Minus,
   Plus,
   Sparkles,
+  UploadCloud,
+  DownloadCloud,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { monaco } from "@/lib/monaco";
@@ -172,6 +174,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   const pendingRemoteUpdates = useSftpStore((s) => s.pendingRemoteTabUpdates);
   const setPendingRemoteTabUpdate = useSftpStore((s) => s.setPendingRemoteTabUpdate);
+  const uploadSingle = useSftpStore((s) => s.uploadSingle);
+  const downloadSingle = useSftpStore((s) => s.downloadSingle);
+  const isTransferring = useSftpStore((s) => s.isTransferring);
+  const activeTransfer = useSftpStore((s) => s.activeTransfer);
 
   const {
     setActiveTab,
@@ -280,7 +286,175 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     } finally {
       setSaving(false);
     }
-  }, [openTabs, activeTabPath, repoPath, saving, markSaved, onFileSaved, t]);
+  }, [repoPath, saving, markSaved, onFileSaved, t]);
+
+  const handleUploadActiveFile = useCallback(async () => {
+    if (!activeTab) return;
+    const curPath = activeTab.path;
+    const isRemote =
+      isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
+
+    if (isRemote) {
+      if (activeTab.isDirty) {
+        await handleSave();
+        return;
+      }
+      // If activeTab is not dirty and repoPath is available, upload corresponding local file to remote
+      const { activeProfileId, profiles } = useSftpStore.getState();
+      if (repoPath && activeProfileId) {
+        try {
+          const profile = profiles.find((p) => p.id === activeProfileId);
+          const cleanRoot = (profile?.remote_path || "").replace(/\/+$/, "");
+          let relativePath = curPath;
+          if (cleanRoot && relativePath.startsWith(cleanRoot)) {
+            relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
+          } else {
+            relativePath = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+          }
+          await uploadSingle(repoPath, relativePath);
+          // Reload remote tab content from SFTP server
+          const res = await ipc.sftp.readRemoteFile(activeProfileId, curPath);
+          setTabContent(
+            curPath,
+            res.content,
+            res.is_binary,
+            isImagePath(curPath),
+            undefined,
+            res.size,
+          );
+          markSaved(curPath, res.content);
+          if (editorRef.current) {
+            const model = editorRef.current.getModel();
+            if (model && model.getValue() !== res.content) {
+              model.setValue(res.content);
+            }
+          }
+          return;
+        } catch (e) {
+          notify.error(notify.humanize(notify.fromError(e)));
+          return;
+        }
+      }
+
+      notify.info(
+        t("editor.remoteFileAlreadySynced", "Remote file is already synced with server"),
+      );
+      return;
+    }
+
+    if (!repoPath) return;
+    if (activeTab.isDirty) {
+      await handleSave();
+    }
+    try {
+      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      await uploadSingle(repoPath, cleanRel);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  }, [repoPath, isSftp, activeTab, handleSave, uploadSingle, markSaved, setTabContent, t]);
+
+  const handleDownloadActiveFile = useCallback(async () => {
+    if (!activeTab) return;
+    const curPath = activeTab.path;
+    const isRemote =
+      isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
+
+    if (isRemote) {
+      const { activeProfileId, profiles } = useSftpStore.getState();
+      if (!activeProfileId) {
+        notify.error(t("sftp.noActiveProfile", "No active SFTP connection"));
+        return;
+      }
+
+      if (activeTab.isDirty) {
+        const ok = await confirmAction({
+          title: t("editor.reloadFromServer", "Reload from SFTP server"),
+          description: t(
+            "editor.reloadConfirmDesc",
+            "File currently has unsaved changes. Reloading from server will discard local edits. Continue?",
+          ),
+          confirmText: t("common.reload", "Reload"),
+          variant: "danger",
+        });
+        if (!ok) return;
+      }
+
+      try {
+        if (repoPath) {
+          const profile = profiles.find((p) => p.id === activeProfileId);
+          const cleanRoot = (profile?.remote_path || "").replace(/\/+$/, "");
+          let relativePath = curPath;
+          if (cleanRoot && relativePath.startsWith(cleanRoot)) {
+            relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
+          } else {
+            relativePath = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+          }
+          await downloadSingle(repoPath, relativePath);
+        }
+
+        const res = await ipc.sftp.readRemoteFile(activeProfileId, curPath);
+        setTabContent(
+          curPath,
+          res.content,
+          res.is_binary,
+          isImagePath(curPath),
+          undefined,
+          res.size,
+        );
+        markSaved(curPath, res.content);
+        if (editorRef.current) {
+          const model = editorRef.current.getModel();
+          if (model && model.getValue() !== res.content) {
+            model.setValue(res.content);
+          }
+        }
+      } catch (e) {
+        notify.error(notify.humanize(notify.fromError(e)));
+      }
+      return;
+    }
+
+    if (!repoPath) return;
+    if (activeTab.isDirty) {
+      const ok = await confirmAction({
+        title: t("editor.downloadFromSftp", "Download active file from SFTP server"),
+        description: t(
+          "editor.downloadConfirmDesc",
+          "File currently has unsaved changes. Downloading from server will overwrite local content. Continue?",
+        ),
+        confirmText: t("common.overwrite", "Overwrite"),
+        variant: "danger",
+      });
+      if (!ok) return;
+    }
+    try {
+      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      await downloadSingle(repoPath, cleanRel);
+      // Reload disk content into Monaco editor
+      const res = await ipc.repos.readFileContent(repoPath, cleanRel);
+      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const modelKey = `${cleanRepo}:::${cleanRel}`;
+      lastKnownDiskContentRef.current.set(modelKey, res.content);
+      setTabContent(
+        curPath,
+        res.content,
+        res.is_binary,
+        isImagePath(curPath),
+        res.data_url ?? undefined,
+        res.size,
+      );
+      markSaved(curPath, res.content);
+      if (editorRef.current) {
+        const model = editorRef.current.getModel();
+        if (model && model.getValue() !== res.content) {
+          model.setValue(res.content);
+        }
+      }
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  }, [repoPath, isSftp, activeTab, downloadSingle, markSaved, setTabContent, t]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S at window level
   useEffect(() => {
@@ -840,7 +1014,41 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
               title={t("editor.formatDocument", "Format Document (Shift+Alt+F)")}
               aria-label="Format Document"
             >
-              <Sparkles className="size-3.5 text-amber-500/90" />
+              <Sparkles className="size-3.5" />
+            </button>
+
+            {/* Upload to SFTP */}
+            <button
+              onClick={() => void handleUploadActiveFile()}
+              disabled={isTransferring}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors disabled:opacity-40"
+              title={t("editor.uploadToSftp", "Upload active file to SFTP server")}
+              aria-label="Upload to SFTP"
+            >
+              {isTransferring &&
+              activeTransfer?.direction === "upload" &&
+              activeTransfer?.file === activeTab.path.replace(/\\/g, "/").replace(/^\/+/, "") ? (
+                <Loader2 className="size-3.5 animate-spin text-primary" />
+              ) : (
+                <UploadCloud className="size-3.5" />
+              )}
+            </button>
+
+            {/* Download from SFTP */}
+            <button
+              onClick={() => void handleDownloadActiveFile()}
+              disabled={isTransferring}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors disabled:opacity-40"
+              title={t("editor.downloadFromSftp", "Download active file from SFTP server")}
+              aria-label="Download from SFTP"
+            >
+              {isTransferring &&
+              activeTransfer?.direction === "download" &&
+              activeTransfer?.file === activeTab.path.replace(/\\/g, "/").replace(/^\/+/, "") ? (
+                <Loader2 className="size-3.5 animate-spin text-primary" />
+              ) : (
+                <DownloadCloud className="size-3.5" />
+              )}
             </button>
 
             {/* Word Wrap Toggle */}
