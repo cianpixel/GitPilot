@@ -170,9 +170,83 @@ export function ReleaseDialog({
     if (!repoPath || aiBusy) return;
     setAiBusy(true);
     try {
-      const log = await ipc.repos.commitLog(repoPath, 30, null);
-      const summaries = log.commits.map((c) => `- ${c.summary}`).join("\n");
-      const generatedNotes = `## Release ${effectiveTag}\n\n### 🚀 Changes & Features\n${summaries || "- Initial release updates"}`;
+      // 1. Fetch recent commit history (up to 100 commits to cover the gap between releases)
+      const log = await ipc.repos.commitLog(repoPath, 100, null);
+      const prevTag = allTags.find((t) => t.name === latestTag);
+      const prevOid = prevTag?.targetOid;
+
+      // 2. Filter only commits created since the previous release tag
+      const commitsSinceLastTag: ipc.CommitInfo[] = [];
+      for (const c of log.commits) {
+        // Stop if we reach the previous release tag's commit or its release commit
+        if (
+          (prevOid && (c.id === prevOid || c.short_id === prevOid)) ||
+          (latestTag && c.summary.toLowerCase().includes(`release ${latestTag.toLowerCase()}`))
+        ) {
+          break;
+        }
+        // Exclude internal release tag bump commits
+        if (/^chore:\s*release\s+v/i.test(c.summary)) {
+          continue;
+        }
+        commitsSinceLastTag.push(c);
+      }
+
+      // If no new commits found, fallback to the latest commits
+      const targetCommits =
+        commitsSinceLastTag.length > 0 ? commitsSinceLastTag : log.commits.slice(0, 10);
+
+      // 3. Categorize into structured Conventional Commits groups
+      const features: string[] = [];
+      const fixes: string[] = [];
+      const perf: string[] = [];
+      const refactoring: string[] = [];
+      const maintenance: string[] = [];
+      const others: string[] = [];
+
+      for (const c of targetCommits) {
+        const text = c.summary.trim();
+        if (/^(feat|feature)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("✨")) {
+          features.push(text);
+        } else if (/^(fix|bugfix|patch)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("🐛")) {
+          fixes.push(text);
+        } else if (/^(perf|performance)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("⚡")) {
+          perf.push(text);
+        } else if (/^(refactor|style|cleanup)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("♻️")) {
+          refactoring.push(text);
+        } else if (/^(docs|ci|test|build|chore)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("📦")) {
+          maintenance.push(text);
+        } else {
+          others.push(text);
+        }
+      }
+
+      const sections: string[] = [];
+      if (features.length > 0) {
+        sections.push(`### ✨ New Features\n` + features.map((f) => `- ${f}`).join("\n"));
+      }
+      if (fixes.length > 0) {
+        sections.push(`### 🐛 Bug Fixes\n` + fixes.map((f) => `- ${f}`).join("\n"));
+      }
+      if (perf.length > 0) {
+        sections.push(`### ⚡ Performance Improvements\n` + perf.map((p) => `- ${p}`).join("\n"));
+      }
+      if (refactoring.length > 0) {
+        sections.push(`### ♻️ Code Refactoring & Improvements\n` + refactoring.map((r) => `- ${r}`).join("\n"));
+      }
+      if (maintenance.length > 0) {
+        sections.push(`### 📦 Maintenance & Build\n` + maintenance.map((m) => `- ${m}`).join("\n"));
+      }
+      if (others.length > 0) {
+        sections.push(`### 🚀 Other Changes\n` + others.map((o) => `- ${o}`).join("\n"));
+      }
+
+      const generatedNotes = `## Release ${effectiveTag}\n\n${
+        sections.length > 0
+          ? sections.join("\n\n")
+          : "### 🚀 Changes\n- General improvements and bug fixes."
+      }`;
+
       setMessage(generatedNotes);
       notify.success(t("release.aiSuccess", "Generated release notes with AI"));
     } catch {
