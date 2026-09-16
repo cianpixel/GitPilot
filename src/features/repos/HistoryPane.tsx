@@ -33,6 +33,7 @@ import { formatRelativeTime, cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/toast";
 import { AnimatePresence } from "framer-motion";
+import { useSettingsStore } from "@/app/settings";
 import { computeCommitGraph } from "./gitGraph";
 import { GitGraphCell } from "./GitGraphCell";
 
@@ -85,7 +86,8 @@ export function HistoryPane({
   const [log, setLog] = useState<ipc.CommitInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState("");
-  const [allRefs, setAllRefs] = useState(false);
+  const allRefs = useSettingsStore((s) => s.historyAllRefs);
+  const setAllRefs = useSettingsStore((s) => s.setHistoryAllRefs);
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
   const [detail, setDetail] = useState<ipc.CommitDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -733,19 +735,14 @@ function CommitDetailPanel({
   const { t } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
   const [showFullBody, setShowFullBody] = useState(false);
-  const [isDescriptionCollapsed, setIsDescriptionCollapsed] = useState<boolean>(() => {
-    return localStorage.getItem("gitpilot.commitDetail.descCollapsed") === "true";
-  });
+  const isDescriptionCollapsed = useSettingsStore((s) => s.historyDescCollapsed);
+  const setHistoryDescCollapsed = useSettingsStore((s) => s.setHistoryDescCollapsed);
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
   const [copiedSha, setCopiedSha] = useState(false);
   const resetMenuRef = useRef<HTMLDivElement | null>(null);
 
   const toggleDescription = () => {
-    setIsDescriptionCollapsed((prev) => {
-      const next = !prev;
-      localStorage.setItem("gitpilot.commitDetail.descCollapsed", String(next));
-      return next;
-    });
+    setHistoryDescCollapsed((prev) => !prev);
   };
 
   // Close reset menu on outside click
@@ -1514,9 +1511,8 @@ function FileGroupList({
   const [filter, setFilter] = useState("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [limitCount, setLimitCount] = useState(100);
-  const [viewMode, setViewMode] = useState<"list" | "tree">(() => {
-    return (localStorage.getItem("gitpilot.history.viewMode") as "list" | "tree") || "list";
-  });
+  const viewMode = useSettingsStore((s) => s.historyViewMode);
+  const toggleViewMode = useSettingsStore((s) => s.setHistoryViewMode);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
   const fileScrollRef = useRef<HTMLDivElement>(null);
@@ -1540,11 +1536,6 @@ function FileGroupList({
   useEffect(() => {
     setLimitCount(100);
   }, [files]);
-
-  const toggleViewMode = (mode: "list" | "tree") => {
-    localStorage.setItem("gitpilot.history.viewMode", mode);
-    setViewMode(mode);
-  };
 
   const filteredFiles = useMemo(() => {
     if (!filter.trim()) return files;

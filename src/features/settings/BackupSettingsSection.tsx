@@ -30,6 +30,7 @@ import { useGitIdentityStore } from "@/features/identities/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { useThemeStore } from "@/app/theme";
 import { useSftpStore } from "@/features/sftp/store";
+import { useSettingsStore, SftpBadgeStyle } from "@/app/settings";
 
 export function BackupSettingsSection() {
   const { t, i18n } = useTranslation();
@@ -89,29 +90,33 @@ export function BackupSettingsSection() {
 
       setExporting(true);
 
-      // Collect UI preferences from localStorage
+      // Collect UI preferences directly from stores
+      const s = useSettingsStore.getState();
       const preferences: Record<string, unknown> = {
-        theme: localStorage.getItem("gitpilot.theme") || "system",
-        lang: localStorage.getItem("gitpilot.lang") || "en",
-        changesViewMode: localStorage.getItem("gitpilot.changes.viewMode") || "list",
-        reposOrder: localStorage.getItem("gitpilot.repos.order"),
+        theme: useThemeStore.getState().mode,
+        lang: i18n.language,
+        changesViewMode: s.changesViewMode,
+        reposOrder: useRepoStore.getState().getReposOrder(),
+        sftpBadgeStyle: s.sftpBadgeStyle,
+        cloneBaseDir: s.cloneBaseDir,
         layout: {
-          sidebarWidth: localStorage.getItem("gitpilot.layout.sidebarWidth"),
-          changesWidth: localStorage.getItem("gitpilot.layout.changesWidth"),
-          historyWidth: localStorage.getItem("gitpilot.layout.historyWidth"),
-          historyPlacement: localStorage.getItem("gitpilot.history.placement"),
-          historyBottomSpan: localStorage.getItem("gitpilot.history.bottomSpan"),
-          historyHeight: localStorage.getItem("gitpilot.history.height"),
-          historyCollapsed: localStorage.getItem("gitpilot.history.collapsed"),
+          sidebarWidth: s.sidebarWidth,
+          changesWidth: s.changesWidth,
+          historyWidth: s.historyWidth,
+          historyPlacement: s.historyPlacement,
+          historyBottomSpan: s.historyBottomSpan,
+          historyHeight: s.historyHeight,
+          historyCollapsed: s.historyCollapsed,
         },
         history: {
-          allRefs: localStorage.getItem("gitpilot.history.allRefs"),
-          descCollapsed: localStorage.getItem("gitpilot.commitDetail.descCollapsed"),
+          allRefs: s.historyAllRefs,
+          descCollapsed: s.historyDescCollapsed,
+          viewMode: s.historyViewMode,
         },
         diff: {
-          sideBySide: localStorage.getItem("gitpilot.diff.sideBySide"),
-          ignoreWhitespace: localStorage.getItem("gitpilot.diff.ignoreWhitespace"),
-          wordWrap: localStorage.getItem("gitpilot.diff.wordWrap"),
+          sideBySide: s.diffSideBySide,
+          ignoreWhitespace: s.diffIgnoreWhitespace,
+          wordWrap: s.diffWordWrap,
         },
       };
 
@@ -217,68 +222,73 @@ export function BackupSettingsSection() {
           changesViewMode?: "list" | "tree";
           browseUninitialized?: string | boolean;
           reposOrder?: string;
+          sftpBadgeStyle?: SftpBadgeStyle;
+          cloneBaseDir?: string;
           layout?: {
-            sidebarWidth?: string;
-            changesWidth?: string;
-            historyWidth?: string;
+            sidebarWidth?: string | number;
+            changesWidth?: string | number;
+            historyWidth?: string | number;
             historyPlacement?: "right" | "bottom";
             historyBottomSpan?: "right_of_changes" | "full_width";
-            historyHeight?: string;
-            historyCollapsed?: string;
+            historyHeight?: string | number;
+            historyCollapsed?: string | boolean;
           };
           history?: {
-            allRefs?: string;
-            descCollapsed?: string;
+            allRefs?: string | boolean;
+            descCollapsed?: string | boolean;
+            viewMode?: "list" | "tree";
           };
           diff?: {
-            sideBySide?: string;
-            ignoreWhitespace?: string;
-            wordWrap?: string;
+            sideBySide?: string | boolean;
+            ignoreWhitespace?: string | boolean;
+            wordWrap?: string | boolean;
           };
         }
         const p = report.preferences as PreferencesShape;
-        if (p.theme) {
+
+        // 1. Theme
+        if (p.theme && p.theme !== useThemeStore.getState().mode) {
           useThemeStore.getState().set(p.theme);
         }
-        if (p.lang) {
+
+        // 2. Language
+        if (p.lang && p.lang !== i18n.language) {
           i18n.changeLanguage(p.lang);
-          localStorage.setItem("gitpilot.lang", p.lang);
         }
-        if (p.changesViewMode) {
-          localStorage.setItem("gitpilot.changes.viewMode", p.changesViewMode);
+
+        // 3. SFTP Badge Style
+        if (p.sftpBadgeStyle && p.sftpBadgeStyle !== useSettingsStore.getState().sftpBadgeStyle) {
+          useSettingsStore.getState().setSftpBadgeStyle(p.sftpBadgeStyle);
         }
+
+        // 4. Repos Order
         if (p.reposOrder) {
-          localStorage.setItem("gitpilot.repos.order", p.reposOrder);
+          useRepoStore.getState().restoreReposOrder(p.reposOrder);
         }
+
+        // 5. Changes View Mode (List vs Tree)
+        if (p.changesViewMode && p.changesViewMode !== useSettingsStore.getState().changesViewMode) {
+          useSettingsStore.getState().setChangesViewMode(p.changesViewMode);
+        }
+
+        // 6. Layout Dimensions & Placements
         if (p.layout) {
-          if (p.layout.sidebarWidth)
-            localStorage.setItem("gitpilot.layout.sidebarWidth", p.layout.sidebarWidth);
-          if (p.layout.changesWidth)
-            localStorage.setItem("gitpilot.layout.changesWidth", p.layout.changesWidth);
-          if (p.layout.historyWidth)
-            localStorage.setItem("gitpilot.layout.historyWidth", p.layout.historyWidth);
-          if (p.layout.historyPlacement)
-            localStorage.setItem("gitpilot.history.placement", p.layout.historyPlacement);
-          if (p.layout.historyBottomSpan)
-            localStorage.setItem("gitpilot.history.bottomSpan", p.layout.historyBottomSpan);
-          if (p.layout.historyHeight)
-            localStorage.setItem("gitpilot.history.height", p.layout.historyHeight);
-          if (p.layout.historyCollapsed)
-            localStorage.setItem("gitpilot.history.collapsed", p.layout.historyCollapsed);
+          useSettingsStore.getState().updateLayout(p.layout);
         }
-        if (p.history) {
-          if (p.history.allRefs)
-            localStorage.setItem("gitpilot.history.allRefs", p.history.allRefs);
-          if (p.history.descCollapsed)
-            localStorage.setItem("gitpilot.commitDetail.descCollapsed", p.history.descCollapsed);
-        }
+
+        // 7. Diff Options
         if (p.diff) {
-          if (p.diff.sideBySide)
-            localStorage.setItem("gitpilot.diff.sideBySide", p.diff.sideBySide);
-          if (p.diff.ignoreWhitespace)
-            localStorage.setItem("gitpilot.diff.ignoreWhitespace", p.diff.ignoreWhitespace);
-          if (p.diff.wordWrap)
-            localStorage.setItem("gitpilot.diff.wordWrap", p.diff.wordWrap);
+          useSettingsStore.getState().updateDiff(p.diff);
+        }
+
+        // 8. History Options
+        if (p.history) {
+          useSettingsStore.getState().updateHistory(p.history);
+        }
+
+        // 9. Clone Base Dir
+        if (p.cloneBaseDir && p.cloneBaseDir !== useSettingsStore.getState().cloneBaseDir) {
+          useSettingsStore.getState().setCloneBaseDir(p.cloneBaseDir);
         }
       }
 

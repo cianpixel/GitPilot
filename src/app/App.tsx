@@ -104,64 +104,21 @@ export default function App() {
     });
   }, []);
 
-  // Pane layout states (with localStorage persistence)
-  const [sidebarWidth, setSidebarWidth] = useState(() => {
-    const saved = localStorage.getItem("gitpilot.layout.sidebarWidth");
-    return saved ? Math.max(180, Math.min(450, Number(saved))) : 240;
-  });
-  const [changesWidth, setChangesWidth] = useState(() => {
-    const saved = localStorage.getItem("gitpilot.layout.changesWidth");
-    return saved ? Math.max(220, Math.min(550, Number(saved))) : 300;
-  });
-  const [historyWidth, setHistoryWidth] = useState(() => {
-    const saved = localStorage.getItem("gitpilot.layout.historyWidth");
-    return saved ? Math.max(240, Math.min(600, Number(saved))) : 340;
-  });
-  const [historyPlacement, setHistoryPlacement] = useState<"right" | "bottom">(() => {
-    const saved = localStorage.getItem("gitpilot.history.placement");
-    return saved === "right" || saved === "bottom" ? saved : "bottom";
-  });
-  const [historyBottomSpan, setHistoryBottomSpan] = useState<"right_of_changes" | "full_width">(() => {
-    const saved = localStorage.getItem("gitpilot.history.bottomSpan");
-    return saved === "full_width" ? "full_width" : "right_of_changes";
-  });
-  const [historyHeight, setHistoryHeight] = useState(() => {
-    const saved = localStorage.getItem("gitpilot.history.height");
-    return saved ? Math.max(140, Math.min(650, Number(saved))) : 260;
-  });
-  const [historyCollapsed, setHistoryCollapsed] = useState(() => {
-    return localStorage.getItem("gitpilot.history.collapsed") === "true";
-  });
-
-  useEffect(() => {
-    localStorage.setItem("gitpilot.layout.sidebarWidth", String(sidebarWidth));
-  }, [sidebarWidth]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.layout.changesWidth", String(changesWidth));
-  }, [changesWidth]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.layout.historyWidth", String(historyWidth));
-  }, [historyWidth]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.history.placement", historyPlacement);
-  }, [historyPlacement]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.history.bottomSpan", historyBottomSpan);
-  }, [historyBottomSpan]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.history.height", String(historyHeight));
-  }, [historyHeight]);
-  useEffect(() => {
-    localStorage.setItem("gitpilot.history.collapsed", String(historyCollapsed));
-  }, [historyCollapsed]);
-
-  const toggleHistoryPlacement = () => {
-    setHistoryPlacement((p) => (p === "bottom" ? "right" : "bottom"));
-  };
-
-  const toggleBottomSpan = () => {
-    setHistoryBottomSpan((s) => (s === "right_of_changes" ? "full_width" : "right_of_changes"));
-  };
+  // Pane layout states from centralized reactive settings store
+  const sidebarWidth = useSettingsStore((s) => s.sidebarWidth);
+  const setSidebarWidth = useSettingsStore((s) => s.setSidebarWidth);
+  const changesWidth = useSettingsStore((s) => s.changesWidth);
+  const setChangesWidth = useSettingsStore((s) => s.setChangesWidth);
+  const historyWidth = useSettingsStore((s) => s.historyWidth);
+  const setHistoryWidth = useSettingsStore((s) => s.setHistoryWidth);
+  const historyPlacement = useSettingsStore((s) => s.historyPlacement);
+  const historyBottomSpan = useSettingsStore((s) => s.historyBottomSpan);
+  const historyHeight = useSettingsStore((s) => s.historyHeight);
+  const setHistoryHeight = useSettingsStore((s) => s.setHistoryHeight);
+  const historyCollapsed = useSettingsStore((s) => s.historyCollapsed);
+  const setHistoryCollapsed = useSettingsStore((s) => s.setHistoryCollapsed);
+  const toggleHistoryPlacement = useSettingsStore((s) => s.toggleHistoryPlacement);
+  const toggleBottomSpan = useSettingsStore((s) => s.toggleBottomSpan);
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -484,11 +441,7 @@ export default function App() {
           </button>
           <select
             value={i18n.language.startsWith("vi") ? "vi" : "en"}
-            onChange={(e) => {
-              const lng = e.target.value;
-              i18n.changeLanguage(lng);
-              localStorage.setItem("gitpilot.lang", lng);
-            }}
+            onChange={(e) => i18n.changeLanguage(e.target.value)}
             aria-label={t("settings.language", "Language")}
             className="rounded-md border bg-background px-1.5 py-1 text-xs hover:bg-accent"
           >

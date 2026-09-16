@@ -29,6 +29,7 @@ import { cn, formatBytes } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useThemeStore } from "@/app/theme";
+import { useSettingsStore } from "@/app/settings";
 
 export function getLanguageFromPath(path: string): string {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
@@ -151,37 +152,24 @@ export function DiffPane({
   const [loadingDiffList, setLoadingDiffList] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
 
-  // View preferences persisted in localStorage
-  const [isSideBySide, setIsSideBySide] = useState<boolean>(() => {
-    const stored = localStorage.getItem("gitpilot.diff.sideBySide");
-    return stored !== null ? stored === "true" : true;
-  });
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState<boolean>(() => {
-    return localStorage.getItem("gitpilot.diff.ignoreWhitespace") === "true";
-  });
-  const [wordWrap, setWordWrap] = useState<boolean>(() => {
-    return localStorage.getItem("gitpilot.diff.wordWrap") === "true";
-  });
+  // View preferences from centralized reactive settings store
+  const isSideBySide = useSettingsStore((s) => s.diffSideBySide);
+  const setIsSideBySide = useSettingsStore((s) => s.setDiffSideBySide);
+  const ignoreWhitespace = useSettingsStore((s) => s.diffIgnoreWhitespace);
+  const setIgnoreWhitespace = useSettingsStore((s) => s.setDiffIgnoreWhitespace);
+  const wordWrap = useSettingsStore((s) => s.diffWordWrap);
+  const setWordWrap = useSettingsStore((s) => s.setDiffWordWrap);
 
   const toggleSideBySide = (val: boolean) => {
     setIsSideBySide(val);
-    localStorage.setItem("gitpilot.diff.sideBySide", String(val));
   };
 
   const toggleIgnoreWhitespace = () => {
-    setIgnoreWhitespace((v) => {
-      const next = !v;
-      localStorage.setItem("gitpilot.diff.ignoreWhitespace", String(next));
-      return next;
-    });
+    setIgnoreWhitespace(!ignoreWhitespace);
   };
 
   const toggleWordWrap = () => {
-    setWordWrap((v) => {
-      const next = !v;
-      localStorage.setItem("gitpilot.diff.wordWrap", String(next));
-      return next;
-    });
+    setWordWrap(!wordWrap);
   };
 
   // Fetch diff list

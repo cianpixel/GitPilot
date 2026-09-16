@@ -22,6 +22,7 @@ import { useThemeStore } from "@/app/theme";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityManagerDialog } from "@/features/identities/GitIdentityManagerDialog";
 import { BackupSettingsSection } from "@/features/settings/BackupSettingsSection";
+import { useSettingsStore, SftpBadgeStyle } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
@@ -158,6 +159,8 @@ function freshProviderState(p: ProviderConfig): ProviderFormState {
 export function SettingsDialog({ open, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
+  const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
 
   // AI State
   const [provider, setProvider] = useState<string>("");
@@ -648,10 +651,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 <button
                                   key={lang.code}
                                   type="button"
-                                  onClick={() => {
-                                    i18n.changeLanguage(lang.code);
-                                    localStorage.setItem("gitpilot.lang", lang.code);
-                                  }}
+                                  onClick={() => i18n.changeLanguage(lang.code)}
                                   className={cn(
                                     "relative flex items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
                                     isSelected
@@ -673,6 +673,76 @@ export function SettingsDialog({ open, onClose }: Props) {
                                       <Check className="size-3 stroke-3" />
                                     </div>
                                   )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* SFTP Status Badge Style Section */}
+                        <div className="space-y-3 pt-4 border-t border-border/70">
+                          <div>
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                              {t("sftp.badgeStyle", "Kiểu nhãn trạng thái SFTP")}
+                            </h4>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {t(
+                                "sftp.badgeStyleHint",
+                                "Tùy chỉnh độ dài nhãn trạng thái tệp trong bảng so sánh SFTP"
+                              )}
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-3">
+                            {[
+                              {
+                                id: "full" as SftpBadgeStyle,
+                                label: t("sftp.badgeStyleFull", "Đầy đủ (Full)"),
+                                sample: "⚠️ Modified  ⊕ Local Only",
+                                desc: "Hiển thị đầy đủ icon và tên trạng thái",
+                              },
+                              {
+                                id: "compact" as SftpBadgeStyle,
+                                label: t("sftp.badgeStyleCompact", "Rút gọn (Compact)"),
+                                sample: "⚠️ Mod  ⊕ Local",
+                                desc: "Tiết kiệm diện tích với tên viết tắt ngắn",
+                              },
+                              {
+                                id: "icon_only" as SftpBadgeStyle,
+                                label: t("sftp.badgeStyleIconOnly", "Chỉ biểu tượng (Icon only)"),
+                                sample: "⚠️  ⊕  ☁  ✓",
+                                desc: "Siêu gọn gàng, hiển thị tối đa tên file",
+                              },
+                            ].map((styleItem) => {
+                              const isSelected = sftpBadgeStyle === styleItem.id;
+                              return (
+                                <button
+                                  key={styleItem.id}
+                                  type="button"
+                                  onClick={() => setSftpBadgeStyle(styleItem.id)}
+                                  className={cn(
+                                    "relative flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                                    isSelected
+                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20 shadow-xs"
+                                      : "border-border bg-card/40 hover:bg-accent/40 hover:border-border/80"
+                                  )}
+                                >
+                                  {isSelected && (
+                                    <div className="absolute right-3 top-3 flex size-4.5 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                      <Check className="size-3 stroke-3" />
+                                    </div>
+                                  )}
+                                  <div className="font-mono text-xs px-2 py-0.5 rounded bg-muted/80 text-foreground font-semibold">
+                                    {styleItem.sample}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-foreground">
+                                      {styleItem.label}
+                                    </div>
+                                    <div className="text-[10px] text-muted-foreground line-clamp-2 mt-0.5">
+                                      {styleItem.desc}
+                                    </div>
+                                  </div>
                                 </button>
                               );
                             })}

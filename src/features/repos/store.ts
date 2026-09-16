@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
+import { STORAGE_KEYS } from "@/lib/storageKeys";
 
 interface RepoState {
   repos: ipc.RepoRecord[];
@@ -13,6 +14,8 @@ interface RepoState {
   removeAllRepos: () => Promise<void>;
   selectRepo: (id: string | null) => void;
   reorderRepos: (newOrder: ipc.RepoRecord[]) => void;
+  getReposOrder: () => string | null;
+  restoreReposOrder: (savedOrderStr: string) => void;
 }
 
 export const useRepoStore = create<RepoState>((set, get) => ({
@@ -22,7 +25,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   setIsPushing: (pushing) => set({ isPushing: pushing }),
   async loadRepos() {
     const repos = await ipc.repos.list();
-    const savedOrderStr = localStorage.getItem("gitpilot.repos.order");
+    const savedOrderStr = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
     if (savedOrderStr) {
       try {
         const orderIds: string[] = JSON.parse(savedOrderStr);
@@ -86,7 +89,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
   async removeAllRepos() {
     await ipc.repos.removeAll();
-    localStorage.removeItem("gitpilot.repos.order");
+    localStorage.removeItem(STORAGE_KEYS.REPOS_ORDER);
     set({
       repos: [],
       activeRepoId: null,
@@ -97,7 +100,28 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
   reorderRepos(newOrder) {
     const ids = newOrder.map((r) => r.id);
-    localStorage.setItem("gitpilot.repos.order", JSON.stringify(ids));
+    localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(ids));
     set({ repos: newOrder });
+  },
+  getReposOrder() {
+    return localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
+  },
+  restoreReposOrder(savedOrderStr) {
+    if (!savedOrderStr) return;
+    const current = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
+    if (current === savedOrderStr) return;
+    localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, savedOrderStr);
+    try {
+      const orderIds: string[] = JSON.parse(savedOrderStr);
+      const orderMap = new Map(orderIds.map((id, index) => [id, index]));
+      const sorted = [...get().repos].sort((a, b) => {
+        const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
+        const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
+        return idxA - idxB;
+      });
+      set({ repos: sorted });
+    } catch {
+      /* ignore */
+    }
   },
 }));

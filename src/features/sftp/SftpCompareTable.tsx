@@ -20,6 +20,7 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { cn } from "@/lib/utils";
 import type { SftpCompareResult, SftpSyncStatus } from "@/lib/ipc";
 import { useSftpStore } from "./store";
+import { useSettingsStore } from "@/app/settings";
 
 interface SftpCompareTableProps {
   localBase: string;
@@ -302,36 +303,79 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     }
   };
 
+  const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
+  const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
+
   const getStatusBadge = (status: SftpSyncStatus) => {
     switch (status) {
-      case "synced":
+      case "synced": {
+        const label =
+          sftpBadgeStyle === "icon_only"
+            ? null
+            : sftpBadgeStyle === "compact"
+              ? t("sftp.statusSyncedCompact", "Sync")
+              : t("sftp.statusSynced", "Synced");
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-            <CheckCircle2 className="size-3" />
-            <span className="hidden sm:inline">{t("sftp.statusSynced", "Synced")}</span>
+          <span
+            title={t("sftp.statusSynced", "Synced")}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0"
+          >
+            <CheckCircle2 className="size-3 shrink-0" />
+            {label && <span>{label}</span>}
           </span>
         );
-      case "modified":
+      }
+      case "modified": {
+        const label =
+          sftpBadgeStyle === "icon_only"
+            ? null
+            : sftpBadgeStyle === "compact"
+              ? t("sftp.statusModifiedCompact", "Mod")
+              : t("sftp.statusModified", "Modified");
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20">
-            <AlertTriangle className="size-3" />
-            <span>{t("sftp.statusModified", "Modified")}</span>
+          <span
+            title={t("sftp.statusModified", "Modified")}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0"
+          >
+            <AlertTriangle className="size-3 shrink-0" />
+            {label && <span>{label}</span>}
           </span>
         );
-      case "local_only":
+      }
+      case "local_only": {
+        const label =
+          sftpBadgeStyle === "icon_only"
+            ? null
+            : sftpBadgeStyle === "compact"
+              ? t("sftp.statusLocalOnlyCompact", "Local")
+              : t("sftp.statusLocalOnly", "Local Only");
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20">
-            <PlusCircle className="size-3" />
-            <span>{t("sftp.statusLocalOnly", "Local Only")}</span>
+          <span
+            title={t("sftp.statusLocalOnly", "Local Only")}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0"
+          >
+            <PlusCircle className="size-3 shrink-0" />
+            {label && <span>{label}</span>}
           </span>
         );
-      case "remote_only":
+      }
+      case "remote_only": {
+        const label =
+          sftpBadgeStyle === "icon_only"
+            ? null
+            : sftpBadgeStyle === "compact"
+              ? t("sftp.statusRemoteOnlyCompact", "Remote")
+              : t("sftp.statusRemoteOnly", "Remote Only");
         return (
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20">
-            <DownloadCloud className="size-3" />
-            <span>{t("sftp.statusRemoteOnly", "Remote Only")}</span>
+          <span
+            title={t("sftp.statusRemoteOnly", "Remote Only")}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20 shrink-0"
+          >
+            <DownloadCloud className="size-3 shrink-0" />
+            {label && <span>{label}</span>}
           </span>
         );
+      }
     }
   };
 
@@ -418,11 +462,53 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           </button>
         </div>
 
-        <div className="text-[10px] text-muted-foreground">
-          {t("editor.showingFiles", "Showing {{count}} of {{total}} files", {
-            count: flatVisibleRows.filter((r) => !r.isDir && !r.isMoreRow).length,
-            total: filteredFiles.length,
-          })}
+        <div className="flex items-center gap-3">
+          {/* Badge Display Style Switcher */}
+          <div className="flex items-center gap-0.5 bg-muted/60 p-0.5 rounded border border-border/50 text-[10px] select-none">
+            <button
+              onClick={() => setSftpBadgeStyle("full")}
+              className={cn(
+                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
+                sftpBadgeStyle === "full"
+                  ? "bg-background text-foreground font-semibold shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              title={t("sftp.badgeStyleFull", "Full text")}
+            >
+              Full
+            </button>
+            <button
+              onClick={() => setSftpBadgeStyle("compact")}
+              className={cn(
+                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
+                sftpBadgeStyle === "compact"
+                  ? "bg-background text-foreground font-semibold shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              title={t("sftp.badgeStyleCompact", "Compact")}
+            >
+              Compact
+            </button>
+            <button
+              onClick={() => setSftpBadgeStyle("icon_only")}
+              className={cn(
+                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
+                sftpBadgeStyle === "icon_only"
+                  ? "bg-background text-foreground font-semibold shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+              title={t("sftp.badgeStyleIconOnly", "Icon only")}
+            >
+              Icon
+            </button>
+          </div>
+
+          <div className="text-[10px] text-muted-foreground hidden sm:inline">
+            {t("editor.showingFiles", "Showing {{count}} of {{total}} files", {
+              count: flatVisibleRows.filter((r) => !r.isDir && !r.isMoreRow).length,
+              total: filteredFiles.length,
+            })}
+          </div>
         </div>
       </div>
 

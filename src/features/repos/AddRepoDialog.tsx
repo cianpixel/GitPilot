@@ -22,6 +22,7 @@ import { useAccountStore } from "@/features/accounts/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { useSettingsStore } from "@/app/settings";
 
 interface Props {
   open: boolean;
@@ -67,9 +68,8 @@ export function AddRepoDialog({
   const [selectedRepo, setSelectedRepo] = useState<ipc.RemoteRepoView | null>(
     null,
   );
-  const [baseDir, setBaseDir] = useState<string>(() => {
-    return localStorage.getItem("gitpilot.clone.baseDir") || "";
-  });
+  const baseDir = useSettingsStore((s) => s.cloneBaseDir);
+  const setBaseDir = useSettingsStore((s) => s.setCloneBaseDir);
   const [accountDest, setAccountDest] = useState("");
   const [setAsPreferred, setSetAsPreferred] = useState(true);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
@@ -216,7 +216,6 @@ export function AddRepoDialog({
     const picked = await openDialog({ directory: true });
     if (typeof picked === "string") {
       setBaseDir(picked);
-      localStorage.setItem("gitpilot.clone.baseDir", picked);
       if (selectedRepo) {
         setAccountDest(buildTargetPath(picked, selectedRepo.name));
       } else {

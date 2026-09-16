@@ -3,10 +3,11 @@
  * on `<html>`. Three modes: light, dark, system.
  */
 import { create } from "zustand";
+import { STORAGE_KEYS } from "@/lib/storageKeys";
 
 export type ThemeMode = "light" | "dark" | "system";
 
-const STORAGE_KEY = "gitpilot.theme";
+const STORAGE_KEY = STORAGE_KEYS.THEME;
 
 function applyTheme(mode: ThemeMode) {
   const root = document.documentElement;

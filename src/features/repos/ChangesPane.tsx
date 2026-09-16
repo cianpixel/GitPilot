@@ -42,6 +42,7 @@ import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDial
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { t as tr } from "i18next";
+import { useSettingsStore } from "@/app/settings";
 
 function compressPaths(paths: string[]): string[] {
   if (paths.length <= 1) return paths;
@@ -1724,19 +1725,13 @@ function FileList({
     untracked: false,
   });
 
-  const [viewMode, setViewMode] = useState<"list" | "tree">(() => {
-    return (localStorage.getItem("gitpilot.changes.viewMode") as "list" | "tree") || "list";
-  });
+  const viewMode = useSettingsStore((s) => s.changesViewMode);
+  const toggleViewMode = useSettingsStore((s) => s.setChangesViewMode);
 
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [limitCount, setLimitCount] = useState<number>(100);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-
-  const toggleViewMode = (mode: "list" | "tree") => {
-    setViewMode(mode);
-    localStorage.setItem("gitpilot.changes.viewMode", mode);
-  };
 
   const allPaths = useMemo(
     () => order.flatMap((k) => grouped[k].map((e) => e.path)),
