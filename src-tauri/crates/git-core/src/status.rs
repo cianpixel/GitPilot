@@ -451,34 +451,28 @@ pub fn read_project_directory(
     };
 
     let mut entries = Vec::with_capacity(64);
-    for entry_res in read_dir {
-        if let Ok(entry) = entry_res {
-            let file_type = match entry.file_type() {
-                Ok(ft) => ft,
-                Err(_) => continue,
-            };
+    for entry in read_dir.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
 
-            let is_dir = file_type.is_dir();
-            let size = if !is_dir {
-                entry.metadata().map(|m| m.len()).unwrap_or(0)
-            } else {
-                0
-            };
+        let is_dir = file_type.is_dir();
+        let size = if !is_dir {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
 
-            if let Ok(rel) = entry.path().strip_prefix(root) {
-                let rel_str = rel.to_string_lossy();
-                if !rel_str.is_empty() {
-                    let path = if rel_str.contains('\\') {
-                        rel_str.replace('\\', "/")
-                    } else {
-                        rel_str.into_owned()
-                    };
-                    entries.push(ProjectFileEntry {
-                        path,
-                        is_dir,
-                        size,
-                    });
-                }
+        if let Ok(rel) = entry.path().strip_prefix(root) {
+            let rel_str = rel.to_string_lossy();
+            if !rel_str.is_empty() {
+                let path = if rel_str.contains('\\') {
+                    rel_str.replace('\\', "/")
+                } else {
+                    rel_str.into_owned()
+                };
+                entries.push(ProjectFileEntry { path, is_dir, size });
             }
         }
     }

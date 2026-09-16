@@ -365,8 +365,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     try {
       await ipc.repos.ignorePath(localBase, rel);
       notify.success(t("actions.addedToGitignore", "Added to .gitignore: {{path}}", { path: rel }));
-    } catch (e: any) {
-      notify.error(e?.message || t("actions.failedToAddToGitignore", "Failed to add to .gitignore"));
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      notify.error(msg || t("actions.failedToAddToGitignore", "Failed to add to .gitignore"));
     }
   };
 

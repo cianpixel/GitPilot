@@ -13,7 +13,11 @@ pub fn is_path_ignored(rel_path: &str, file_name: &str, ignore_patterns: &[Strin
     let clean_file_name = file_name.replace('\\', "/").trim_matches('/').to_string();
 
     ignore_patterns.iter().any(|pattern| {
-        let p = pattern.trim().replace('\\', "/").trim_matches('/').to_string();
+        let p = pattern
+            .trim()
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
         if p.is_empty() {
             return false;
         }
@@ -163,14 +167,7 @@ fn collect_remote_tree(
         );
 
         if is_dir {
-            collect_remote_tree(
-                sftp,
-                base_path,
-                &rel_path,
-                ignore_set,
-                map,
-                depth + 1,
-            )?;
+            collect_remote_tree(sftp, base_path, &rel_path, ignore_set, map, depth + 1)?;
         }
     }
 
@@ -188,7 +185,7 @@ pub fn compare_workspace(
 
     let ignore_patterns: Vec<String> = profile
         .ignore_patterns
-        .split(|c| c == ',' || c == '\n' || c == '\r')
+        .split([',', '\n', '\r'])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
@@ -512,7 +509,7 @@ pub fn upload_batch_cancel(
 ) -> Result<usize, SftpError> {
     let ignore_patterns: Vec<String> = profile
         .ignore_patterns
-        .split(|c| c == ',' || c == '\n' || c == '\r')
+        .split([',', '\n', '\r'])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();

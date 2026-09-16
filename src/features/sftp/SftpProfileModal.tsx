@@ -85,7 +85,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
     const now = new Date().toISOString();
     const cleanIgnore = ignorePatterns
       .split(/[\r\n,]+/)
-      .map((p) => p.trim().replace(/\\/g, "/").replace(/^[\/\\]+|[\/\\]+$/g, ""))
+      .map((p) => p.trim().replace(/\\/g, "/").replace(/^[/\\]+|[/\\]+$/g, ""))
       .filter(Boolean)
       .join("\n");
 
