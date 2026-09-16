@@ -312,6 +312,76 @@ pub fn compare_workspace(
     Ok(results)
 }
 
+pub fn compare_single_file(
+    profile: &SftpProfileRecord,
+    local_base: &Path,
+    relative_path: &str,
+) -> Result<Option<FileCompareResult>, SftpError> {
+    let clean_rel = relative_path
+        .replace('\\', "/")
+        .trim_start_matches('/')
+        .to_string();
+    if clean_rel.is_empty() {
+        return Ok(None);
+    }
+
+    let local_full_path = local_base.join(Path::new(&clean_rel));
+    let local_meta = std::fs::metadata(&local_full_path).ok();
+    let local_exists = local_meta.is_some();
+    let local_is_dir = local_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+    let local_size = local_meta.as_ref().map(|m| m.len());
+    let local_mtime = local_meta.and_then(|m| m.modified().ok()).map(|st| {
+        let dur = st.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        Utc.timestamp_opt(dur.as_secs() as i64, dur.subsec_nanos())
+            .single()
+            .unwrap_or_else(Utc::now)
+    });
+
+    // Remote stat
+    let conn = SftpConnection::connect(profile)?;
+    let rem_prefix = profile.remote_path.trim_end_matches('/');
+    let remote_target = format!("{}/{}", rem_prefix, clean_rel);
+    let rem_stat = conn.sftp.stat(Path::new(&remote_target)).ok();
+    let remote_exists = rem_stat.is_some();
+    let remote_is_dir = rem_stat.as_ref().map(|s| s.is_dir()).unwrap_or(false);
+    let remote_size = rem_stat.as_ref().map(|s| s.size.unwrap_or(0));
+    let remote_mtime = rem_stat.and_then(|s| {
+        s.mtime.map(|sec| {
+            Utc.timestamp_opt(sec as i64, 0)
+                .single()
+                .unwrap_or_else(Utc::now)
+        })
+    });
+
+    if !local_exists && !remote_exists {
+        return Ok(None);
+    }
+
+    let is_dir = local_is_dir || remote_is_dir;
+    let status = match (local_exists, remote_exists) {
+        (true, true) => {
+            if is_dir || local_size == remote_size {
+                SyncStatus::Synced
+            } else {
+                SyncStatus::Modified
+            }
+        }
+        (true, false) => SyncStatus::LocalOnly,
+        (false, true) => SyncStatus::RemoteOnly,
+        (false, false) => unreachable!(),
+    };
+
+    Ok(Some(FileCompareResult {
+        relative_path: clean_rel,
+        is_dir,
+        status,
+        local_size,
+        local_modified_at: local_mtime,
+        remote_size,
+        remote_modified_at: remote_mtime,
+    }))
+}
+
 fn ensure_remote_parent_dirs_cached(
     sftp: &ssh2::Sftp,
     remote_path: &Path,

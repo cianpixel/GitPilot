@@ -20,6 +20,7 @@ import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
+import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -166,6 +167,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const openTabs = useEditorStore((s) => (isSftp ? s.remoteOpenTabs : s.openTabs));
   const activeTabPath = useEditorStore((s) => (isSftp ? s.activeRemoteTabPath : s.activeTabPath));
 
+  const pendingRemoteUpdates = useSftpStore((s) => s.pendingRemoteTabUpdates);
+  const setPendingRemoteTabUpdate = useSftpStore((s) => s.setPendingRemoteTabUpdate);
+
   const {
     setActiveTab,
     closeTab,
@@ -190,6 +194,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
+  const loadedPathsRef = useRef<Set<string>>(new Set());
+  const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
+  const promptingPathsRef = useRef<Set<string>>(new Set());
   const isSettingModelRef = useRef(false);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -248,14 +255,20 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           await ipc.sftp.writeRemoteFile(activeProfileId, curPath, content);
           markSaved(curPath, content);
           notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
+          void useSftpStore.getState().handleRemoteFileSaved(curPath, content, repoPath);
+          onFileSaved?.(curPath);
           return;
         }
       }
 
       if (!repoPath) return;
       await ipc.editor.saveFile(repoPath, curPath, content);
+      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      lastKnownDiskContentRef.current.set(`${cleanRepo}:::${cleanRel}`, content);
       markSaved(curPath, content);
       notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
+      void useSftpStore.getState().handleLocalFileSaved(curPath, content, repoPath);
       onFileSaved?.(curPath);
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -312,7 +325,6 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     }
 
     const currentTab = openTabsRef.current.find((t) => t.path === curPath);
-    const isDirty = currentTab?.isDirty;
 
     void (async () => {
       try {
@@ -323,7 +335,14 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           curRepo.replace(/\\/g, "/").toLowerCase();
 
         if (isSameRepo && state.activeTabPath === curPath) {
-          if (!isDirty) {
+          const cleanRepo = (curRepo || "").replace(/\\/g, "/").replace(/\/+$/, "");
+          const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+          const modelKey = `${cleanRepo}:::${cleanRel}`;
+          const isInitialLoad = !loadedPathsRef.current.has(modelKey);
+
+          if (isInitialLoad) {
+            loadedPathsRef.current.add(modelKey);
+            lastKnownDiskContentRef.current.set(modelKey, res.content);
             setTabContent(
               curPath,
               res.content,
@@ -334,9 +353,6 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             );
 
             // Sync Monaco model content if already instantiated
-            const cleanRepo = (curRepo || "").replace(/\\/g, "/").replace(/\/+$/, "");
-            const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
-            const modelKey = `${cleanRepo}:::${cleanRel}`;
             const model = modelsRef.current.get(modelKey);
             if (model && !model.isDisposed()) {
               if (model.getValue() !== res.content) {
@@ -346,15 +362,41 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
               }
             }
           } else {
-            // Keep user draft intact, update original baseline
-            setTabContent(
-              curPath,
-              res.content,
-              res.is_binary,
-              isImagePath(curPath),
-              res.data_url ?? undefined,
-              res.size,
-            );
+            // Check if content on disk actually changed compared to the last known disk version
+            const lastKnownDisk = lastKnownDiskContentRef.current.get(modelKey);
+            if (lastKnownDisk !== undefined && res.content === lastKnownDisk) {
+              // Disk content has NOT changed since the user last loaded/saved/chose "Giữ nguyên"
+              return;
+            }
+
+            // A new change has occurred on disk! Record it so we don't ask repeatedly for this same version.
+            lastKnownDiskContentRef.current.set(modelKey, res.content);
+
+            const model = modelsRef.current.get(modelKey);
+            const currentText =
+              model && !model.isDisposed()
+                ? model.getValue()
+                : (currentTab?.draftContent ?? currentTab?.originalContent ?? "");
+
+            if (res.content !== currentText) {
+              if (promptingPathsRef.current.has(curPath)) return;
+              promptingPathsRef.current.add(curPath);
+              try {
+                const confirmed = await confirmAction({
+                  title: "Tệp đã thay đổi trên đĩa",
+                  description: `Tệp '${currentTab?.title || curPath}' đã bị thay đổi từ bên ngoài hoặc qua thao tác truyền tải. Bạn có muốn nạp lại nội dung mới nhất vào Tab đang mở không?`,
+                  confirmText: "Nạp lại nội dung",
+                  cancelText: "Giữ nguyên",
+                  variant: "default",
+                });
+                if (confirmed) {
+                  useEditorStore.getState().reloadTabWithContent(curPath, res.content);
+                  notify.success(`Đã nạp lại nội dung mới cho ${currentTab?.title || curPath}`);
+                }
+              } finally {
+                promptingPathsRef.current.delete(curPath);
+              }
+            }
           }
         }
       } catch {
@@ -367,6 +409,50 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     refreshKey,
     setTabContent,
   ]);
+
+  // Prompt reload for remote tabs ONLY when activating that remote tab
+  useEffect(() => {
+    if (!isSftp || !activeTabPath) return;
+
+    const pendingContent = pendingRemoteUpdates[activeTabPath];
+    if (pendingContent === undefined) return;
+
+    const currentTab = openTabs.find((t) => t.path === activeTabPath);
+    if (!currentTab) return;
+
+    // Clear pending update so we don't ask repeatedly
+    setPendingRemoteTabUpdate(activeTabPath, null);
+
+    void (async () => {
+      const modelKey = `remote:::${activeTabPath}`;
+      const model = modelsRef.current.get(modelKey);
+      const currentText =
+        model && !model.isDisposed()
+          ? model.getValue()
+          : (currentTab.draftContent ?? currentTab.originalContent ?? "");
+
+      if (pendingContent !== currentText) {
+        if (promptingPathsRef.current.has(activeTabPath)) return;
+        promptingPathsRef.current.add(activeTabPath);
+        try {
+          const confirmed = await confirmAction({
+            title: "Tệp trên máy chủ đã thay đổi",
+            description: `Tệp '${currentTab.title}' trên máy chủ SFTP đã được cập nhật từ máy cục bộ qua thao tác tải lên. Bạn có muốn nạp lại nội dung mới nhất vào Tab đang mở không?`,
+            confirmText: "Nạp lại nội dung",
+            cancelText: "Giữ nguyên",
+            variant: "default",
+          });
+
+          if (confirmed) {
+            useEditorStore.getState().reloadTabWithContent(activeTabPath, pendingContent);
+            notify.success(`Đã nạp lại nội dung mới cho ${currentTab.title}`);
+          }
+        } finally {
+          promptingPathsRef.current.delete(activeTabPath);
+        }
+      }
+    })();
+  }, [isSftp, activeTabPath, pendingRemoteUpdates, openTabs, setPendingRemoteTabUpdate]);
 
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;

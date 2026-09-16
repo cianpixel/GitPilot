@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { useRepoStore } from "@/features/repos/store";
+import { useEditorStore } from "@/features/editor/store";
 
 export interface SftpProgressInfo {
   file: string;
@@ -75,6 +76,16 @@ interface SftpState {
   deleteRemoteItem: (remotePath: string, isDir: boolean) => Promise<void>;
   createRemoteFolder: (folderName: string) => Promise<void>;
 
+  recompareSingleFile: (relativePath: string, localBase?: string) => Promise<void>;
+  handleLocalFileSaved: (relativePath: string, content: string, localBase?: string) => Promise<void>;
+  handleRemoteFileSaved: (remoteFullPath: string, content: string, localBase?: string) => Promise<void>;
+
+  // Pending remote tab reloads after upload
+  pendingRemoteTabUpdates: Record<string, string>;
+  setPendingRemoteTabUpdate: (path: string, content: string | null) => void;
+  setPendingRemoteTabUpdates: (updates: Record<string, string>) => void;
+  markPendingRemoteTabReloads: (localBase: string, paths: string[]) => Promise<void>;
+
   // Remote tree cache by profile ID
   remoteDirCacheByProfile: Record<string, Record<string, ipc.SftpRemoteItem[]>>;
   remoteExpandedByProfile: Record<string, Record<string, boolean>>;
@@ -88,6 +99,101 @@ interface SftpState {
 }
 
 let progressUnlisten: UnlistenFn | null = null;
+
+function closeDiffTabsForPaths(paths: string[]) {
+  try {
+    const editorStore = useEditorStore.getState();
+    const cleanLowerSet = new Set(
+      paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+    );
+    const allTabs = [...editorStore.remoteOpenTabs, ...editorStore.openTabs];
+    for (const tab of allTabs) {
+      if (tab.isDiff && tab.path.startsWith("diff:")) {
+        const diffRel = tab.path.slice(5).replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+        const isMatched =
+          cleanLowerSet.has(diffRel) ||
+          Array.from(cleanLowerSet).some((p) => diffRel.startsWith(p + "/"));
+        if (isMatched) {
+          editorStore.closeTab(tab.path);
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function removePathsFromSelected(selectedPaths: Set<string>, pathsToRemove: string[]): Set<string> {
+  const next = new Set(selectedPaths);
+  const removeLower = new Set(
+    pathsToRemove.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
+  );
+  for (const p of Array.from(next)) {
+    const pLower = p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    const isMatched =
+      removeLower.has(pLower) ||
+      Array.from(removeLower).some((prefix) => pLower.startsWith(prefix + "/"));
+    if (isMatched) {
+      next.delete(p);
+    }
+  }
+  return next;
+}
+
+async function markPendingRemoteTabReloads(localBase: string, paths: string[]) {
+  try {
+    const editorStore = useEditorStore.getState();
+    const { activeProfileId, profiles, setPendingRemoteTabUpdates } = useSftpStore.getState();
+    if (!activeProfileId || editorStore.remoteOpenTabs.length === 0 || paths.length === 0) return;
+    const profile = profiles.find((p) => p.id === activeProfileId);
+    if (!profile) return;
+
+    const remPrefix = profile.remote_path.replace(/\\/g, "/").replace(/\/+$/, "");
+    const cleanPaths = paths.map((p) =>
+      p.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase(),
+    );
+
+    const updates: Record<string, string> = {};
+
+    for (const tab of editorStore.remoteOpenTabs) {
+      if (tab.isDiff) continue;
+      const tabClean = tab.path.replace(/\\/g, "/");
+      let tabRel = "";
+      if (remPrefix && tabClean.toLowerCase().startsWith(remPrefix.toLowerCase())) {
+        tabRel = tabClean.slice(remPrefix.length).replace(/^\/+/, "");
+      } else {
+        tabRel = tabClean.replace(/^\/+/, "");
+      }
+      const tabRelLower = tabRel.toLowerCase();
+
+      // Match exact file path or if file is inside an uploaded folder
+      const isMatched = cleanPaths.some(
+        (p) =>
+          tabRelLower === p ||
+          tabRelLower.startsWith(p + "/") ||
+          tabClean.toLowerCase() === `/${p}` ||
+          tabClean.toLowerCase().endsWith("/" + p),
+      );
+
+      if (isMatched && tabRel) {
+        try {
+          const res = await ipc.repos.readFileContent(localBase, tabRel);
+          updates[tab.path] = res.content;
+        } catch {
+          // File may not exist locally (deleted) or binary
+        }
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      setPendingRemoteTabUpdates(updates);
+    }
+  } catch (err) {
+    console.error("markPendingRemoteTabReloads error", err);
+  }
+}
+
+
 
 export const useSftpStore = create<SftpState>((set, get) => {
   // Initialize Tauri event listener for transfer progress
@@ -149,6 +255,30 @@ export const useSftpStore = create<SftpState>((set, get) => {
 
     editingProfile: null,
     isProfileModalOpen: false,
+
+    pendingRemoteTabUpdates: {},
+    setPendingRemoteTabUpdate: (path, content) => {
+      set((state) => {
+        const next = { ...state.pendingRemoteTabUpdates };
+        if (content === null) {
+          delete next[path];
+        } else {
+          next[path] = content;
+        }
+        return { pendingRemoteTabUpdates: next };
+      });
+    },
+    setPendingRemoteTabUpdates: (updates) => {
+      set((state) => ({
+        pendingRemoteTabUpdates: {
+          ...state.pendingRemoteTabUpdates,
+          ...updates,
+        },
+      }));
+    },
+    markPendingRemoteTabReloads: async (localBase, paths) => {
+      await markPendingRemoteTabReloads(localBase, paths);
+    },
 
     remoteDirCacheByProfile: {},
     remoteExpandedByProfile: {},
@@ -443,8 +573,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
         );
-        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
+        closeDiffTabsForPaths(paths);
+        const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
         notify.success(`Uploaded ${count} file(s) to server.`);
+        void markPendingRemoteTabReloads(localBase, paths);
         
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
@@ -504,7 +637,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
         );
-        set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
+        closeDiffTabsForPaths(paths);
+        const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
         notify.success(`Downloaded ${count} file(s) from server.`);
         
         // Optimistic in-memory update for compare list
@@ -573,8 +708,10 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
         );
+        closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Sync Up completed: ${count} file(s) uploaded.`);
+        void markPendingRemoteTabReloads(localBase, targets);
         
         // Optimistic in-memory update for compare list
         const targetSet = new Set(
@@ -638,6 +775,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
         );
+        closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         notify.success(`Sync Down completed: ${count} file(s) downloaded.`);
         
@@ -701,12 +839,15 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           [cleanRel],
         );
-        set({ isTransferring: false, activeTransfer: null });
+        closeDiffTabsForPaths([cleanRel]);
+        const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
         if (count > 1) {
           notify.success(`Uploaded ${cleanRel} (${count} files)`);
         } else {
           notify.success(`Uploaded ${cleanRel}`);
         }
+        void markPendingRemoteTabReloads(localBase, [cleanRel]);
 
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
@@ -768,7 +909,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           [cleanRel],
         );
-        set({ isTransferring: false, activeTransfer: null });
+        closeDiffTabsForPaths([cleanRel]);
+        const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
+        set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
         if (count > 1) {
           notify.success(`Downloaded ${cleanRel} (${count} files)`);
         } else {
@@ -840,6 +983,123 @@ export const useSftpStore = create<SftpState>((set, get) => {
       } catch (err: unknown) {
         notify.error(notify.humanize(notify.fromError(err)));
       }
+    },
+
+    recompareSingleFile: async (relativePath: string, localBase?: string) => {
+      const { activeProfileId } = get();
+      if (!activeProfileId) return;
+      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (!cleanRel) return;
+
+      const base =
+        localBase ||
+        useRepoStore.getState().repos.find((r) => r.id === useRepoStore.getState().activeRepoId)?.path ||
+        "";
+      if (!base) return;
+
+      try {
+        const result = await ipc.sftp.compareSingleFile(activeProfileId, base, cleanRel);
+        const current = get().compareResults;
+        const cleanLower = cleanRel.toLowerCase();
+
+        if (result) {
+          const exists = current.some((r) => r.relative_path.toLowerCase() === cleanLower);
+          let updated: ipc.SftpCompareResult[];
+          if (exists) {
+            updated = current.map((item) =>
+              item.relative_path.toLowerCase() === cleanLower ? result : item
+            );
+          } else {
+            updated = [...current, result];
+          }
+          set({ compareResults: updated });
+        } else {
+          // File was deleted or does not exist on both sides
+          const updated = current.filter((r) => r.relative_path.toLowerCase() !== cleanLower);
+          set({ compareResults: updated });
+        }
+      } catch {
+        // Fallback gracefully
+      }
+    },
+
+    handleLocalFileSaved: async (relativePath: string, content: string, localBase?: string) => {
+      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (!cleanRel) return;
+
+      const { compareResults } = get();
+      const cleanLower = cleanRel.toLowerCase();
+      const newSize = new Blob([content]).size;
+
+      // 1. Instant optimistic in-memory update
+      if (compareResults.length > 0) {
+        const updated = compareResults.map((item) => {
+          if (item.relative_path.toLowerCase() !== cleanLower) return item;
+          let status: ipc.SftpSyncStatus;
+          if (item.remote_size === null || item.remote_size === undefined) {
+            status = "local_only";
+          } else if (item.remote_size === newSize) {
+            status = "synced";
+          } else {
+            status = "modified";
+          }
+          return {
+            ...item,
+            local_size: newSize,
+            local_modified_at: new Date().toISOString(),
+            status,
+          };
+        });
+        set({ compareResults: updated });
+      }
+
+      // 2. Authoritative background check with remote server
+      await get().recompareSingleFile(cleanRel, localBase);
+    },
+
+    handleRemoteFileSaved: async (remoteFullPath: string, content: string, localBase?: string) => {
+      const { activeProfileId, profiles, compareResults } = get();
+      const profile = profiles.find((p) => p.id === activeProfileId);
+      if (!profile) return;
+
+      const remPrefix = profile.remote_path.replace(/\\/g, "/").replace(/\/+$/, "");
+      const cleanRemote = remoteFullPath.replace(/\\/g, "/");
+      let cleanRel = cleanRemote;
+      if (cleanRemote.startsWith(remPrefix + "/")) {
+        cleanRel = cleanRemote.slice(remPrefix.length + 1);
+      } else if (cleanRemote.startsWith(remPrefix)) {
+        cleanRel = cleanRemote.slice(remPrefix.length).replace(/^\/+/, "");
+      }
+      cleanRel = cleanRel.replace(/^\/+/, "");
+      if (!cleanRel) return;
+
+      const cleanLower = cleanRel.toLowerCase();
+      const newSize = new Blob([content]).size;
+
+      // 1. Instant optimistic in-memory update
+      if (compareResults.length > 0) {
+        const updated = compareResults.map((item) => {
+          if (item.relative_path.toLowerCase() !== cleanLower) return item;
+          let status: ipc.SftpSyncStatus;
+          if (item.local_size === null || item.local_size === undefined) {
+            status = "remote_only";
+          } else if (item.local_size === newSize) {
+            status = "synced";
+          } else {
+            status = "modified";
+          }
+          return {
+            ...item,
+            remote_size: newSize,
+            remote_modified_at: new Date().toISOString(),
+            status,
+          };
+        });
+        set({ compareResults: updated });
+      }
+
+      // 2. Authoritative background check with remote server
+      await get().recompareSingleFile(cleanRel, localBase);
     },
   };
 });

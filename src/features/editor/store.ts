@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { monaco } from "@/lib/monaco";
 
 export interface EditorTab {
   path: string; // relative path e.g. "src/App.tsx" or remote path e.g. "/var/www/index.php"
@@ -73,6 +74,7 @@ interface EditorState {
     dataUrl?: string,
     size?: number,
   ) => void;
+  reloadTabWithContent: (path: string, newContent: string) => void;
   renameTabPath: (oldPath: string, newPath: string) => void;
   resetAll: () => void;
 }
@@ -776,6 +778,74 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         tabsByRepo,
       };
     });
+  },
+
+  reloadTabWithContent: (path, newContent) => {
+    const state = get();
+    const cleanPath = path.replace(/\\/g, "/");
+
+    let remoteChanged = false;
+    const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
+      if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        remoteChanged = true;
+        return {
+          ...tab,
+          originalContent: newContent,
+          draftContent: newContent,
+          isDirty: false,
+        };
+      }
+      return tab;
+    });
+
+    let localChanged = false;
+    const openTabs = state.openTabs.map((tab) => {
+      if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        localChanged = true;
+        return {
+          ...tab,
+          originalContent: newContent,
+          draftContent: newContent,
+          isDirty: false,
+        };
+      }
+      return tab;
+    });
+
+    const curKey = normalizeRepoKey(state.currentRepoPath);
+    const tabsByRepo = { ...state.tabsByRepo };
+    if (curKey && localChanged) {
+      tabsByRepo[curKey] = {
+        openTabs,
+        activeTabPath: state.activeTabPath,
+        expandedFolders: state.expandedFolders,
+      };
+    }
+
+    set({
+      openTabs: localChanged ? openTabs : state.openTabs,
+      remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+      tabsByRepo,
+    });
+
+    // Sync active Monaco model value if loaded
+    try {
+      const isRemote = path.startsWith("/") || path.startsWith("\\");
+      const cleanRepo = (state.currentRepoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const cleanRel = cleanPath.replace(/^\/+/, "");
+      const fileUriString = isRemote
+        ? `remote:///${cleanRel}`
+        : `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanRel}`;
+      const uri = monaco.Uri.parse(fileUriString);
+      const model = monaco.editor.getModel(uri);
+      if (model && !model.isDisposed()) {
+        if (model.getValue() !== newContent) {
+          model.setValue(newContent);
+        }
+      }
+    } catch {
+      // ignore
+    }
   },
 
   renameTabPath: (oldPath, newPath) => {

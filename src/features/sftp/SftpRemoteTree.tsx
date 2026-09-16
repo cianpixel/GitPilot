@@ -296,6 +296,14 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     }
     if (!activeProfileId) return;
 
+    const existingTab = useEditorStore
+      .getState()
+      .remoteOpenTabs.find((t) => t.path.replace(/\\/g, "/") === item.path.replace(/\\/g, "/"));
+    if (existingTab) {
+      useEditorStore.getState().setActiveTab(existingTab.path, true);
+      return;
+    }
+
     setOpeningFilePath(item.path);
     try {
       const res = await ipc.sftp.readRemoteFile(activeProfileId, item.path);

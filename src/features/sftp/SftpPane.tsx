@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Server,
@@ -78,6 +78,26 @@ export function SftpPane() {
   const totalFiles = compareResults.filter((r) => !r.is_dir).length;
   const hasUpChanges = stats.modified > 0 || stats.localOnly > 0;
   const hasDownChanges = stats.modified > 0 || stats.remoteOnly > 0;
+
+  // Only consider selected paths that actually exist and match current filter
+  const validSelectedPaths = useMemo(() => {
+    if (subView !== "compare") return selectedPaths;
+    const activePaths = new Set(
+      compareResults
+        .filter((r) => {
+          if (r.is_dir) return false;
+          if (filterStatus === "changes") return r.status !== "synced";
+          if (filterStatus !== "all") return r.status === filterStatus;
+          return true;
+        })
+        .map((r) => r.relative_path)
+    );
+    const valid = new Set<string>();
+    for (const p of selectedPaths) {
+      if (activePaths.has(p)) valid.add(p);
+    }
+    return valid;
+  }, [subView, selectedPaths, compareResults, filterStatus]);
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none">
@@ -442,12 +462,12 @@ export function SftpPane() {
       </AnimatePresence>
 
       {/* Batch Action Bar (if items selected) */}
-      {subView === "compare" && selectedPaths.size > 0 && (
+      {subView === "compare" && validSelectedPaths.size > 0 && (
         <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/60 text-xs shrink-0 animate-in slide-in-from-top-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-semibold text-foreground text-[11px]">
               {t("sftp.selectedItems", "{{count}} items selected", {
-                count: selectedPaths.size,
+                count: validSelectedPaths.size,
               })}
             </span>
             <button

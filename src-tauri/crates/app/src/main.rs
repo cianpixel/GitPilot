@@ -141,6 +141,7 @@ fn main() {
             commands::sftp::sftp_test_connection,
             commands::sftp::sftp_list_remote,
             commands::sftp::sftp_compare_workspace,
+            commands::sftp::sftp_compare_single_file,
             commands::sftp::sftp_upload_file,
             commands::sftp::sftp_upload_batch,
             commands::sftp::sftp_download_file,

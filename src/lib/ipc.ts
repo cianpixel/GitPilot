@@ -930,6 +930,16 @@ export const sftp = {
       localBase,
       remoteBase: remoteBase ?? null,
     }),
+  compareSingleFile: (
+    profileId: string,
+    localBase: string,
+    relativePath: string,
+  ) =>
+    tauriInvoke<SftpCompareResult | null>("sftp_compare_single_file", {
+      profileId,
+      localBase,
+      relativePath,
+    }),
   uploadFile: (profileId: string, localPath: string, remotePath: string) =>
     tauriInvoke<number>("sftp_upload_file", {
       profileId,

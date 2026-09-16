@@ -342,6 +342,14 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         return;
       }
 
+      const existingTab = useEditorStore
+        .getState()
+        .openTabs.find((t) => t.path.replace(/\\/g, "/") === node.path.replace(/\\/g, "/"));
+      if (existingTab) {
+        useEditorStore.getState().setActiveTab(existingTab.path);
+        return;
+      }
+
       try {
         const res = await ipc.repos.readFileContent(repoPath, node.path);
         openFile(
@@ -1118,6 +1126,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                       paths,
                     );
                     notify.success(`Uploaded ${count} file(s) to server.`);
+                    void useSftpStore.getState().markPendingRemoteTabReloads(repoPath, paths);
                   } catch (err: unknown) {
                     const msg = notify.fromError(err);
                     if (!msg.toLowerCase().includes("cancel")) {

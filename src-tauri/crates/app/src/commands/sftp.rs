@@ -89,6 +89,24 @@ pub async fn sftp_compare_workspace(
 }
 
 #[tauri::command]
+pub async fn sftp_compare_single_file(
+    state: State<'_, AppState>,
+    profile_id: String,
+    local_base: String,
+    relative_path: String,
+) -> CommandResult<Option<sftp::FileCompareResult>> {
+    let profile = resolve_profile(&state, &profile_id)?;
+    let local_path = Path::new(&local_base).to_path_buf();
+
+    tokio::task::spawn_blocking(move || {
+        sftp::compare_single_file(&profile, &local_path, &relative_path)
+            .map_err(|e| CommandError::Io(e.to_string()))
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
 pub async fn sftp_cancel_transfer(state: State<'_, AppState>) -> CommandResult<()> {
     state
         .sftp_cancelled
