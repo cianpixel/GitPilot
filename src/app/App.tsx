@@ -240,6 +240,36 @@ export default function App() {
 
   const activeRepo = repos.find((r) => r.id === activeRepoId);
 
+  // Probe repository validation directly at App level so all child panes (Toolbar, History, Diff)
+  // are immediately unlocked upon repo selection, even across view mode switches or restores.
+  useEffect(() => {
+    if (!activeRepo) {
+      setProbedRepoId(null);
+      setIsGitRepo(false);
+      return;
+    }
+
+    let cancelled = false;
+    ipc.repos
+      .isRepo(activeRepo.path)
+      .then((isRepo) => {
+        if (!cancelled) {
+          setIsGitRepo(isRepo);
+          setProbedRepoId(activeRepo.id);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsGitRepo(false);
+          setProbedRepoId(activeRepo.id);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepo?.id, activeRepo?.path, refreshKey]);
+
   // Synchronize active repository with the editor store (isolates open tabs per repository)
   useEffect(() => {
     useEditorStore.getState().setRepoPath(activeRepo?.path ?? null);

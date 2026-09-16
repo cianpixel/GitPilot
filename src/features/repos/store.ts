@@ -36,10 +36,20 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         /* ignore */
       }
     }
-    set({ repos });
-    if (!get().activeRepoId && repos.length > 0) {
-      set({ activeRepoId: repos[0].id });
-    }
+
+    const currentActiveId = get().activeRepoId;
+    const activeExists = currentActiveId
+      ? repos.some((r) => r.id === currentActiveId)
+      : false;
+
+    set({
+      repos,
+      activeRepoId: activeExists
+        ? currentActiveId
+        : repos.length > 0
+          ? repos[0].id
+          : null,
+    });
   },
   async addRepo(path) {
     const repo = await ipc.repos.add(path);

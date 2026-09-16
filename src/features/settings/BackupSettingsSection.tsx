@@ -290,6 +290,12 @@ export function BackupSettingsSection() {
         useSftpStore.getState().loadServers(),
       ]);
 
+      // Automatically select the first repository if available
+      const restoredRepos = useRepoStore.getState().repos;
+      if (restoredRepos.length > 0) {
+        useRepoStore.getState().selectRepo(restoredRepos[0].id);
+      }
+
       const secretsMsg = report.secrets_restored
         ? ` (${report.secrets_restored} khóa bí mật đã nạp vào OS Keyring)`
         : "";

@@ -418,6 +418,7 @@ export function ChangesPane({
     }
   }
 
+  const prevRepoIdRef = useRef<string | undefined>(undefined);
   const prevRepoPathRef = useRef<string | undefined>(undefined);
   const statusReqIdRef = useRef<number>(0);
 
@@ -430,7 +431,9 @@ export function ChangesPane({
       return;
     }
 
-    const isRepoSwitch = prevRepoPathRef.current !== repo.path;
+    const isRepoSwitch =
+      prevRepoIdRef.current !== repo.id || prevRepoPathRef.current !== repo.path;
+    prevRepoIdRef.current = repo.id;
     prevRepoPathRef.current = repo.path;
 
     if (isRepoSwitch) {
@@ -478,7 +481,7 @@ export function ChangesPane({
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo?.path, refreshKey]);
+  }, [repo?.id, repo?.path, refreshKey]);
 
   // Re-group entries by status for visual clarity.
   const grouped = useMemo(() => {
