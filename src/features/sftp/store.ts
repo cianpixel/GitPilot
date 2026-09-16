@@ -454,14 +454,27 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Always ensure servers are loaded in tandem
         get().loadServers();
         const list = await ipc.sftp.listProfiles(repoId);
-        set({ profiles: list });
 
         const current = get().activeProfileId;
-        if (!current && list.length > 0) {
-          set({ activeProfileId: list[0].id });
-        } else if (current && !list.some((p) => p.id === current)) {
-          set({ activeProfileId: list[0]?.id ?? null });
-        }
+        const willKeepCurrent = current && list.some((p) => p.id === current);
+        const newActiveId = willKeepCurrent ? current : (list[0]?.id ?? null);
+
+        set({
+          profiles: list,
+          activeProfileId: newActiveId,
+          // Always clear stale comparison & transfer results when active profile changed or when list is empty
+          ...(!willKeepCurrent
+            ? {
+                compareResults: [],
+                selectedPaths: new Set(),
+                remoteFiles: [],
+                searchQuery: "",
+                isConnected: false,
+                connectionBanner: null,
+                activeTransfer: null,
+              }
+            : {}),
+        });
       } catch (err: unknown) {
         notify.error(notify.humanize(notify.fromError(err)));
       } finally {
