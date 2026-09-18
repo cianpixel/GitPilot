@@ -180,6 +180,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const activeTransfer = useSftpStore((s) => s.activeTransfer);
 
   const {
+    openFile,
     setActiveTab,
     closeTab,
     closeOtherTabs,
@@ -1189,6 +1190,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             relativePath={activeTab.path.replace(/^diff:/, "")}
             onClose={() => closeTab(activeTab.path)}
             onFileSaved={onFileSaved}
+            onEditFile={(path, content) => {
+              closeTab(path, true);
+              openFile(path, content || undefined, false, false, undefined, undefined, false);
+              useEditorStore.getState().setViewMode("explorer");
+            }}
           />
         ) : activeTab.isImage ? (
           /* High-Performance Image Viewer */

@@ -127,7 +127,7 @@ interface Props {
   onGitRepoStatusChange?: (isGitRepo: boolean) => void;
 }
 
-export type DiffTarget = "working_tree_vs_index" | "working_tree_vs_head";
+export type DiffTarget = ipc.DiffTarget;
 
 const STATUS_ICON = {
   staged: CheckCircle,
@@ -569,6 +569,11 @@ export function ChangesPane({
       console.groupEnd();
 
       notify.success(`⚡ Stage: ${stageMs}ms | Refresh: ${refreshMs}ms`);
+
+      if (selectedFile && (effectivePaths[0] === "*" || paths.includes(selectedFile))) {
+        onDiffTargetChange?.("index_vs_head");
+      }
+      onRefresh?.();
     } catch (e) {
       console.error("[GitPilot FE] ❌ Stage Error:", e);
       console.groupEnd();
@@ -619,6 +624,11 @@ export function ChangesPane({
       console.groupEnd();
 
       notify.success(`⚡ Unstage: ${unstageMs}ms | Refresh: ${refreshMs}ms`);
+
+      if (selectedFile && (effectivePaths[0] === "*" || paths.includes(selectedFile))) {
+        onDiffTargetChange?.("working_tree_vs_index");
+      }
+      onRefresh?.();
     } catch (e) {
       console.error("[GitPilot FE] ❌ Unstage Error:", e);
       console.groupEnd();
@@ -1280,8 +1290,13 @@ export function ChangesPane({
               checked={checked}
               setChecked={setChecked}
               selectedFile={selectedFile}
-              onSelectFile={(p) => {
+              onSelectFile={(p, status) => {
                 setSelectedFile(p);
+                if (status === "staged") {
+                  onDiffTargetChange?.("index_vs_head");
+                } else if (status) {
+                  onDiffTargetChange?.("working_tree_vs_index");
+                }
                 onFileSelect?.(p);
               }}
               onStagePaths={handleStagePaths}
@@ -1443,7 +1458,7 @@ function TreeRow({
   collapsedFolders: Record<string, boolean>;
   onToggleFolder: (path: string) => void;
   onToggleCheckPaths: (paths: string[], check: boolean) => void;
-  onSelectFile: (path: string | null) => void;
+  onSelectFile: (path: string | null, status?: ipc.FileStatus) => void;
   onStagePaths?: (paths: string[]) => void;
   onUnstagePaths?: (paths: string[]) => void;
   onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
@@ -1461,7 +1476,7 @@ function TreeRow({
         checked={checked.has(node.entry.path)}
         selected={selectedFile === node.entry.path}
         onToggleCheck={(v) => onToggleCheckPaths([node.entry!.path], v)}
-        onSelect={() => onSelectFile(selectedFile === node.entry!.path ? null : node.entry!.path)}
+        onSelect={() => onSelectFile(selectedFile === node.entry!.path ? null : node.entry!.path, node.entry!.status)}
         onStage={onStagePaths ? () => onStagePaths([node.entry!.path]) : undefined}
         onUnstage={onUnstagePaths ? () => onUnstagePaths([node.entry!.path]) : undefined}
         onDiscard={onDiscardPaths ? () => onDiscardPaths([node.entry!.path], node.entry!.status === "staged") : undefined}
@@ -1749,7 +1764,7 @@ function FileList({
   checked: Set<string>;
   selectedFile: string | null;
   setChecked: React.Dispatch<React.SetStateAction<Set<string>>>;
-  onSelectFile: (path: string | null) => void;
+  onSelectFile: (path: string | null, status?: ipc.FileStatus) => void;
   onStagePaths?: (paths: string[]) => void;
   onUnstagePaths?: (paths: string[]) => void;
   onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
@@ -2236,6 +2251,7 @@ function FileList({
                           onSelect={() =>
                             onSelectFile(
                               selectedFile === entry.path ? null : entry.path,
+                              entry.status,
                             )
                           }
                           onStage={() => onStagePaths?.([entry.path])}
@@ -2294,7 +2310,7 @@ function FileList({
           menu={contextMenu}
           repoPath={repoPath}
           onClose={() => setContextMenu(null)}
-          onSelectFile={(p) => onSelectFile(p)}
+          onSelectFile={(p, status) => onSelectFile(p, status)}
           onStagePaths={onStagePaths}
           onUnstagePaths={onUnstagePaths}
           onDiscardPaths={onDiscardPaths}
@@ -2541,7 +2557,7 @@ function ContextMenu({
   menu: ContextMenuState;
   repoPath: string;
   onClose: () => void;
-  onSelectFile: (path: string) => void;
+  onSelectFile: (path: string, status?: ipc.FileStatus) => void;
   onStagePaths?: (paths: string[]) => void;
   onUnstagePaths?: (paths: string[]) => void;
   onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
@@ -2607,7 +2623,7 @@ function ContextMenu({
         <button
           type="button"
           onClick={() => {
-            onSelectFile(filePath);
+            onSelectFile(filePath, menu.isStaged ? "staged" : menu.status ?? "unstaged");
             onClose();
           }}
           className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground transition-colors"

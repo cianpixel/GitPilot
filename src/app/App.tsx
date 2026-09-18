@@ -663,6 +663,8 @@ export default function App() {
                       repoPath={activeRepo?.path ?? ""}
                       refreshKey={refreshKey}
                       target={diffTarget}
+                      onTargetChange={setDiffTarget}
+                      onRefresh={triggerRefresh}
                       focusPath={focusFile}
                       onFocusPath={(p) => {
                         setFocusFile(p);

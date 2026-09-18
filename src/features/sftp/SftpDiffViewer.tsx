@@ -1,21 +1,30 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
   ArrowDownLeft,
   RefreshCw,
   Loader2,
-  Split,
+  Columns,
+  Square,
   FileCode2,
   AlertCircle,
   CheckCircle2,
+  Info,
   X,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUp,
+  ArrowDown,
+  Space,
+  WrapText,
 } from "lucide-react";
 import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
 import { useThemeStore } from "@/app/theme";
+import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
-import { detectLanguage } from "@/features/editor/store";
+import { detectLanguage, useEditorStore } from "@/features/editor/store";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +34,7 @@ interface SftpDiffViewerProps {
   title?: string;
   onClose?: () => void;
   onFileSaved?: (path: string) => void;
+  onEditFile?: (path: string, content?: string) => void;
 }
 
 export function SftpDiffViewer({
@@ -32,6 +42,7 @@ export function SftpDiffViewer({
   relativePath,
   onClose,
   onFileSaved,
+  onEditFile,
 }: SftpDiffViewerProps) {
   const { t } = useTranslation();
   const themeMode = useThemeStore((s) => s.mode);
@@ -54,15 +65,97 @@ export function SftpDiffViewer({
   const [error, setError] = useState<string | null>(null);
   const [localContent, setLocalContent] = useState<string>("");
   const [remoteContent, setRemoteContent] = useState<string>("");
-  const [isSideBySide, setIsSideBySide] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
+
+  // View preferences from centralized settings store
+  const isSideBySide = useSettingsStore((s) => s.diffSideBySide);
+  const setIsSideBySide = useSettingsStore((s) => s.setDiffSideBySide);
+  const ignoreWhitespace = useSettingsStore((s) => s.diffIgnoreWhitespace);
+  const setIgnoreWhitespace = useSettingsStore((s) => s.setDiffIgnoreWhitespace);
+  const wordWrap = useSettingsStore((s) => s.diffWordWrap);
+  const setWordWrap = useSettingsStore((s) => s.setDiffWordWrap);
+
+  const toggleSideBySide = () => {
+    setIsSideBySide(!isSideBySide);
+  };
+
+  const toggleIgnoreWhitespace = () => {
+    setIgnoreWhitespace(!ignoreWhitespace);
+  };
+
+  const toggleWordWrap = () => {
+    setWordWrap(!wordWrap);
+  };
+
+  const compareResults = useSftpStore((s) => s.compareResults);
+
+  const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+
+  const diffFileList = useMemo(() => {
+    const changed = compareResults
+      .filter((r) => !r.is_dir && r.status !== "synced")
+      .map((r) => r.relative_path.replace(/\\/g, "/").replace(/^\/+/, ""));
+    if (cleanRel && !changed.includes(cleanRel)) {
+      const allFiles = compareResults
+        .filter((r) => !r.is_dir)
+        .map((r) => r.relative_path.replace(/\\/g, "/").replace(/^\/+/, ""));
+      if (allFiles.includes(cleanRel)) {
+        return allFiles;
+      }
+    }
+    return changed;
+  }, [compareResults, cleanRel]);
+
+  const currentIndex = useMemo(() => {
+    return diffFileList.indexOf(cleanRel);
+  }, [diffFileList, cleanRel]);
+
+  const hasPrevFile = currentIndex > 0;
+  const hasNextFile = currentIndex >= 0 && currentIndex < diffFileList.length - 1;
+
+  const prevFile = () => {
+    if (!hasPrevFile) return;
+    const target = diffFileList[currentIndex - 1];
+    useEditorStore.getState().openDiffTab(target);
+  };
+
+  const nextFile = () => {
+    if (!hasNextFile) return;
+    const target = diffFileList[currentIndex + 1];
+    useEditorStore.getState().openDiffTab(target);
+  };
+
+  const nextDiff = () => {
+    const editor = diffEditorRef.current;
+    if (editor) {
+      editor.goToDiff("next");
+    }
+  };
+
+  const prevDiff = () => {
+    const editor = diffEditorRef.current;
+    if (editor) {
+      editor.goToDiff("previous");
+    }
+  };
+
+  const handleEditFile = () => {
+    if (onEditFile) {
+      onEditFile(cleanRel, localContent);
+    } else {
+      useEditorStore.getState().closeTab(cleanRel, true);
+      useEditorStore
+        .getState()
+        .openFile(cleanRel, localContent || undefined, false, false, undefined, undefined, false);
+      useEditorStore.getState().setViewMode("explorer");
+    }
+  };
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const diffEditorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
   const originalModelRef = useRef<monaco.editor.ITextModel | null>(null);
   const modifiedModelRef = useRef<monaco.editor.ITextModel | null>(null);
 
-  const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
 
   const loadDiffData = useCallback(async () => {
     if (!cleanRel || !activeProfileId || !activeProfile) {
@@ -148,6 +241,9 @@ export function SftpDiffViewer({
         readOnly: true,
         originalEditable: false,
         renderSideBySide: isSideBySide,
+        ignoreTrimWhitespace: ignoreWhitespace,
+        diffWordWrap: wordWrap ? "on" : "off",
+        wordWrap: wordWrap ? "on" : "off",
         enableSplitViewResizing: true,
         fontSize: 12,
         fontFamily: "JetBrains Mono, Fira Code, Menlo, Monaco, Consolas, monospace",
@@ -168,6 +264,9 @@ export function SftpDiffViewer({
     } else {
       diffEditorRef.current.updateOptions({
         renderSideBySide: isSideBySide,
+        ignoreTrimWhitespace: ignoreWhitespace,
+        diffWordWrap: wordWrap ? "on" : "off",
+        wordWrap: wordWrap ? "on" : "off",
       });
     }
 
@@ -190,7 +289,47 @@ export function SftpDiffViewer({
       original: origModel,
       modified: modModel,
     });
-  }, [localContent, remoteContent, loading, error, isDark, isSideBySide, cleanRel]);
+
+    // Auto-jump to first diff
+    const jumpToFirstDiff = () => {
+      const editor = diffEditorRef.current;
+      if (!editor) return false;
+      const lineChanges = editor.getLineChanges();
+      if (!lineChanges || lineChanges.length === 0) return false;
+      const firstChange = lineChanges[0];
+      const startLine = firstChange.modifiedStartLineNumber || firstChange.originalStartLineNumber || 1;
+      const modEditor = editor.getModifiedEditor();
+      modEditor.revealLineInCenter(startLine);
+      return true;
+    };
+
+    let didJump = jumpToFirstDiff();
+    if (!didJump) {
+      const disposable = diffEditorRef.current.onDidUpdateDiff(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      });
+      const t1 = setTimeout(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      }, 100);
+      const t2 = setTimeout(() => {
+        if (!didJump) {
+          didJump = jumpToFirstDiff();
+          if (didJump) disposable.dispose();
+        }
+      }, 300);
+      return () => {
+        disposable.dispose();
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    }
+  }, [localContent, remoteContent, loading, error, isDark, isSideBySide, ignoreWhitespace, wordWrap, cleanRel]);
 
   // Cleanup Monaco models on unmount
   useEffect(() => {
@@ -205,6 +344,23 @@ export function SftpDiffViewer({
   }, []);
 
   const isSynced = !loading && !error && localContent === remoteContent;
+  const isLineEndingsOnly =
+    !loading &&
+    !error &&
+    localContent !== "" &&
+    remoteContent !== "" &&
+    localContent.replace(/\r\n/g, "\n") === remoteContent.replace(/\r\n/g, "\n") &&
+    localContent !== remoteContent;
+
+  const localLineEnding = useMemo(() => {
+    if (!localContent) return null;
+    return localContent.includes("\r\n") ? "CRLF" : localContent.includes("\n") ? "LF" : null;
+  }, [localContent]);
+
+  const remoteLineEnding = useMemo(() => {
+    if (!remoteContent) return null;
+    return remoteContent.includes("\r\n") ? "CRLF" : remoteContent.includes("\n") ? "LF" : null;
+  }, [remoteContent]);
 
   return (
     <div className="flex h-full w-full flex-col bg-background overflow-hidden select-none">
@@ -230,42 +386,164 @@ export function SftpDiffViewer({
               <span>Modified</span>
             </span>
           )}
+
+          {isLineEndingsOnly && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300 shrink-0"
+              title={t(
+                "sftp.lineEndingsDesc",
+                "The text content is identical between local and server, but uses different line endings (CRLF vs LF)."
+              )}
+            >
+              <Info className="size-3 shrink-0 text-amber-500" />
+              <span>
+                {t("sftp.lineEndingsOnly", "Only line endings differ")}
+              </span>
+              {localLineEnding && remoteLineEnding && (
+                <span className="rounded bg-amber-500/20 px-1 py-0.2 font-semibold">
+                  {localLineEnding} ➔ {remoteLineEnding}
+                </span>
+              )}
+            </span>
+          )}
         </div>
 
         {/* Right: Quick actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Jump across changed files */}
+          {diffFileList.length > 1 && currentIndex >= 0 && (
+            <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5 mr-0.5">
+              <button
+                type="button"
+                onClick={prevFile}
+                disabled={!hasPrevFile}
+                className={cn(
+                  "rounded p-1 transition-colors",
+                  hasPrevFile
+                    ? "text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer"
+                    : "text-muted-foreground/30 cursor-not-allowed",
+                )}
+                title={t("diff.prevFile", "Previous file")}
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="px-1.5 font-mono text-[11px] font-medium text-foreground/80 select-none">
+                {currentIndex + 1}/{diffFileList.length}
+              </span>
+              <button
+                type="button"
+                onClick={nextFile}
+                disabled={!hasNextFile}
+                className={cn(
+                  "rounded p-1 transition-colors",
+                  hasNextFile
+                    ? "text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer"
+                    : "text-muted-foreground/30 cursor-not-allowed",
+                )}
+                title={t("diff.nextFile", "Next file")}
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Jump to Next/Prev diff */}
+          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={prevDiff}
+              className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
+              title={t("diff.prevDiff", "Previous difference")}
+            >
+              <ArrowUp className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={nextDiff}
+              className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
+              title={t("diff.nextDiff", "Next difference")}
+            >
+              <ArrowDown className="size-3.5" />
+            </button>
+          </div>
+
+          {/* Ignore Whitespace Toggle */}
+          <button
+            type="button"
+            onClick={toggleIgnoreWhitespace}
+            className={cn(
+              "rounded p-1 transition-colors border cursor-pointer",
+              ignoreWhitespace
+                ? "border-primary/60 bg-primary/10 text-primary"
+                : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+            title={t("diff.ignoreWhitespace", "Ignore whitespace")}
+            aria-label={t("diff.ignoreWhitespace", "Ignore whitespace")}
+          >
+            <Space className="size-3.5" />
+          </button>
+
+          {/* Word Wrap Toggle */}
+          <button
+            type="button"
+            onClick={toggleWordWrap}
+            className={cn(
+              "rounded p-1 transition-colors border cursor-pointer",
+              wordWrap
+                ? "border-primary/60 bg-primary/10 text-primary"
+                : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+            title={t("diff.wordWrap", "Toggle word wrap")}
+            aria-label={t("diff.wordWrap", "Toggle word wrap")}
+          >
+            <WrapText className="size-3.5" />
+          </button>
+
+          {/* View Mode Toggle: Side-by-side vs Unified */}
+          <button
+            type="button"
+            onClick={toggleSideBySide}
+            title={isSideBySide ? t("diff.unified", "Inline Diff") : t("diff.sideBySide", "Side-by-side Diff")}
+            className="rounded p-1 transition-colors border border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            {isSideBySide ? (
+              <Columns className="size-3.5" />
+            ) : (
+              <Square className="size-3.5" />
+            )}
+          </button>
+
+          {/* Edit File in Code Editor */}
+          <button
+            type="button"
+            onClick={handleEditFile}
+            title={t("editor.editFile", "Edit File in Code Editor")}
+            aria-label={t("editor.editFile", "Edit File in Code Editor")}
+            className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-primary cursor-pointer"
+          >
+            <FileCode2 className="size-3.5" />
+          </button>
+
+          {/* Upload to Server */}
           <button
             type="button"
             disabled={actionBusy || isTransferring}
             onClick={handleUpload}
             title={t("sftp.upload", "Upload Local to Server")}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-xs font-medium cursor-pointer transition-all shadow-xs disabled:opacity-50"
+            className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-primary cursor-pointer disabled:opacity-50"
           >
-            <ArrowUpRight className="size-3" />
-            <span className="hidden md:inline">Upload to Server</span>
+            <ArrowUpRight className="size-3.5" />
           </button>
 
+          {/* Download to Local */}
           <button
             type="button"
             disabled={actionBusy || isTransferring}
             onClick={handleDownload}
             title={t("sftp.download", "Download Remote to Local")}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-xs font-medium cursor-pointer transition-all shadow-xs disabled:opacity-50"
+            className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-amber-500 cursor-pointer disabled:opacity-50"
           >
-            <ArrowDownLeft className="size-3" />
-            <span className="hidden md:inline">Download to Local</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsSideBySide((v) => !v)}
-            title={isSideBySide ? "Inline Diff" : "Side-by-side Diff"}
-            className={cn(
-              "p-1 rounded-md border border-border bg-background hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer",
-              !isSideBySide && "bg-accent text-foreground font-semibold",
-            )}
-          >
-            <Split className="size-3.5" />
+            <ArrowDownLeft className="size-3.5" />
           </button>
 
           <button
@@ -273,10 +551,11 @@ export function SftpDiffViewer({
             disabled={loading || actionBusy}
             onClick={() => void loadDiffData()}
             title={t("actions.refresh", "Refresh Diff")}
-            className="p-1 rounded-md border border-border bg-background hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
+            className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={cn("size-3.5", (loading || actionBusy) && "animate-spin text-primary")} />
           </button>
+
 
           {onClose && (
             <button
@@ -291,15 +570,84 @@ export function SftpDiffViewer({
         </div>
       </div>
 
-      {/* Side Legend Indicator Header */}
+      {/* Side Legend Subheader with Line Endings (IntelliJ/DiffPane Style) */}
       {!loading && !error && (
-        <div className="flex items-center justify-between border-b border-border/40 bg-muted/10 px-3 py-0.5 text-[11px] font-mono text-muted-foreground shrink-0">
-          <div className="flex items-center gap-1 text-blue-500">
-            <span>◀ Local Workspace (Original)</span>
-          </div>
-          <div className="flex items-center gap-1 text-emerald-500">
-            <span>Remote SFTP Server (Modified) ▶</span>
-          </div>
+        <div
+          className={cn(
+            "border-b border-border/40 bg-muted/10 px-3 py-1 font-mono text-[11px] text-muted-foreground shrink-0",
+            isSideBySide ? "grid grid-cols-2" : "flex items-center justify-between",
+          )}
+        >
+          {isSideBySide ? (
+            <>
+              <div className="flex items-center justify-between border-r border-border/30 pr-3">
+                <div className="flex items-center gap-1.5 min-w-0 text-blue-500">
+                  <span className="font-semibold text-foreground/80 truncate">
+                    ◀ Local Workspace
+                  </span>
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Original)</span>
+                </div>
+                {localLineEnding && (
+                  <span className="shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
+                    {localLineEnding}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between pl-3 pr-1">
+                <div className="flex items-center gap-1.5 min-w-0 text-emerald-500">
+                  <span className="font-semibold text-foreground/80 truncate">
+                    Remote SFTP Server ▶
+                  </span>
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Modified)</span>
+                </div>
+                {remoteLineEnding && (
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold border",
+                      localLineEnding && localLineEnding !== remoteLineEnding
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                        : "bg-muted/80 text-muted-foreground/90 border-border/50",
+                    )}
+                    title={
+                      localLineEnding && localLineEnding !== remoteLineEnding
+                        ? `Line endings: Local (${localLineEnding}) vs Remote (${remoteLineEnding})`
+                        : undefined
+                    }
+                  >
+                    {remoteLineEnding}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5 text-blue-500">
+                <span className="font-semibold text-foreground/80 truncate">◀ Local Workspace</span>
+                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Original)</span>
+                {localLineEnding && (
+                  <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
+                    {localLineEnding}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 text-emerald-500">
+                <span className="font-semibold text-foreground/80 truncate">Remote SFTP Server ▶</span>
+                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Modified)</span>
+                {remoteLineEnding && (
+                  <span
+                    className={cn(
+                      "rounded px-1.5 py-0.2 text-[10px] font-semibold border",
+                      localLineEnding && localLineEnding !== remoteLineEnding
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30"
+                        : "bg-muted/80 text-muted-foreground/90 border-border/50",
+                    )}
+                  >
+                    {remoteLineEnding}
+                  </span>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 

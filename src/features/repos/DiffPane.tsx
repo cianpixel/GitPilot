@@ -117,6 +117,8 @@ interface Props {
   refreshKey: number;
   /** Diff target — defaults to "working_tree_vs_head" (full diff). */
   target?: ipc.DiffTarget;
+  onTargetChange?: (target: ipc.DiffTarget) => void;
+  onRefresh?: () => void;
   /** When set, only this file's diff is rendered. */
   focusPath?: string | null;
   /** Callback when user navigates to another file in the diff viewer. */
@@ -133,6 +135,8 @@ export function DiffPane({
   repoPath,
   refreshKey,
   target = "working_tree_vs_head",
+  onTargetChange,
+  onRefresh,
   focusPath,
   onFocusPath,
   commitContext = null,
@@ -160,8 +164,8 @@ export function DiffPane({
   const wordWrap = useSettingsStore((s) => s.diffWordWrap);
   const setWordWrap = useSettingsStore((s) => s.setDiffWordWrap);
 
-  const toggleSideBySide = (val: boolean) => {
-    setIsSideBySide(val);
+  const toggleSideBySide = () => {
+    setIsSideBySide(!isSideBySide);
   };
 
   const toggleIgnoreWhitespace = () => {
@@ -190,13 +194,50 @@ export function DiffPane({
     setLoadingDiffList(true);
     ipc.repos
       .diff(repoPath, effectiveTarget)
-      .then((d) => !cancelled && setDiffList(d))
+      .then(async (d) => {
+        if (cancelled) return;
+        // If focusPath is specified, verify if it exists in current diff list
+        if (focusPath && d.length > 0) {
+          const focus = focusPath.replace(/\\/g, "/");
+          const found = d.some((f) => {
+            const newP = f.path.replace(/\\/g, "/");
+            const oldP = (f.old_path ?? "").replace(/\\/g, "/");
+            return newP === focus || oldP === focus;
+          });
+          // If not found in current target, try alternate target as smart fallback!
+          if (!found) {
+            const alternateTarget: ipc.DiffTarget =
+              effectiveTarget === "working_tree_vs_index"
+                ? "index_vs_head"
+                : effectiveTarget === "index_vs_head"
+                ? "working_tree_vs_index"
+                : "index_vs_head";
+            try {
+              const altDiff = await ipc.repos.diff(repoPath, alternateTarget);
+              if (cancelled) return;
+              const foundInAlt = altDiff.some((f) => {
+                const newP = f.path.replace(/\\/g, "/");
+                const oldP = (f.old_path ?? "").replace(/\\/g, "/");
+                return newP === focus || oldP === focus;
+              });
+              if (foundInAlt) {
+                setDiffList(altDiff);
+                onTargetChange?.(alternateTarget);
+                return;
+              }
+            } catch {
+              // fallback ignore
+            }
+          }
+        }
+        setDiffList(d);
+      })
       .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
       .finally(() => !cancelled && setLoadingDiffList(false));
     return () => {
       cancelled = true;
     };
-  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, commitContext]);
+  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, commitContext, focusPath, onTargetChange]);
 
   // Determine active file diff
   const activeFileDiff: ipc.FileDiff | null = useMemo(() => {
@@ -286,8 +327,6 @@ export function DiffPane({
     let cancelled = false;
     setContentLoading(true);
 
-    const baseRev = target === "index_vs_head" ? "HEAD" : "HEAD";
-
     const fetchOriginal = async (): Promise<ipc.FileContent> => {
       if (
         activeFileDiff.status === "untracked" ||
@@ -305,10 +344,11 @@ export function DiffPane({
           commitContext.parentId,
         );
       }
+      const origRev = target === "working_tree_vs_index" ? "index" : "HEAD";
       return ipc.repos.readFileContent(
         repoPath,
         activeFileDiff.old_path ?? activeFileDiff.path,
-        baseRev,
+        origRev,
       );
     };
 
@@ -376,6 +416,8 @@ export function DiffPane({
     try {
       await ipc.repos.stage(repoPath, [path]);
       notify.success(`+ ${path}`);
+      onTargetChange?.("index_vs_head");
+      onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -390,6 +432,8 @@ export function DiffPane({
     try {
       await ipc.repos.unstage(repoPath, [path]);
       notify.success(`- ${path}`);
+      onTargetChange?.("working_tree_vs_index");
+      onRefresh?.();
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
     } finally {
@@ -539,6 +583,16 @@ export function DiffPane({
       if (node) {
         if (diffEditorRef.current) return;
 
+        const currentTheme =
+          useThemeStore.getState().mode === "dark" ||
+          (useThemeStore.getState().mode === "system" &&
+            typeof window !== "undefined" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches) ||
+          (typeof document !== "undefined" &&
+            document.documentElement.classList.contains("dark"))
+            ? "vs-dark"
+            : "vs";
+
         const editor = monaco.editor.createDiffEditor(node, {
           readOnly: true,
           originalEditable: false,
@@ -571,10 +625,11 @@ export function DiffPane({
           minimap: { enabled: false },
           smoothScrolling: true,
           automaticLayout: true,
-          theme: isDark ? "vs-dark" : "vs",
+          theme: currentTheme,
         });
 
         diffEditorRef.current = editor;
+        monaco.editor.setTheme(currentTheme);
 
         // Immediately attach current models
         updateModels(contentRef.current.original, contentRef.current.modified, contentRef.current.lang);
@@ -594,11 +649,14 @@ export function DiffPane({
         }
       }
     },
-    [updateModels],
+    [updateModels, isSideBySide, ignoreWhitespace, wordWrap],
   );
 
   // Update Options & Theme dynamically
   useEffect(() => {
+    const targetTheme = isDark ? "vs-dark" : "vs";
+    monaco.editor.setTheme(targetTheme);
+
     const editor = diffEditorRef.current;
     if (!editor) return;
     editor.updateOptions({
@@ -607,7 +665,6 @@ export function DiffPane({
       wordWrap: wordWrap ? "on" : "off",
       diffWordWrap: wordWrap ? "on" : "off",
     });
-    monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
   }, [isSideBySide, ignoreWhitespace, wordWrap, isDark]);
 
   // Update Diff Models when content or language changes
@@ -775,14 +832,19 @@ export function DiffPane({
           </button>
           {isLineEndingsOnly && (
             <span
-              className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300 shrink-0"
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300 shrink-0"
               title={t(
                 "diff.lineEndingsDesc",
                 "The text content is identical to the repository version, but uses different line endings (CRLF vs LF) or file permissions.",
               )}
             >
               <Info className="size-3 shrink-0 text-amber-500" />
-              <span>{t("diff.lineEndingsOnly", "Only line endings (CRLF / LF) or file attributes differ")}</span>
+              <span>{t("diff.lineEndingsOnly", "Only line endings (CRLF / LF) differ")}</span>
+              {originalLineEnding && modifiedLineEnding && (
+                <span className="rounded bg-amber-500/20 px-1 py-0.2 font-semibold">
+                  {originalLineEnding} ➔ {modifiedLineEnding}
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -873,79 +935,54 @@ export function DiffPane({
           </button>
 
           {/* View Mode Toggle: Side-by-side vs Unified */}
-          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
-            <button
-              onClick={() => toggleSideBySide(true)}
-              className={cn(
-                "rounded p-1 transition-colors",
-                isSideBySide
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              title={t("diff.sideBySide", "Side by Side")}
-              aria-label={t("diff.sideBySide", "Side by Side")}
-            >
+          <button
+            type="button"
+            onClick={toggleSideBySide}
+            title={isSideBySide ? t("diff.unified", "Unified") : t("diff.sideBySide", "Side by Side")}
+            aria-label={isSideBySide ? t("diff.unified", "Unified") : t("diff.sideBySide", "Side by Side")}
+            className="rounded p-1 transition-colors border border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            {isSideBySide ? (
               <Columns className="size-3.5" />
-            </button>
-            <button
-              onClick={() => toggleSideBySide(false)}
-              className={cn(
-                "rounded p-1 transition-colors",
-                !isSideBySide
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              title={t("diff.unified", "Unified")}
-              aria-label={t("diff.unified", "Unified")}
-            >
+            ) : (
               <Square className="size-3.5" />
-            </button>
-          </div>
-
-          {/* Line ending badge (Unified mode) */}
-          {!isSideBySide && modifiedLineEnding && (
-            <span className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold bg-muted/80 text-muted-foreground border border-border/50">
-              {modifiedLineEnding}
-            </span>
-          )}
+            )}
+          </button>
 
           {/* Edit File in Code Editor Button */}
           {onEditFile && activeFileDiff && (
             <button
+              type="button"
               onClick={() => onEditFile(activeFileDiff.path)}
-              className="inline-flex items-center gap-1 rounded bg-muted/60 hover:bg-accent px-2 py-1 text-[11px] font-medium text-foreground transition-colors cursor-pointer border border-border/60 ml-0.5"
               title={t("editor.editFile", "Edit File in Code Editor")}
+              aria-label={t("editor.editFile", "Edit File in Code Editor")}
+              className="rounded p-1 transition-colors border border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
             >
-              <FileCode2 className="size-3.5 text-primary" />
-              <span className="hidden lg:inline">{t("editor.editFile", "Edit File")}</span>
+              <FileCode2 className="size-3.5" />
             </button>
           )}
 
           {/* Stage / Unstage Quick Action (Only for working tree diffs) */}
           {!commitContext && (
             <button
+              type="button"
               onClick={() => (isStaged ? unstage(activeFileDiff) : stage(activeFileDiff))}
               disabled={busyPath === activeFileDiff.path}
+              title={isStaged ? t("actions.unstage", "Unstage") : t("actions.stage", "Stage")}
+              aria-label={isStaged ? t("actions.unstage", "Unstage") : t("actions.stage", "Stage")}
               className={cn(
-                "flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ml-1",
+                "p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent cursor-pointer disabled:opacity-50",
                 isStaged
-                  ? "bg-muted text-foreground hover:bg-muted/80"
-                  : "bg-primary text-primary-foreground hover:bg-primary/90",
+                  ? "text-amber-500 hover:text-amber-400"
+                  : "text-emerald-500 hover:text-emerald-400",
               )}
-              title={isStaged ? "Unstage file" : "Stage file"}
             >
               {busyPath === activeFileDiff.path ? (
-                <Loader2 className="size-3 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin text-primary" />
               ) : isStaged ? (
-                <>
-                  <Minus className="size-3" />
-                  <span>Unstage</span>
-                </>
+                <Minus className="size-3.5" />
               ) : (
-                <>
-                  <Plus className="size-3" />
-                  <span>Stage</span>
-                </>
+                <Plus className="size-3.5" />
               )}
             </button>
           )}
@@ -962,6 +999,8 @@ export function DiffPane({
                   ? commitContext.parentId
                     ? `Base (${commitContext.parentId.slice(0, 7)})`
                     : "Root commit"
+                  : target === "working_tree_vs_index"
+                  ? t("diff.indexRev", "Staged (Index)")
                   : t("diff.baseRev", "Base (HEAD)")}
               </span>
               {activeFileDiff.status === "untracked" || activeFileDiff.status === "added" ? (
@@ -981,6 +1020,8 @@ export function DiffPane({
               <span className="font-semibold text-foreground/80">
                 {commitContext
                   ? `Commit (${commitContext.commitId.slice(0, 7)})`
+                  : target === "index_vs_head"
+                  ? t("diff.indexRev", "Staged (Index)")
                   : t("diff.workingTreeRev", "Working Tree")}
               </span>
               {activeFileDiff.status === "deleted" ? (

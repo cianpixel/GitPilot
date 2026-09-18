@@ -127,7 +127,7 @@ export function SftpPane() {
   }, [subView, selectedPaths, compareResults, filterStatus]);
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none sftp-pane-container">
       {/* VS Code SFTP Auto-Detect Banner */}
       {detectedVsCodeProfiles.length > 0 && !isDismissedVsCode && (
         <div className="flex items-center justify-between px-3 py-1.5 bg-primary/10 border-b border-primary/20 text-xs text-foreground shrink-0 animate-in slide-in-from-top-1">
@@ -350,12 +350,12 @@ export function SftpPane() {
                   <button
                     disabled={isScanning || isTransferring || !repoPath}
                     onClick={() => syncUp(repoPath)}
-                    title={t("sftp.syncUpHint", "Upload all modified and local-only files")}
+                    title={`Sync Up (${stats.modified + stats.localOnly}) - ${t("sftp.syncUpHint", "Upload all modified and local-only files")}`}
                     className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
-                    <UploadCloud className="size-3" />
-                    <span>Sync Up</span>
-                    <span className="px-1 py-0 rounded-full bg-primary/20 text-primary text-[9px] font-mono font-semibold leading-tight">
+                    <UploadCloud className="size-3 shrink-0" />
+                    <span className="sftp-sync-label">Sync Up</span>
+                    <span className="px-1 py-0 rounded-full bg-primary/20 text-primary text-[9px] font-mono font-semibold leading-tight shrink-0">
                       {stats.modified + stats.localOnly}
                     </span>
                   </button>
@@ -364,12 +364,12 @@ export function SftpPane() {
                   <button
                     disabled={isScanning || isTransferring || !repoPath}
                     onClick={() => syncDown(repoPath)}
-                    title={t("sftp.syncDownHint", "Download all modified and remote-only files")}
+                    title={`Sync Down (${stats.modified + stats.remoteOnly}) - ${t("sftp.syncDownHint", "Download all modified and remote-only files")}`}
                     className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
-                    <DownloadCloud className="size-3" />
-                    <span>Sync Down</span>
-                    <span className="px-1 py-0 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[9px] font-mono font-semibold leading-tight">
+                    <DownloadCloud className="size-3 shrink-0" />
+                    <span className="sftp-sync-label">Sync Down</span>
+                    <span className="px-1 py-0 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[9px] font-mono font-semibold leading-tight shrink-0">
                       {stats.modified + stats.remoteOnly}
                     </span>
                   </button>

@@ -178,3 +178,14 @@
 :root:not(.dark) [data-sonner-toast][data-type="warning"] [data-icon] {
   color: #f59e0b !important;
 }
+
+/* SFTP Container Query for responsive header sync buttons */
+.sftp-pane-container {
+  container-type: inline-size;
+}
+
+@container (max-width: 450px) {
+  .sftp-sync-label {
+    display: none;
+  }
+}
