@@ -130,6 +130,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     }
   }, [activeRepoId, loadProfiles]);
 
+  const currentRepoPathRef = useRef(repoPath);
+  currentRepoPathRef.current = repoPath;
+  const prevRepoPathRef = useRef(repoPath);
   const inFlightDirsRef = useRef<Set<string>>(new Set());
 
   // Load a single folder on demand (< 1ms)
@@ -146,6 +149,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       const t0 = performance.now();
       try {
         const list = await ipc.editor.readDirectory(repoPath, dirPath || null);
+        if (currentRepoPathRef.current !== repoPath) return;
         const elapsed = performance.now() - t0;
         console.log(
           `[ExplorerPane] 📂 [Lazy Load] "${dirPath || "/"}" loaded in ${elapsed.toFixed(2)}ms (${list.length} items)`,
@@ -160,12 +164,16 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
         setDirMap((prev) => ({ ...prev, [dirPath]: nodes }));
       } catch (e) {
-        console.error(`[ExplorerPane] Failed to load dir "${dirPath}":`, e);
-        notify.error(notify.humanize(notify.fromError(e)));
+        if (currentRepoPathRef.current === repoPath) {
+          console.error(`[ExplorerPane] Failed to load dir "${dirPath}":`, e);
+          notify.error(notify.humanize(notify.fromError(e)));
+        }
       } finally {
         inFlightDirsRef.current.delete(dirPath);
-        setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
-        if (isRoot) setRootLoading(false);
+        if (currentRepoPathRef.current === repoPath) {
+          setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
+          if (isRoot) setRootLoading(false);
+        }
       }
     },
     [repoPath],
@@ -173,17 +181,42 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   // Initial root load on repo switch or refresh
   useEffect(() => {
-    if (repoPath) {
-      void loadDirectory("");
-      const currentExpanded = useEditorStore.getState().expandedFolders;
-      const openFolders = Object.keys(currentExpanded).filter(
-        (k) => k !== "" && currentExpanded[k],
-      );
-      for (const f of openFolders) {
-        void loadDirectory(f);
-      }
-    } else {
+    if (!repoPath) {
       setDirMap({});
+      return;
+    }
+
+    const repoChanged = prevRepoPathRef.current !== repoPath;
+    prevRepoPathRef.current = repoPath;
+
+    if (repoChanged) {
+      inFlightDirsRef.current.clear();
+      setFolderLimits({});
+      setSearchMatches(null);
+      setSearchQuery("");
+      setSelectedPaths(new Set());
+      lastExpandedTabPathRef.current = null;
+    }
+
+    const currentExpanded = useEditorStore.getState().expandedFolders;
+    const openFolders = Object.keys(currentExpanded).filter(
+      (k) => k !== "" && currentExpanded[k],
+    );
+
+    setDirMap((prev) => {
+      if (repoChanged) return {};
+      // Within same repo refresh: keep root and currently open folders, drop closed ones to avoid stale cache
+      const next: Record<string, TreeNode[]> = {};
+      if (prev[""]) next[""] = prev[""];
+      for (const f of openFolders) {
+        if (prev[f]) next[f] = prev[f];
+      }
+      return next;
+    });
+
+    void loadDirectory("");
+    for (const f of openFolders) {
+      void loadDirectory(f);
     }
   }, [repoPath, refreshKey, loadDirectory]);
 
@@ -639,12 +672,16 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
           {/* Refresh Root */}
           <button
             onClick={() => {
-              void loadDirectory("");
-              const openFolders = Object.keys(expandedFolders).filter((k) => expandedFolders[k]);
-              for (const f of openFolders) {
-                void loadDirectory(f);
+              if (onRefresh) {
+                onRefresh();
+              } else {
+                inFlightDirsRef.current.clear();
+                void loadDirectory("");
+                const openFolders = Object.keys(expandedFolders).filter((k) => expandedFolders[k]);
+                for (const f of openFolders) {
+                  void loadDirectory(f);
+                }
               }
-              onRefresh?.();
             }}
             disabled={rootLoading}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer disabled:opacity-50 transition-colors"

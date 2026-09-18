@@ -631,6 +631,7 @@ export default function App() {
                       />
                     ) : viewMode === "explorer" ? (
                       <ExplorerPane
+                        key={activeRepoId ?? "no-repo"}
                         refreshKey={refreshKey}
                         onRefresh={triggerRefresh}
                         onViewDiff={(p) => {
