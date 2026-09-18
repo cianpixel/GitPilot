@@ -15,6 +15,13 @@ import {
   Monitor,
   Check,
   Cpu,
+  MousePointer2,
+  AlertTriangle,
+  PlusCircle,
+  DownloadCloud,
+  CheckCircle2,
+  TextCursor,
+  Hand,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -161,6 +168,8 @@ export function SettingsDialog({ open, onClose }: Props) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
   const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
+  const customCursors = useSettingsStore((s) => s.customCursors);
+  const setCustomCursors = useSettingsStore((s) => s.setCustomCursors);
 
   // AI State
   const [provider, setProvider] = useState<string>("");
@@ -698,20 +707,66 @@ export function SettingsDialog({ open, onClose }: Props) {
                               {
                                 id: "full" as SftpBadgeStyle,
                                 label: t("sftp.badgeStyleFull", "Đầy đủ (Full)"),
-                                sample: "⚠️ Modified  ⊕ Local Only",
-                                desc: "Hiển thị đầy đủ icon và tên trạng thái",
+                                desc: t(
+                                  "sftp.badgeStyleFullDesc",
+                                  "Hiển thị đầy đủ icon và tên trạng thái"
+                                ),
+                                preview: (
+                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
+                                      <AlertTriangle className="size-3 shrink-0" />
+                                      <span>Modified</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
+                                      <PlusCircle className="size-3 shrink-0" />
+                                      <span>Local Only</span>
+                                    </span>
+                                  </div>
+                                ),
                               },
                               {
                                 id: "compact" as SftpBadgeStyle,
                                 label: t("sftp.badgeStyleCompact", "Rút gọn (Compact)"),
-                                sample: "⚠️ Mod  ⊕ Local",
-                                desc: "Tiết kiệm diện tích với tên viết tắt ngắn",
+                                desc: t(
+                                  "sftp.badgeStyleCompactDesc",
+                                  "Tiết kiệm diện tích với tên viết tắt ngắn"
+                                ),
+                                preview: (
+                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
+                                      <AlertTriangle className="size-3 shrink-0" />
+                                      <span>Mod</span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
+                                      <PlusCircle className="size-3 shrink-0" />
+                                      <span>Local</span>
+                                    </span>
+                                  </div>
+                                ),
                               },
                               {
                                 id: "icon_only" as SftpBadgeStyle,
                                 label: t("sftp.badgeStyleIconOnly", "Chỉ biểu tượng (Icon only)"),
-                                sample: "⚠️  ⊕  ☁  ✓",
-                                desc: "Siêu gọn gàng, hiển thị tối đa tên file",
+                                desc: t(
+                                  "sftp.badgeStyleIconOnlyDesc",
+                                  "Siêu gọn gàng, hiển thị tối đa tên file"
+                                ),
+                                preview: (
+                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
+                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
+                                      <AlertTriangle className="size-3 shrink-0" />
+                                    </span>
+                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
+                                      <PlusCircle className="size-3 shrink-0" />
+                                    </span>
+                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20 shrink-0">
+                                      <DownloadCloud className="size-3 shrink-0" />
+                                    </span>
+                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
+                                      <CheckCircle2 className="size-3 shrink-0" />
+                                    </span>
+                                  </div>
+                                ),
                               },
                             ].map((styleItem) => {
                               const isSelected = sftpBadgeStyle === styleItem.id;
@@ -732,8 +787,8 @@ export function SettingsDialog({ open, onClose }: Props) {
                                       <Check className="size-3 stroke-3" />
                                     </div>
                                   )}
-                                  <div className="font-mono text-xs px-2 py-0.5 rounded bg-muted/80 text-foreground font-semibold">
-                                    {styleItem.sample}
+                                  <div className="w-full flex items-center min-h-6">
+                                    {styleItem.preview}
                                   </div>
                                   <div className="min-w-0">
                                     <div className="text-xs font-semibold text-foreground">
@@ -746,6 +801,70 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 </button>
                               );
                             })}
+                          </div>
+                        </div>
+
+                        {/* Custom Cursor Section */}
+                        <div className="space-y-3 pt-4 border-t border-border/70">
+                          <div className="flex items-center justify-between gap-4">
+                            <div>
+                              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                <MousePointer2 className="size-3.5 text-primary" />
+                                <span>{t("settings.appearance.customCursors", "Con trỏ chuột tùy chỉnh (High-Contrast)")}</span>
+                              </h4>
+                              <p className="text-xs text-muted-foreground mt-0.5 max-w-md">
+                                {t(
+                                  "settings.appearance.customCursorsHint",
+                                  "Sử dụng bộ con trỏ SVG thanh mảnh, có viền tương phản cao để chống lỗi tàng hình / sai màu trên theme sáng Windows."
+                                )}
+                              </p>
+                            </div>
+
+                            {/* Toggle Switch */}
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={customCursors}
+                              onClick={() => setCustomCursors(!customCursors)}
+                              className={cn(
+                                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                                customCursors ? "bg-primary" : "bg-muted-foreground/30"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                                  customCursors ? "translate-x-5" : "translate-x-0"
+                                )}
+                              />
+                            </button>
+                          </div>
+
+                          {/* Interactive Cursor Demo Preview */}
+                          <div className="grid grid-cols-2 gap-3 pt-1">
+                            <div
+                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-text transition-all hover:bg-accent/40 hover:border-border select-none"
+                              title={t("settings.appearance.cursorTextDemo", "Di chuột vào đây để thử con trỏ văn bản")}
+                            >
+                              <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
+                                <TextCursor className="size-4" />
+                              </div>
+                              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                                {t("settings.appearance.cursorTextLabel", "Văn bản (I-Beam)")}
+                              </span>
+                            </div>
+
+                            <div
+                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-grab active:cursor-grabbing transition-all hover:bg-accent/40 hover:border-border select-none"
+                              title={t("settings.appearance.cursorGrabDemo", "Di chuột và nhấn giữ để thử con trỏ kéo thả")}
+                            >
+                              <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
+                                <Hand className="size-4" />
+                              </div>
+                              <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
+                                {t("settings.appearance.cursorGrabLabel", "Kéo thả (Grab / Pan)")}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </motion.div>

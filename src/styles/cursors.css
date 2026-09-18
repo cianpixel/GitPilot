@@ -1,0 +1,83 @@
+/* ==========================================================================
+   Custom High-Contrast Cursors
+   Fixes Windows/Chromium white I-beam and grab cursor inversion issues on Light Theme
+   (EXCLUSIVELY APPLIED ON LIGHT THEME)
+   ========================================================================== */
+
+:root:not(.dark).custom-cursor-enabled,
+:root:not(.dark).custom-cursor-enabled body {
+  /* 1. I-Beam Text Cursor: True 1:1 Pixel-Crisp Vector (shape-rendering: crispEdges, 100% pure black, zero blur, perfect symmetry) */
+  --cursor-text: url("/cursors/ibeam.svg") 15 15, text;
+
+  /* 2. Grab Cursor: 100% Pixel-Exact WebKit/Chromium Hand SVG */
+  --cursor-grab: url("/cursors/grab.svg") 13 13, grab;
+
+  /* 3. Grabbing Cursor: 100% Pixel-Exact WebKit/Chromium Closed Fist SVG */
+  --cursor-grabbing: url("/cursors/grabbing.svg") 13 13, grabbing;
+}
+
+/* --------------------------------------------------------------------------
+   ELEMENT SELECTORS APPLICATION
+   (Only applies on Light Theme: :root:not(.dark))
+   -------------------------------------------------------------------------- */
+/* 1. All text elements, inputs, editors across the entire app and modals */
+:root:not(.dark).custom-cursor-enabled input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="image"]),
+:root:not(.dark).custom-cursor-enabled textarea,
+:root:not(.dark).custom-cursor-enabled [contenteditable],
+:root:not(.dark).custom-cursor-enabled .cursor-text,
+:root:not(.dark).custom-cursor-enabled .monaco-editor,
+:root:not(.dark).custom-cursor-enabled .monaco-editor *,
+:root:not(.dark).custom-cursor-enabled p,
+:root:not(.dark).custom-cursor-enabled span,
+:root:not(.dark).custom-cursor-enabled label,
+:root:not(.dark).custom-cursor-enabled h1,
+:root:not(.dark).custom-cursor-enabled h2,
+:root:not(.dark).custom-cursor-enabled h3,
+:root:not(.dark).custom-cursor-enabled h4,
+:root:not(.dark).custom-cursor-enabled h5,
+:root:not(.dark).custom-cursor-enabled h6,
+:root:not(.dark).custom-cursor-enabled li,
+:root:not(.dark).custom-cursor-enabled dt,
+:root:not(.dark).custom-cursor-enabled dd,
+:root:not(.dark).custom-cursor-enabled td,
+:root:not(.dark).custom-cursor-enabled th,
+:root:not(.dark).custom-cursor-enabled code,
+:root:not(.dark).custom-cursor-enabled pre,
+:root:not(.dark).custom-cursor-enabled blockquote {
+  cursor: var(--cursor-text);
+}
+
+/* 2. Preserve click / interactive pointer cursors on buttons, links, tabs, switches */
+:root:not(.dark).custom-cursor-enabled button,
+:root:not(.dark).custom-cursor-enabled button *,
+:root:not(.dark).custom-cursor-enabled a,
+:root:not(.dark).custom-cursor-enabled a *,
+:root:not(.dark).custom-cursor-enabled [role="button"],
+:root:not(.dark).custom-cursor-enabled [role="button"] *,
+:root:not(.dark).custom-cursor-enabled [role="tab"],
+:root:not(.dark).custom-cursor-enabled [role="tab"] *,
+:root:not(.dark).custom-cursor-enabled [role="switch"],
+:root:not(.dark).custom-cursor-enabled [role="switch"] *,
+:root:not(.dark).custom-cursor-enabled [role="menuitem"],
+:root:not(.dark).custom-cursor-enabled [role="menuitem"] *,
+:root:not(.dark).custom-cursor-enabled [role="option"],
+:root:not(.dark).custom-cursor-enabled [role="option"] *,
+:root:not(.dark).custom-cursor-enabled .cursor-pointer,
+:root:not(.dark).custom-cursor-enabled .cursor-default,
+:root:not(.dark).custom-cursor-enabled input[type="checkbox"],
+:root:not(.dark).custom-cursor-enabled input[type="radio"],
+:root:not(.dark).custom-cursor-enabled input[type="button"],
+:root:not(.dark).custom-cursor-enabled input[type="submit"] {
+  cursor: revert;
+}
+
+:root:not(.dark).custom-cursor-enabled .cursor-grab,
+:root:not(.dark).custom-cursor-enabled [data-grab="true"] {
+  cursor: var(--cursor-grab) !important;
+}
+
+:root:not(.dark).custom-cursor-enabled .cursor-grabbing,
+:root:not(.dark).custom-cursor-enabled [data-grabbing="true"],
+:root:not(.dark).custom-cursor-enabled .cursor-grab:active {
+  cursor: var(--cursor-grabbing) !important;
+}

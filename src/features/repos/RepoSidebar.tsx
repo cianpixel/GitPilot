@@ -269,8 +269,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                   setMenuFor(r.id);
                 }}
                 className={cn(
-                  "group relative flex items-start gap-2 rounded-md p-2 transition-colors select-none",
-                  searchQuery ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
+                  "group relative flex items-start gap-2 rounded-md p-2 transition-colors select-none cursor-pointer",
                   activeRepoId === r.id
                     ? "bg-accent"
                     : "hover:bg-accent/60",
@@ -279,7 +278,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                 <div
                   className={cn(
                     "mt-0.5 flex shrink-0 items-center justify-center text-muted-foreground/40 group-hover:text-muted-foreground transition-colors",
-                    searchQuery && "opacity-20 cursor-default"
+                    searchQuery ? "opacity-20 cursor-default" : "cursor-grab active:cursor-grabbing"
                   )}
                 >
                   <GripVertical className="size-3.5" />
@@ -296,7 +295,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                       className={cn(
                         "rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-background/40 hover:text-foreground cursor-pointer",
                         (menuFor === r.id || activeRepoId === r.id) &&
-                          "opacity-100",
+                        "opacity-100",
                         "group-hover:opacity-100",
                       )}
                       aria-label="Repository actions"

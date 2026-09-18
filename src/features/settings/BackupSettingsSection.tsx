@@ -94,6 +94,7 @@ export function BackupSettingsSection() {
       const s = useSettingsStore.getState();
       const preferences: Record<string, unknown> = {
         theme: useThemeStore.getState().mode,
+        customCursors: s.customCursors,
         lang: i18n.language,
         changesViewMode: s.changesViewMode,
         reposOrder: useRepoStore.getState().getReposOrder(),
@@ -218,6 +219,7 @@ export function BackupSettingsSection() {
       if (includePrefs && report.preferences) {
         interface PreferencesShape {
           theme?: "light" | "dark" | "system";
+          customCursors?: boolean;
           lang?: string;
           changesViewMode?: "list" | "tree";
           browseUninitialized?: string | boolean;
@@ -254,6 +256,11 @@ export function BackupSettingsSection() {
         // 2. Language
         if (p.lang && p.lang !== i18n.language) {
           i18n.changeLanguage(p.lang);
+        }
+
+        // 2. Custom Cursors
+        if (p.customCursors !== undefined && p.customCursors !== useSettingsStore.getState().customCursors) {
+          useSettingsStore.getState().setCustomCursors(Boolean(p.customCursors));
         }
 
         // 3. SFTP Badge Style

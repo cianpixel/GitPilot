@@ -76,6 +76,10 @@ interface SettingsState {
   setHistoryViewMode: (mode: HistoryViewMode) => void;
   updateHistory: (history: HistorySettings) => void;
 
+  // Custom High-Contrast Cursors
+  customCursors: boolean;
+  setCustomCursors: (enabled: boolean) => void;
+
   // Diff settings
   diffSideBySide: boolean;
   diffIgnoreWhitespace: boolean;
@@ -161,10 +165,30 @@ function readStoredDiffWordWrap(): boolean {
   return localStorage.getItem(STORAGE_KEYS.DIFF_WORD_WRAP) === "true";
 }
 
+function readStoredCustomCursors(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.CUSTOM_CURSORS);
+  return v !== null ? v === "true" : true;
+}
+
+function applyCustomCursors(enabled: boolean) {
+  if (typeof document !== "undefined") {
+    document.documentElement.classList.toggle("custom-cursor-enabled", enabled);
+  }
+}
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   open: false,
   setOpen: (open) => set({ open }),
   toggle: () => set({ open: !get().open }),
+
+  // Custom High-Contrast Cursors
+  customCursors: readStoredCustomCursors(),
+  setCustomCursors: (enabled) => {
+    if (enabled === get().customCursors) return;
+    localStorage.setItem(STORAGE_KEYS.CUSTOM_CURSORS, String(enabled));
+    applyCustomCursors(enabled);
+    set({ customCursors: enabled });
+  },
 
   // SFTP Badge Style
   sftpBadgeStyle: readStoredBadgeStyle(),
@@ -413,3 +437,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
 }));
+
+// Apply on initial load
+applyCustomCursors(readStoredCustomCursors());
+

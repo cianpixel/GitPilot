@@ -405,7 +405,7 @@ export function DiffPane({
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       })
-      .catch(() => {});
+      .catch(() => { });
   }
 
   const isStaged = target === "index_vs_head";
@@ -571,7 +571,7 @@ export function DiffPane({
           minimap: { enabled: false },
           smoothScrolling: true,
           automaticLayout: true,
-          theme: isDark ? "vs-dark" : "light",
+          theme: isDark ? "vs-dark" : "vs",
         });
 
         diffEditorRef.current = editor;
@@ -607,7 +607,7 @@ export function DiffPane({
       wordWrap: wordWrap ? "on" : "off",
       diffWordWrap: wordWrap ? "on" : "off",
     });
-    monaco.editor.setTheme(isDark ? "vs-dark" : "light");
+    monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
   }, [isSideBySide, ignoreWhitespace, wordWrap, isDark]);
 
   // Update Diff Models when content or language changes
@@ -712,7 +712,7 @@ export function DiffPane({
     originalContent !== "" &&
     modifiedContent !== "" &&
     originalContent.replace(/\r\n/g, "\n") ===
-      modifiedContent.replace(/\r\n/g, "\n") &&
+    modifiedContent.replace(/\r\n/g, "\n") &&
     originalContent !== modifiedContent;
 
   const statusBadge = getStatusBadge(activeFileDiff.status);

@@ -4,6 +4,7 @@
  */
 export const STORAGE_KEYS = {
   THEME: "gitpilot.theme",
+  CUSTOM_CURSORS: "gitpilot.customCursors",
   LANG: "gitpilot.lang",
   REPOS_ORDER: "gitpilot.repos.order",
   SFTP_BADGE_STYLE: "gitpilot.sftp.badgeStyle",

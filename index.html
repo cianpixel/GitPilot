@@ -3,8 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>GitPilot</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("gitpilot.theme") || "system";
+          var isDark =
+            mode === "dark" ||
+            (mode === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (isDark) {
+            document.documentElement.classList.add("dark");
+            document.documentElement.style.colorScheme = "dark";
+          } else {
+            document.documentElement.classList.remove("dark");
+            document.documentElement.style.colorScheme = "light";
+          }
+
+          var customCursors = localStorage.getItem("gitpilot.customCursors");
+          if (customCursors === null || customCursors === "true") {
+            document.documentElement.classList.add("custom-cursor-enabled");
+          } else {
+            document.documentElement.classList.remove("custom-cursor-enabled");
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-background text-foreground antialiased">
     <div id="root"></div>

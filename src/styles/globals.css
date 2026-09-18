@@ -1,9 +1,13 @@
+@import "./cursors.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
+    color-scheme: light;
+    caret-color: hsl(var(--foreground));
     --background: 0 0% 100%;
     --foreground: 240 10% 4%;
     --card: 0 0% 100%;
@@ -26,6 +30,8 @@
   }
 
   .dark {
+    color-scheme: dark;
+    caret-color: hsl(var(--foreground));
     --background: 240 10% 4%;
     --foreground: 0 0% 98%;
     --card: 240 6% 6%;

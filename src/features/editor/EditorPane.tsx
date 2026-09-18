@@ -893,7 +893,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         minimap: { enabled: minimap },
       });
     }
-    monaco.editor.setTheme(isDark ? "vs-dark" : "light");
+    monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
   }, [wordWrap, minimap, isDark]);
 
   // Sync Active Tab model into Monaco Editor on activeTabPath change
