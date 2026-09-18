@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default capability set","local":true,"windows":["main"],"permissions":["core:default","shell:default","dialog:default","fs:default","store:default","os:default"]}}
+{"default":{"identifier":"default","description":"Default capability set","local":true,"windows":["main"],"permissions":["core:default","shell:default","dialog:default","fs:default","store:default","os:default","core:app:default"]}}

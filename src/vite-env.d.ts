@@ -4,3 +4,5 @@ declare module "*?worker" {
   const workerConstructor: new () => Worker;
   export default workerConstructor;
 }
+
+declare const __APP_VERSION__: string;

@@ -32,6 +32,7 @@ import { BackupSettingsSection } from "@/features/settings/BackupSettingsSection
 import { useSettingsStore, SftpBadgeStyle } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
+import { useAppVersion } from "@/lib/version";
 
 interface Props {
   open: boolean;
@@ -165,6 +166,7 @@ function freshProviderState(p: ProviderConfig): ProviderFormState {
 
 export function SettingsDialog({ open, onClose }: Props) {
   const { t, i18n } = useTranslation();
+  const appVersion = useAppVersion();
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
   const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
@@ -503,7 +505,7 @@ export function SettingsDialog({ open, onClose }: Props) {
 
                 {/* Footer Info */}
                 <div className="border-t border-border/70 p-3 text-[11px] text-muted-foreground/60 flex items-center justify-between">
-                  <span>GitPilot v0.1.5</span>
+                  <span>GitPilot v{appVersion}</span>
                   <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono">
                     Tauri
                   </span>
