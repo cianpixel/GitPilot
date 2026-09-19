@@ -615,11 +615,15 @@ export function SftpPane() {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {subView === "compare" ? (
               <SftpCompareTable
+                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}`}
                 localBase={repoPath}
                 onOpenDiff={(relPath) => useEditorStore.getState().openDiffTab(relPath)}
               />
             ) : (
-              <SftpRemoteTree localBase={repoPath} />
+              <SftpRemoteTree
+                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}`}
+                localBase={repoPath}
+              />
             )}
           </div>
         </>

@@ -640,7 +640,7 @@ export default function App() {
                         }}
                       />
                     ) : (
-                      <SftpPane />
+                      <SftpPane key={activeRepoId ?? "no-repo"} />
                     )}
                   </div>
                 </div>

@@ -56,6 +56,7 @@ export default {
     moreActions: "Thao tác khác",
     revealInExplorer: "Mở trong File Explorer",
     permanentDelete: "Xóa vĩnh viễn",
+    download: "Tải về",
   },
   accounts: {
     title: "Tài khoản",

@@ -148,12 +148,13 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     return () => window.removeEventListener("click", handleOutsideClick);
   }, []);
 
-  // Sync selectedRemotePaths with activeTabPath
+  // Clear selections and context menus when switching profile or repo
   useEffect(() => {
-    if (activeTabPath) {
-      setSelectedRemotePaths(new Set([activeTabPath]));
-    }
-  }, [activeTabPath]);
+    setSelectedRemotePaths(new Set());
+    setContextMenu(null);
+    setCreatingType(null);
+    setRenamingItem(null);
+  }, [activeProfileId, localBase]);
 
   // Focus rename input on start
   useEffect(() => {
@@ -822,9 +823,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
       {/* Batch Action Bar */}
       {selectedRemotePaths.size > 0 && (
-        <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/60 text-xs shrink-0 animate-in slide-in-from-top-1">
+        <div className="flex items-center justify-between gap-1.5 px-2.5 py-1 bg-muted/30 border-b border-border/60 text-xs shrink-0 animate-in slide-in-from-top-1">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-semibold text-foreground text-[11px]">
+            <span className="font-semibold text-foreground text-[11px] truncate">
               {t("sftp.selectedItems", "{{count}} items selected", {
                 count: selectedRemotePaths.size,
               })}
@@ -832,29 +833,29 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
             <button
               type="button"
               onClick={() => setSelectedRemotePaths(new Set())}
-              className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+              className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer transition-colors shrink-0"
               title={t("actions.clearSelection", "Clear selection")}
             >
               <X className="size-3" />
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               disabled={isTransferring}
               onClick={handleBatchDownload}
-              className="flex items-center gap-1.5 px-2 py-0.5 rounded border border-border bg-background hover:bg-accent hover:text-foreground text-foreground text-[11px] font-medium transition-all shadow-xs disabled:opacity-50 cursor-pointer"
+              className="flex items-center gap-1.5 h-6 px-2 py-0.5 rounded border border-border/70 bg-background/80 hover:bg-accent hover:text-foreground text-foreground text-[11px] font-medium transition-all shadow-2xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
               title={t("sftp.downloadSelected", "Download to Local")}
             >
-              <Download className="size-3 text-primary" />
-              <span>{t("sftp.downloadSelected", "Download to Local")}</span>
+              <Download className="size-3 text-primary shrink-0" />
+              <span className="sftp-batch-btn-label">{t("actions.download", "Download")}</span>
             </button>
             <button
               onClick={handleBatchDelete}
-              className="flex items-center gap-1.5 px-2 py-0.5 rounded border border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 text-[11px] font-medium transition-all shadow-xs cursor-pointer"
+              className="flex items-center gap-1.5 h-6 px-2 py-0.5 rounded border border-border/70 bg-background/80 hover:border-destructive/40 hover:bg-destructive/10 text-muted-foreground hover:text-destructive text-[11px] font-medium transition-all shadow-2xs cursor-pointer whitespace-nowrap"
               title={t("actions.delete", "Delete")}
             >
-              <Trash2 className="size-3" />
-              <span>{t("actions.delete", "Delete")}</span>
+              <Trash2 className="size-3 shrink-0" />
+              <span className="sftp-batch-btn-label">{t("actions.delete", "Delete")}</span>
             </button>
           </div>
         </div>

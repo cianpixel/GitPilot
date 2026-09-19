@@ -49,6 +49,7 @@ export default {
     moreActions: "More actions",
     revealInExplorer: "Reveal in File Explorer",
     permanentDelete: "Delete Permanently",
+    download: "Download",
   },
   accounts: {
     title: "Accounts",

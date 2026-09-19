@@ -189,3 +189,9 @@
     display: none;
   }
 }
+
+@container (max-width: 320px) {
+  .sftp-batch-btn-label {
+    display: none;
+  }
+}
