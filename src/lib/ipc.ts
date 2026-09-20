@@ -953,6 +953,8 @@ export interface SftpCompareResult {
   local_modified_at: string | null;
   remote_size: number | null;
   remote_modified_at: string | null;
+  diff_reason?: "size" | "timestamp" | "checksum" | null;
+  newer_side?: "local" | "remote" | "equal" | null;
 }
 
 export interface SftpRemoteFileContent {
@@ -990,57 +992,86 @@ export const sftp = {
     profileId: string,
     localBase: string,
     remoteBase?: string | null,
+    compareMode?: string | null,
+    hashMaxFileSizeMb?: number | null,
+    hashIgnoreExtensions?: string | null,
   ) =>
     tauriInvoke<SftpCompareResult[]>("sftp_compare_workspace", {
       profileId,
       localBase,
       remoteBase: remoteBase ?? null,
+      compareMode: compareMode ?? null,
+      hashMaxSizeBytes: null, // legacy / not used directly
+      hashMaxSizeMb: hashMaxFileSizeMb ?? null,
+      hashIgnoreExts: hashIgnoreExtensions ?? null,
     }),
   compareSingleFile: (
     profileId: string,
     localBase: string,
     relativePath: string,
+    compareMode?: string | null,
+    hashMaxFileSizeMb?: number | null,
+    hashIgnoreExtensions?: string | null,
   ) =>
     tauriInvoke<SftpCompareResult | null>("sftp_compare_single_file", {
       profileId,
       localBase,
       relativePath,
+      compareMode: compareMode ?? null,
+      hashMaxSizeMb: hashMaxFileSizeMb ?? null,
+      hashIgnoreExts: hashIgnoreExtensions ?? null,
     }),
-  uploadFile: (profileId: string, localPath: string, remotePath: string) =>
+  uploadFile: (
+    profileId: string,
+    localPath: string,
+    remotePath: string,
+    preserveMtime?: boolean,
+  ) =>
     tauriInvoke<number>("sftp_upload_file", {
       profileId,
       localPath,
       remotePath,
+      preserveMtime: preserveMtime ?? null,
     }),
   uploadBatch: (
     profileId: string,
     localBase: string,
     remoteBase: string,
     relativePaths: string[],
+    preserveMtime?: boolean,
   ) =>
     tauriInvoke<number>("sftp_upload_batch", {
       profileId,
       localBase,
       remoteBase,
       relativePaths,
+      preserveMtime: preserveMtime ?? null,
     }),
-  downloadFile: (profileId: string, remotePath: string, localPath: string) =>
+  downloadFile: (
+    profileId: string,
+    remotePath: string,
+    localPath: string,
+    preserveMtime?: boolean,
+  ) =>
     tauriInvoke<number>("sftp_download_file", {
       profileId,
       remotePath,
       localPath,
+      preserveMtime: preserveMtime ?? null,
     }),
   downloadBatch: (
     profileId: string,
     localBase: string,
     remoteBase: string,
     relativePaths: string[],
+    preserveMtime?: boolean,
   ) =>
     tauriInvoke<number>("sftp_download_batch", {
       profileId,
       localBase,
       remoteBase,
       relativePaths,
+      preserveMtime: preserveMtime ?? null,
     }),
   cancelTransfer: () => tauriInvoke<void>("sftp_cancel_transfer"),
   readRemoteFile: (profileId: string, remotePath: string) =>

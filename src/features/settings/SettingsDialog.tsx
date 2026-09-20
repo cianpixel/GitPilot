@@ -10,16 +10,13 @@ import {
   ChevronRight,
   Palette,
   Database,
+  Server,
   Sun,
   Moon,
   Monitor,
   Check,
   Cpu,
   MousePointer2,
-  AlertTriangle,
-  PlusCircle,
-  DownloadCloud,
-  CheckCircle2,
   TextCursor,
   Hand,
 } from "lucide-react";
@@ -29,7 +26,9 @@ import { useThemeStore } from "@/app/theme";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityManagerDialog } from "@/features/identities/GitIdentityManagerDialog";
 import { BackupSettingsSection } from "@/features/settings/BackupSettingsSection";
-import { useSettingsStore, SftpBadgeStyle } from "@/app/settings";
+import { SftpSettingsSection } from "@/features/settings/SftpSettingsSection";
+import { useSftpStore } from "@/features/sftp/store";
+import { useSettingsStore } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useAppVersion } from "@/lib/version";
@@ -39,7 +38,7 @@ interface Props {
   onClose: () => void;
 }
 
-type SettingsTab = "appearance" | "identities" | "ai" | "backup";
+type SettingsTab = "appearance" | "identities" | "sftp" | "ai" | "backup";
 
 interface ProviderConfig {
   id: string;
@@ -168,8 +167,9 @@ export function SettingsDialog({ open, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const appVersion = useAppVersion();
   const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
-  const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
-  const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
+  const sftpServers = useSftpStore((s) => s.servers);
+  const sftpServerCount = sftpServers.length;
+  const loadSftpServers = useSftpStore((s) => s.loadServers);
   const customCursors = useSettingsStore((s) => s.customCursors);
   const setCustomCursors = useSettingsStore((s) => s.setCustomCursors);
 
@@ -200,8 +200,11 @@ export function SettingsDialog({ open, onClose }: Props) {
   const [managerOpen, setManagerOpen] = useState(false);
 
   useEffect(() => {
-    if (open) loadIdentities();
-  }, [open, loadIdentities]);
+    if (open) {
+      loadIdentities();
+      loadSftpServers();
+    }
+  }, [open, loadIdentities, loadSftpServers]);
 
   // Initial DB load on dialog open
   useEffect(() => {
@@ -377,6 +380,13 @@ export function SettingsDialog({ open, onClose }: Props) {
       icon: UserCircle2,
       subtitle: t("settings.identities.subtitle", "Author profiles & credentials"),
       badge: identityCount > 0 ? identityCount : undefined,
+    },
+    {
+      id: "sftp" as const,
+      label: t("sftp.title", "SFTP Sync"),
+      icon: Server,
+      subtitle: t("sftp.tabSubtitle", "Remote servers, compare & transfer options"),
+      badge: sftpServerCount > 0 ? sftpServerCount : undefined,
     },
     {
       id: "ai" as const,
@@ -690,134 +700,18 @@ export function SettingsDialog({ open, onClose }: Props) {
                           </div>
                         </div>
 
-                        {/* SFTP Status Badge Style Section */}
-                        <div className="space-y-3 pt-4 border-t border-border/70">
-                          <div>
-                            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                              {t("sftp.badgeStyle", "Kiểu nhãn trạng thái SFTP")}
-                            </h4>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              {t(
-                                "sftp.badgeStyleHint",
-                                "Tùy chỉnh độ dài nhãn trạng thái tệp trong bảng so sánh SFTP"
-                              )}
-                            </p>
-                          </div>
-
-                          <div className="grid grid-cols-3 gap-3">
-                            {[
-                              {
-                                id: "full" as SftpBadgeStyle,
-                                label: t("sftp.badgeStyleFull", "Đầy đủ (Full)"),
-                                desc: t(
-                                  "sftp.badgeStyleFullDesc",
-                                  "Hiển thị đầy đủ icon và tên trạng thái"
-                                ),
-                                preview: (
-                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
-                                      <AlertTriangle className="size-3 shrink-0" />
-                                      <span>Modified</span>
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
-                                      <PlusCircle className="size-3 shrink-0" />
-                                      <span>Local Only</span>
-                                    </span>
-                                  </div>
-                                ),
-                              },
-                              {
-                                id: "compact" as SftpBadgeStyle,
-                                label: t("sftp.badgeStyleCompact", "Rút gọn (Compact)"),
-                                desc: t(
-                                  "sftp.badgeStyleCompactDesc",
-                                  "Tiết kiệm diện tích với tên viết tắt ngắn"
-                                ),
-                                preview: (
-                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
-                                      <AlertTriangle className="size-3 shrink-0" />
-                                      <span>Mod</span>
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
-                                      <PlusCircle className="size-3 shrink-0" />
-                                      <span>Local</span>
-                                    </span>
-                                  </div>
-                                ),
-                              },
-                              {
-                                id: "icon_only" as SftpBadgeStyle,
-                                label: t("sftp.badgeStyleIconOnly", "Chỉ biểu tượng (Icon only)"),
-                                desc: t(
-                                  "sftp.badgeStyleIconOnlyDesc",
-                                  "Siêu gọn gàng, hiển thị tối đa tên file"
-                                ),
-                                preview: (
-                                  <div className="flex items-center gap-1.5 flex-wrap min-h-6">
-                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0">
-                                      <AlertTriangle className="size-3 shrink-0" />
-                                    </span>
-                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-blue-500/10 text-blue-500 border border-blue-500/20 shrink-0">
-                                      <PlusCircle className="size-3 shrink-0" />
-                                    </span>
-                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-purple-500/10 text-purple-500 border border-purple-500/20 shrink-0">
-                                      <DownloadCloud className="size-3 shrink-0" />
-                                    </span>
-                                    <span className="inline-flex items-center justify-center p-1 rounded text-[10px] font-medium bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 shrink-0">
-                                      <CheckCircle2 className="size-3 shrink-0" />
-                                    </span>
-                                  </div>
-                                ),
-                              },
-                            ].map((styleItem) => {
-                              const isSelected = sftpBadgeStyle === styleItem.id;
-                              return (
-                                <button
-                                  key={styleItem.id}
-                                  type="button"
-                                  onClick={() => setSftpBadgeStyle(styleItem.id)}
-                                  className={cn(
-                                    "relative flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
-                                    isSelected
-                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20 shadow-xs"
-                                      : "border-border bg-card/40 hover:bg-accent/40 hover:border-border/80"
-                                  )}
-                                >
-                                  {isSelected && (
-                                    <div className="absolute right-3 top-3 flex size-4.5 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                                      <Check className="size-3 stroke-3" />
-                                    </div>
-                                  )}
-                                  <div className="w-full flex items-center min-h-6">
-                                    {styleItem.preview}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-semibold text-foreground">
-                                      {styleItem.label}
-                                    </div>
-                                    <div className="text-[10px] text-muted-foreground line-clamp-2 mt-0.5">
-                                      {styleItem.desc}
-                                    </div>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
                         {/* Custom Cursor Section */}
                         <div className="space-y-3 pt-4 border-t border-border/70">
                           <div className="flex items-center justify-between gap-4">
                             <div>
                               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                                 <MousePointer2 className="size-3.5 text-primary" />
-                                <span>{t("settings.appearance.customCursors", "Con trỏ chuột tùy chỉnh (High-Contrast)")}</span>
+                                <span>{t("settings.appearance.customCursors", "Custom Cursors (High-Contrast)")}</span>
                               </h4>
                               <p className="text-xs text-muted-foreground mt-0.5 max-w-md">
                                 {t(
                                   "settings.appearance.customCursorsHint",
-                                  "Sử dụng bộ con trỏ SVG thanh mảnh, có viền tương phản cao để chống lỗi tàng hình / sai màu trên theme sáng Windows."
+                                  "Use handcrafted slender SVG cursors with high-contrast outlines to fix invisible/white cursor issues on Windows Light theme."
                                 )}
                               </p>
                             </div>
@@ -846,25 +740,25 @@ export function SettingsDialog({ open, onClose }: Props) {
                           <div className="grid grid-cols-2 gap-3 pt-1">
                             <div
                               className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-text transition-all hover:bg-accent/40 hover:border-border select-none"
-                              title={t("settings.appearance.cursorTextDemo", "Di chuột vào đây để thử con trỏ văn bản")}
+                              title={t("settings.appearance.cursorTextDemo", "Hover here to test text cursor")}
                             >
                               <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
                                 <TextCursor className="size-4" />
                               </div>
                               <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                                {t("settings.appearance.cursorTextLabel", "Văn bản (I-Beam)")}
+                                {t("settings.appearance.cursorTextLabel", "Text (I-Beam)")}
                               </span>
                             </div>
 
                             <div
                               className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-grab active:cursor-grabbing transition-all hover:bg-accent/40 hover:border-border select-none"
-                              title={t("settings.appearance.cursorGrabDemo", "Di chuột và nhấn giữ để thử con trỏ kéo thả")}
+                              title={t("settings.appearance.cursorGrabDemo", "Hover & hold click to test grab cursor")}
                             >
                               <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
                                 <Hand className="size-4" />
                               </div>
                               <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                                {t("settings.appearance.cursorGrabLabel", "Kéo thả (Grab / Pan)")}
+                                {t("settings.appearance.cursorGrabLabel", "Grab / Pan")}
                               </span>
                             </div>
                           </div>
@@ -969,7 +863,21 @@ export function SettingsDialog({ open, onClose }: Props) {
                       </motion.div>
                     )}
 
-                    {/* TAB 3: AI COMMIT MESSAGES */}
+                    {/* TAB 3: SFTP */}
+                    {activeTab === "sftp" && (
+                      <motion.div
+                        key="tab-sftp"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="space-y-4"
+                      >
+                        <SftpSettingsSection />
+                      </motion.div>
+                    )}
+
+                    {/* TAB 4: AI COMMIT MESSAGES */}
                     {activeTab === "ai" && (
                       <motion.div
                         key="tab-ai"

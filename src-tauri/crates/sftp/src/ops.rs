@@ -1,9 +1,10 @@
 use crate::client::SftpConnection;
 use crate::error::SftpError;
-use crate::types::{FileCompareResult, RemoteFileContent, RemoteItem, SyncStatus};
+use crate::types::{CompareMode, FileCompareResult, RemoteFileContent, RemoteItem, SyncStatus};
 use chrono::{DateTime, TimeZone, Utc};
 use gitpilot_db::SftpProfileRecord;
 use ignore::WalkBuilder;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -174,14 +175,124 @@ fn collect_remote_tree(
     Ok(())
 }
 
+const MTIME_TOLERANCE_SECS: i64 = 2;
+
+fn compare_timestamps(
+    local_time: Option<DateTime<Utc>>,
+    remote_time: Option<DateTime<Utc>>,
+) -> (bool, Option<String>) {
+    match (local_time, remote_time) {
+        (Some(loc), Some(rem)) => {
+            let diff = loc.signed_duration_since(rem).num_seconds();
+            if diff.abs() <= MTIME_TOLERANCE_SECS {
+                (true, Some("equal".into()))
+            } else if diff > 0 {
+                (false, Some("local".into()))
+            } else {
+                (false, Some("remote".into()))
+            }
+        }
+        (Some(_), None) => (false, Some("local".into())),
+        (None, Some(_)) => (false, Some("remote".into())),
+        (None, None) => (true, Some("equal".into())),
+    }
+}
+
+fn hash_local_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 32 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn hash_remote_file(
+    session: &ssh2::Session,
+    sftp: &ssh2::Sftp,
+    remote_path: &str,
+    max_stream_bytes: u64,
+) -> Option<String> {
+    if let Ok(mut channel) = session.channel_session() {
+        let escaped = remote_path.replace('\'', "'\\''");
+        let cmd = format!(
+            "sha256sum '{}' 2>/dev/null || shasum -a 256 '{}' 2>/dev/null",
+            escaped, escaped
+        );
+        if channel.exec(&cmd).is_ok() {
+            let mut output = String::new();
+            let _ = channel.read_to_string(&mut output);
+            let _ = channel.wait_close();
+            if let Some(hash) = output.split_whitespace().next() {
+                if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Some(hash.to_lowercase());
+                }
+            }
+        }
+    }
+
+    if let Ok(mut remote_file) = sftp.open(Path::new(remote_path)) {
+        let size = remote_file.stat().ok().and_then(|s| s.size).unwrap_or(0);
+        if size <= max_stream_bytes {
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; 32 * 1024];
+            loop {
+                match remote_file.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => hasher.update(&buf[..n]),
+                    Err(_) => return None,
+                }
+            }
+            return Some(format!("{:x}", hasher.finalize()));
+        }
+    }
+
+    None
+}
+
+fn is_extension_ignored(path_str: &str, ignored_exts: &[String]) -> bool {
+    if ignored_exts.is_empty() {
+        return false;
+    }
+    let p = Path::new(path_str);
+    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+        let clean_ext = ext.trim().to_lowercase();
+        return ignored_exts.iter().any(|ig| ig == &clean_ext);
+    }
+    false
+}
+
 /// Compare local directory with remote directory.
 /// Returns a list of FileCompareResult for files that differ or are unique.
 pub fn compare_workspace(
     profile: &SftpProfileRecord,
     local_base: &Path,
     remote_base: &str,
+    compare_mode: Option<&str>,
+    hash_max_size_mb: Option<u64>,
+    hash_ignore_exts: Option<&str>,
 ) -> Result<Vec<FileCompareResult>, SftpError> {
+    let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
     let conn = SftpConnection::connect(profile)?;
+
+    let default_ignore_exts = "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
+    let exts_str = hash_ignore_exts.unwrap_or(default_ignore_exts);
+    let ignored_ext_list: Vec<String> = exts_str
+        .split([',', ';', ' ', '\n', '\r'])
+        .map(|s| s.trim().trim_start_matches('.').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let max_hash_bytes = match hash_max_size_mb {
+        Some(0) => u64::MAX,
+        Some(mb) => mb.saturating_mul(1024 * 1024),
+        None => 10 * 1024 * 1024,
+    };
 
     let ignore_patterns: Vec<String> = profile
         .ignore_patterns
@@ -264,10 +375,76 @@ pub fn compare_workspace(
         match (local_entry, remote_entry) {
             (Some(&(local_dir, local_sz, local_mtime)), Some(rem)) => {
                 let is_dir = local_dir || rem.is_dir;
-                let status = if is_dir || local_sz == rem.size {
-                    SyncStatus::Synced
+                let (status, diff_reason, newer_side) = if is_dir {
+                    (SyncStatus::Synced, None, None)
                 } else {
-                    SyncStatus::Modified
+                    let size_differs = local_sz != rem.size;
+                    let (times_match, side) = compare_timestamps(local_mtime, rem.mtime);
+
+                    match mode {
+                        CompareMode::SizeOnly => {
+                            if size_differs {
+                                (SyncStatus::Modified, Some("size".to_string()), side)
+                            } else {
+                                (SyncStatus::Synced, None, side)
+                            }
+                        }
+                        CompareMode::SizeMtime => {
+                            if size_differs {
+                                (SyncStatus::Modified, Some("size".to_string()), side)
+                            } else if !times_match {
+                                (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                            } else {
+                                (SyncStatus::Synced, None, side)
+                            }
+                        }
+                        CompareMode::Checksum => {
+                            if size_differs {
+                                (SyncStatus::Modified, Some("size".to_string()), side)
+                            } else if is_extension_ignored(&rel, &ignored_ext_list)
+                                || local_sz > max_hash_bytes
+                            {
+                                if !times_match {
+                                    (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                                } else {
+                                    (SyncStatus::Synced, None, side)
+                                }
+                            } else {
+                                let local_file_path = local_base.join(Path::new(&rel));
+                                let rem_prefix = if remote_base.is_empty() {
+                                    &profile.remote_path
+                                } else {
+                                    remote_base
+                                };
+                                let remote_file_path =
+                                    format!("{}/{}", rem_prefix.trim_end_matches('/'), rel);
+                                let local_hash = hash_local_file(&local_file_path);
+                                let remote_hash = hash_remote_file(
+                                    &conn.session,
+                                    &conn.sftp,
+                                    &remote_file_path,
+                                    max_hash_bytes.min(10 * 1024 * 1024),
+                                );
+
+                                match (local_hash, remote_hash) {
+                                    (Some(lh), Some(rh)) => {
+                                        if lh != rh {
+                                            (SyncStatus::Modified, Some("checksum".to_string()), side)
+                                        } else {
+                                            (SyncStatus::Synced, None, side)
+                                        }
+                                    }
+                                    _ => {
+                                        if !times_match {
+                                            (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                                        } else {
+                                            (SyncStatus::Synced, None, side)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 };
 
                 results.push(FileCompareResult {
@@ -278,6 +455,8 @@ pub fn compare_workspace(
                     local_modified_at: local_mtime,
                     remote_size: Some(rem.size),
                     remote_modified_at: rem.mtime,
+                    diff_reason,
+                    newer_side,
                 });
             }
             (Some(&(local_dir, local_sz, local_mtime)), None) => {
@@ -289,6 +468,8 @@ pub fn compare_workspace(
                     local_modified_at: local_mtime,
                     remote_size: None,
                     remote_modified_at: None,
+                    diff_reason: None,
+                    newer_side: Some("local".into()),
                 });
             }
             (None, Some(rem)) => {
@@ -300,6 +481,8 @@ pub fn compare_workspace(
                     local_modified_at: None,
                     remote_size: Some(rem.size),
                     remote_modified_at: rem.mtime,
+                    diff_reason: None,
+                    newer_side: Some("remote".into()),
                 });
             }
             (None, None) => {}
@@ -321,7 +504,25 @@ pub fn compare_single_file(
     profile: &SftpProfileRecord,
     local_base: &Path,
     relative_path: &str,
+    compare_mode: Option<&str>,
+    hash_max_size_mb: Option<u64>,
+    hash_ignore_exts: Option<&str>,
 ) -> Result<Option<FileCompareResult>, SftpError> {
+    let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
+    let default_ignore_exts = "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
+    let exts_str = hash_ignore_exts.unwrap_or(default_ignore_exts);
+    let ignored_ext_list: Vec<String> = exts_str
+        .split([',', ';', ' ', '\n', '\r'])
+        .map(|s| s.trim().trim_start_matches('.').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let max_hash_bytes = match hash_max_size_mb {
+        Some(0) => u64::MAX,
+        Some(mb) => mb.saturating_mul(1024 * 1024),
+        None => 10 * 1024 * 1024,
+    };
+
     let clean_rel = relative_path
         .replace('\\', "/")
         .trim_start_matches('/')
@@ -363,16 +564,73 @@ pub fn compare_single_file(
     }
 
     let is_dir = local_is_dir || remote_is_dir;
-    let status = match (local_exists, remote_exists) {
+    let (status, diff_reason, newer_side) = match (local_exists, remote_exists) {
         (true, true) => {
-            if is_dir || local_size == remote_size {
-                SyncStatus::Synced
+            if is_dir {
+                (SyncStatus::Synced, None, None)
             } else {
-                SyncStatus::Modified
+                let size_differs = local_size.unwrap_or(0) != remote_size.unwrap_or(0);
+                let (times_match, side) = compare_timestamps(local_mtime, remote_mtime);
+
+                match mode {
+                    CompareMode::SizeOnly => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else {
+                            (SyncStatus::Synced, None, side)
+                        }
+                    }
+                    CompareMode::SizeMtime => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else if !times_match {
+                            (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                        } else {
+                            (SyncStatus::Synced, None, side)
+                        }
+                    }
+                    CompareMode::Checksum => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else if is_extension_ignored(&clean_rel, &ignored_ext_list)
+                            || local_size.unwrap_or(0) > max_hash_bytes
+                        {
+                            if !times_match {
+                                (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                            } else {
+                                (SyncStatus::Synced, None, side)
+                            }
+                        } else {
+                            let local_hash = hash_local_file(&local_full_path);
+                            let remote_hash = hash_remote_file(
+                                &conn.session,
+                                &conn.sftp,
+                                &remote_target,
+                                max_hash_bytes.min(10 * 1024 * 1024),
+                            );
+                            match (local_hash, remote_hash) {
+                                (Some(lh), Some(rh)) => {
+                                    if lh != rh {
+                                        (SyncStatus::Modified, Some("checksum".to_string()), side)
+                                    } else {
+                                        (SyncStatus::Synced, None, side)
+                                    }
+                                }
+                                _ => {
+                                    if !times_match {
+                                        (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                                    } else {
+                                        (SyncStatus::Synced, None, side)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        (true, false) => SyncStatus::LocalOnly,
-        (false, true) => SyncStatus::RemoteOnly,
+        (true, false) => (SyncStatus::LocalOnly, None, Some("local".to_string())),
+        (false, true) => (SyncStatus::RemoteOnly, None, Some("remote".to_string())),
         (false, false) => unreachable!(),
     };
 
@@ -384,6 +642,8 @@ pub fn compare_single_file(
         local_modified_at: local_mtime,
         remote_size,
         remote_modified_at: remote_mtime,
+        diff_reason,
+        newer_side,
     }))
 }
 
@@ -428,6 +688,7 @@ pub fn upload_file_with_progress_cancel(
     local_path: &Path,
     remote_path: &str,
     created_dirs: &mut std::collections::HashSet<String>,
+    preserve_mtime: bool,
     mut on_progress: impl FnMut(u64, u64),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<u64, SftpError> {
@@ -470,6 +731,30 @@ pub fn upload_file_with_progress_cancel(
         on_progress(uploaded_bytes, total_size);
     }
 
+    drop(remote_file);
+
+    // Preserve local modified timestamp on remote target if enabled
+    if preserve_mtime {
+        if let Ok(meta) = local_path.metadata() {
+            if let Ok(mtime) = meta.modified() {
+                if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
+                    let secs = dur.as_secs();
+                    let stat = ssh2::FileStat {
+                        size: None,
+                        uid: None,
+                        gid: None,
+                        perm: None,
+                        atime: Some(secs),
+                        mtime: Some(secs),
+                    };
+                    if let Err(e) = sftp.setstat(remote_target, stat) {
+                        tracing::debug!("Failed to preserve mtime on remote {}: {}", remote_path, e);
+                    }
+                }
+            }
+        }
+    }
+
     Ok(uploaded_bytes)
 }
 
@@ -485,6 +770,7 @@ pub fn upload_file_with_progress(
         local_path,
         remote_path,
         created_dirs,
+        true,
         on_progress,
         || false,
     )
@@ -504,6 +790,7 @@ pub fn upload_batch_cancel(
     local_root: &Path,
     remote_prefix: &str,
     relative_paths: &[String],
+    preserve_mtime: bool,
     mut on_progress: impl FnMut(&str, usize, usize, u32, u32, bool),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<usize, SftpError> {
@@ -652,6 +939,7 @@ pub fn upload_batch_cancel(
             &local_file,
             &rem_file,
             &mut created_dirs,
+            preserve_mtime,
             &mut on_byte_progress,
             &is_cancelled,
         ) {
@@ -686,6 +974,7 @@ pub fn upload_batch(
         local_root,
         remote_prefix,
         relative_paths,
+        true,
         on_progress,
         || false,
     )
@@ -704,6 +993,7 @@ pub fn download_file_with_progress_cancel(
     sftp: &ssh2::Sftp,
     remote_path: &str,
     local_path: &Path,
+    preserve_mtime: bool,
     mut on_progress: impl FnMut(u64, u64),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<u64, SftpError> {
@@ -720,9 +1010,10 @@ pub fn download_file_with_progress_cancel(
         SftpError::Sftp(format!("Failed to open remote file {}: {}", remote_path, e))
     })?;
 
-    let total_size = remote_file
-        .stat()
-        .map(|st| st.size.unwrap_or(0))
+    let remote_stat = remote_file.stat().ok();
+    let total_size = remote_stat
+        .as_ref()
+        .and_then(|st| st.size)
         .unwrap_or(0);
 
     let mut local_file = std::fs::File::create(local_path).map_err(SftpError::Io)?;
@@ -747,6 +1038,19 @@ pub fn download_file_with_progress_cancel(
         on_progress(downloaded_bytes, total_size);
     }
 
+    drop(remote_file);
+    drop(local_file);
+
+    // Preserve remote modified timestamp on local file if enabled
+    if preserve_mtime {
+        if let Some(stat) = remote_stat {
+            if let Some(mtime_sec) = stat.mtime {
+                let ft = filetime::FileTime::from_unix_time(mtime_sec as i64, 0);
+                let _ = filetime::set_file_mtime(local_path, ft);
+            }
+        }
+    }
+
     Ok(downloaded_bytes)
 }
 
@@ -756,7 +1060,7 @@ pub fn download_file_with_progress(
     local_path: &Path,
     on_progress: impl FnMut(u64, u64),
 ) -> Result<u64, SftpError> {
-    download_file_with_progress_cancel(sftp, remote_path, local_path, on_progress, || false)
+    download_file_with_progress_cancel(sftp, remote_path, local_path, true, on_progress, || false)
 }
 
 pub fn download_file_with_sftp(
@@ -807,6 +1111,7 @@ pub fn download_batch_cancel(
     local_root: &Path,
     remote_prefix: &str,
     relative_paths: &[String],
+    preserve_mtime: bool,
     mut on_progress: impl FnMut(&str, usize, usize, u32, u32, bool),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<usize, SftpError> {
@@ -899,6 +1204,7 @@ pub fn download_batch_cancel(
             &conn.sftp,
             &rem_file,
             &local_file,
+            preserve_mtime,
             &mut on_byte_progress,
             &is_cancelled,
         ) {
@@ -933,6 +1239,7 @@ pub fn download_batch(
         local_root,
         remote_prefix,
         relative_paths,
+        true,
         on_progress,
         || false,
     )

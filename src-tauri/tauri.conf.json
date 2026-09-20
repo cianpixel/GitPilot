@@ -30,7 +30,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "category": "DeveloperTool",
     "shortDescription": "Git GUI with multi-account + AI commit messages",
     "longDescription": "GitPilot is a cross-platform Git GUI built with Tauri v2 and Rust. It supports multi-account management, AI-generated commit messages, and a calm, keyboard-driven UI."

@@ -20,6 +20,30 @@ pub enum SyncStatus {
     RemoteOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareMode {
+    SizeMtime,
+    SizeOnly,
+    Checksum,
+}
+
+impl Default for CompareMode {
+    fn default() -> Self {
+        Self::SizeMtime
+    }
+}
+
+impl From<&str> for CompareMode {
+    fn from(s: &str) -> Self {
+        match s {
+            "size_only" | "size" => Self::SizeOnly,
+            "checksum" | "hash" => Self::Checksum,
+            _ => Self::SizeMtime,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileCompareResult {
     pub relative_path: String,
@@ -29,6 +53,10 @@ pub struct FileCompareResult {
     pub local_modified_at: Option<DateTime<Utc>>,
     pub remote_size: Option<u64>,
     pub remote_modified_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_side: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

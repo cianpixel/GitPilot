@@ -1492,10 +1492,12 @@ version = "0.1.6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "filetime",
  "gitpilot-db",
  "ignore",
  "serde",
  "serde_json",
+ "sha2",
  "ssh2",
  "thiserror 1.0.69",
  "tokio",

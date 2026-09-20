@@ -257,14 +257,24 @@ pub async fn sftp_compare_workspace(
     profile_id: String,
     local_base: String,
     remote_base: Option<String>,
+    compare_mode: Option<String>,
+    hash_max_size_mb: Option<u64>,
+    hash_ignore_exts: Option<String>,
 ) -> CommandResult<Vec<sftp::FileCompareResult>> {
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
     let rem_base = remote_base.unwrap_or_default();
 
     tokio::task::spawn_blocking(move || {
-        sftp::compare_workspace(&profile, &local_path, &rem_base)
-            .map_err(|e| CommandError::Io(e.to_string()))
+        sftp::compare_workspace(
+            &profile,
+            &local_path,
+            &rem_base,
+            compare_mode.as_deref(),
+            hash_max_size_mb,
+            hash_ignore_exts.as_deref(),
+        )
+        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))?
@@ -276,13 +286,23 @@ pub async fn sftp_compare_single_file(
     profile_id: String,
     local_base: String,
     relative_path: String,
+    compare_mode: Option<String>,
+    hash_max_size_mb: Option<u64>,
+    hash_ignore_exts: Option<String>,
 ) -> CommandResult<Option<sftp::FileCompareResult>> {
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
 
     tokio::task::spawn_blocking(move || {
-        sftp::compare_single_file(&profile, &local_path, &relative_path)
-            .map_err(|e| CommandError::Io(e.to_string()))
+        sftp::compare_single_file(
+            &profile,
+            &local_path,
+            &relative_path,
+            compare_mode.as_deref(),
+            hash_max_size_mb,
+            hash_ignore_exts.as_deref(),
+        )
+        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))?
@@ -303,6 +323,7 @@ pub async fn sftp_upload_file(
     profile_id: String,
     local_path: String,
     remote_path: String,
+    preserve_mtime: Option<bool>,
 ) -> CommandResult<u64> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
@@ -311,6 +332,7 @@ pub async fn sftp_upload_file(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| local_path.clone());
+    let preserve = preserve_mtime.unwrap_or(true);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -334,6 +356,7 @@ pub async fn sftp_upload_file(
                 &parent,
                 &rem_parent,
                 &[rel_name],
+                preserve,
                 |file, cur, tot, file_percent, overall_percent, ok| {
                     let _ = app_clone.emit(
                         "sftp-progress",
@@ -367,6 +390,7 @@ pub async fn sftp_upload_file(
                 &local,
                 &remote_path,
                 &mut created_dirs,
+                preserve,
                 move |current_bytes, total_bytes| {
                     let percent = if total_bytes > 0 {
                         ((current_bytes as f64 / total_bytes as f64) * 100.0).round() as u32
@@ -414,10 +438,12 @@ pub async fn sftp_upload_batch(
     local_base: String,
     remote_base: String,
     relative_paths: Vec<String>,
+    preserve_mtime: Option<bool>,
 ) -> CommandResult<usize> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
     let local_root = Path::new(&local_base).to_path_buf();
+    let preserve = preserve_mtime.unwrap_or(true);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -429,6 +455,7 @@ pub async fn sftp_upload_batch(
             &local_root,
             &remote_base,
             &relative_paths,
+            preserve,
             |file, cur, tot, file_percent, overall_percent, ok| {
                 let _ = app_clone.emit(
                     "sftp-progress",
@@ -458,6 +485,7 @@ pub async fn sftp_download_file(
     profile_id: String,
     remote_path: String,
     local_path: String,
+    preserve_mtime: Option<bool>,
 ) -> CommandResult<u64> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
@@ -466,6 +494,7 @@ pub async fn sftp_download_file(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| remote_path.clone());
+    let preserve = preserve_mtime.unwrap_or(true);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -479,6 +508,7 @@ pub async fn sftp_download_file(
             &conn.sftp,
             &remote_path,
             &local,
+            preserve,
             move |current_bytes, total_bytes| {
                 let percent = if total_bytes > 0 {
                     ((current_bytes as f64 / total_bytes as f64) * 100.0).round() as u32
@@ -514,10 +544,12 @@ pub async fn sftp_download_batch(
     local_base: String,
     remote_base: String,
     relative_paths: Vec<String>,
+    preserve_mtime: Option<bool>,
 ) -> CommandResult<usize> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
     let local_root = Path::new(&local_base).to_path_buf();
+    let preserve = preserve_mtime.unwrap_or(true);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -529,6 +561,7 @@ pub async fn sftp_download_batch(
             &local_root,
             &remote_base,
             &relative_paths,
+            preserve,
             |file, cur, tot, file_percent, overall_percent, ok| {
                 let _ = app_clone.emit(
                     "sftp-progress",

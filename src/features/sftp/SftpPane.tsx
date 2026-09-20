@@ -21,6 +21,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "./store";
+import { useSettingsStore } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import type { SftpProfile } from "@/lib/ipc";
 import { SftpProfileModal } from "./SftpProfileModal";
@@ -34,6 +35,8 @@ export function SftpPane() {
   const activeRepo = repos.find((r) => r.id === currentRepoId);
   const repoId = activeRepo?.id ?? null;
   const repoPath = activeRepo?.path ?? "";
+  const sftpCompareMode = useSettingsStore((s) => s.sftpCompareMode);
+  const setSftpCompareMode = useSettingsStore((s) => s.setSftpCompareMode);
 
   const {
     servers,
@@ -338,6 +341,63 @@ export function SftpPane() {
                     )}
                   >
                     <List className="size-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Compare Mode Selector */}
+              {subView === "compare" && (
+                <div className="flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50 text-[10px] shrink-0">
+                  <button
+                    onClick={() => {
+                      if (sftpCompareMode !== "size_mtime") {
+                        setSftpCompareMode("size_mtime");
+                        if (repoPath) scanCompare(repoPath);
+                      }
+                    }}
+                    title={t("sftp.modeSizeMtimeHint", "Compare by size and modified timestamp (recommended)")}
+                    className={cn(
+                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
+                      sftpCompareMode === "size_mtime"
+                        ? "bg-background text-foreground shadow-xs font-semibold"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
+                    )}
+                  >
+                    {t("sftp.modeSizeMtimeShort", "Size+Time")}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (sftpCompareMode !== "size_only") {
+                        setSftpCompareMode("size_only");
+                        if (repoPath) scanCompare(repoPath);
+                      }
+                    }}
+                    title={t("sftp.modeSizeOnlyHint", "Compare by file size only")}
+                    className={cn(
+                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
+                      sftpCompareMode === "size_only"
+                        ? "bg-background text-foreground shadow-xs font-semibold"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
+                    )}
+                  >
+                    {t("sftp.modeSizeOnlyShort", "Size")}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (sftpCompareMode !== "checksum") {
+                        setSftpCompareMode("checksum");
+                        if (repoPath) scanCompare(repoPath);
+                      }
+                    }}
+                    title={t("sftp.modeChecksumHint", "Deep content comparison via SHA256 checksum")}
+                    className={cn(
+                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
+                      sftpCompareMode === "checksum"
+                        ? "bg-background text-foreground shadow-xs font-semibold"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
+                    )}
+                  >
+                    {t("sftp.modeChecksumShort", "Hash")}
                   </button>
                 </div>
               )}

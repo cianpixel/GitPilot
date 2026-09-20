@@ -4,6 +4,7 @@ import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
+import { useSettingsStore } from "@/app/settings";
 
 export interface SftpProgressInfo {
   file: string;
@@ -722,10 +723,16 @@ export const useSftpStore = create<SftpState>((set, get) => {
 
       set({ isScanning: true });
       try {
+        const settings = useSettingsStore.getState();
+        const hashMaxSizeMb = settings.sftpHashMaxSizeEnabled ? settings.sftpHashMaxFileSizeMb : 0;
+        const hashIgnoreExts = settings.sftpHashIgnoreExtsEnabled ? settings.sftpHashIgnoreExtensions : "";
         const results = await ipc.sftp.compareWorkspace(
           activeProfileId,
           localBase,
           profile.remote_path,
+          settings.sftpCompareMode,
+          hashMaxSizeMb,
+          hashIgnoreExts,
         );
         set({
           compareResults: results,
@@ -814,6 +821,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           paths,
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
@@ -878,6 +886,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           paths,
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
@@ -949,6 +958,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           targets,
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
@@ -1016,6 +1026,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           targets,
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
@@ -1080,6 +1091,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           [cleanRel],
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths([cleanRel]);
         const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
@@ -1150,6 +1162,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           localBase,
           profile.remote_path,
           [cleanRel],
+          useSettingsStore.getState().sftpPreserveMtime,
         );
         closeDiffTabsForPaths([cleanRel]);
         const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
@@ -1240,7 +1253,17 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!base) return;
 
       try {
-        const result = await ipc.sftp.compareSingleFile(activeProfileId, base, cleanRel);
+        const settings = useSettingsStore.getState();
+        const hashMaxSizeMb = settings.sftpHashMaxSizeEnabled ? settings.sftpHashMaxFileSizeMb : 0;
+        const hashIgnoreExts = settings.sftpHashIgnoreExtsEnabled ? settings.sftpHashIgnoreExtensions : "";
+        const result = await ipc.sftp.compareSingleFile(
+          activeProfileId,
+          base,
+          cleanRel,
+          settings.sftpCompareMode,
+          hashMaxSizeMb,
+          hashIgnoreExts,
+        );
         const current = get().compareResults;
         const cleanLower = cleanRel.toLowerCase();
 

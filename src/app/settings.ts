@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { STORAGE_KEYS } from "@/lib/storageKeys";
 
 export type SftpBadgeStyle = "full" | "compact" | "icon_only";
+export type SftpCompareMode = "size_mtime" | "size_only" | "checksum";
+export const DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS =
+  "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
+export const DEFAULT_SFTP_HASH_MAX_SIZE_MB = 10;
 export type ChangesViewMode = "list" | "tree";
 export type HistoryViewMode = "list" | "tree";
 export type HistoryPlacement = "right" | "bottom";
@@ -38,6 +42,20 @@ interface SettingsState {
   // SFTP Badge Style
   sftpBadgeStyle: SftpBadgeStyle;
   setSftpBadgeStyle: (style: SftpBadgeStyle) => void;
+
+  // SFTP Compare Mode
+  sftpCompareMode: SftpCompareMode;
+  setSftpCompareMode: (mode: SftpCompareMode) => void;
+  sftpHashIgnoreExtensions: string;
+  setSftpHashIgnoreExtensions: (exts: string) => void;
+  sftpHashIgnoreExtsEnabled: boolean;
+  setSftpHashIgnoreExtsEnabled: (enabled: boolean) => void;
+  sftpHashMaxFileSizeMb: number;
+  setSftpHashMaxFileSizeMb: (mb: number) => void;
+  sftpHashMaxSizeEnabled: boolean;
+  setSftpHashMaxSizeEnabled: (enabled: boolean) => void;
+  sftpPreserveMtime: boolean;
+  setSftpPreserveMtime: (preserve: boolean) => void;
 
   // Changes View Mode (List vs Tree)
   changesViewMode: ChangesViewMode;
@@ -94,6 +112,38 @@ interface SettingsState {
 function readStoredBadgeStyle(): SftpBadgeStyle {
   const v = localStorage.getItem(STORAGE_KEYS.SFTP_BADGE_STYLE);
   return v === "full" || v === "compact" || v === "icon_only" ? v : "compact";
+}
+
+function readStoredCompareMode(): SftpCompareMode {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_COMPARE_MODE);
+  return v === "size_mtime" || v === "size_only" || v === "checksum" ? v : "size_mtime";
+}
+
+function readStoredHashIgnoreExts(): string {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS);
+  return v !== null ? v : DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS;
+}
+
+function readStoredHashIgnoreExtsEnabled(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS_ENABLED);
+  return v !== null ? v === "true" : true;
+}
+
+function readStoredHashMaxSizeMb(): number {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_MB);
+  if (!v) return DEFAULT_SFTP_HASH_MAX_SIZE_MB;
+  const n = Number(v);
+  return Number.isNaN(n) ? DEFAULT_SFTP_HASH_MAX_SIZE_MB : Math.max(0, n);
+}
+
+function readStoredHashMaxSizeEnabled(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_ENABLED);
+  return v !== null ? v === "true" : true;
+}
+
+function readStoredPreserveMtime(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_PRESERVE_MTIME);
+  return v !== null ? v === "true" : true;
 }
 
 function readStoredChangesViewMode(): ChangesViewMode {
@@ -196,6 +246,39 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (style === get().sftpBadgeStyle) return;
     localStorage.setItem(STORAGE_KEYS.SFTP_BADGE_STYLE, style);
     set({ sftpBadgeStyle: style });
+  },
+
+  // SFTP Compare Mode
+  sftpCompareMode: readStoredCompareMode(),
+  setSftpCompareMode: (mode) => {
+    if (mode === get().sftpCompareMode) return;
+    localStorage.setItem(STORAGE_KEYS.SFTP_COMPARE_MODE, mode);
+    set({ sftpCompareMode: mode });
+  },
+  sftpHashIgnoreExtensions: readStoredHashIgnoreExts(),
+  setSftpHashIgnoreExtensions: (exts) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS, exts);
+    set({ sftpHashIgnoreExtensions: exts });
+  },
+  sftpHashIgnoreExtsEnabled: readStoredHashIgnoreExtsEnabled(),
+  setSftpHashIgnoreExtsEnabled: (enabled) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS_ENABLED, String(enabled));
+    set({ sftpHashIgnoreExtsEnabled: enabled });
+  },
+  sftpHashMaxFileSizeMb: readStoredHashMaxSizeMb(),
+  setSftpHashMaxFileSizeMb: (mb) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_MB, String(mb));
+    set({ sftpHashMaxFileSizeMb: mb });
+  },
+  sftpHashMaxSizeEnabled: readStoredHashMaxSizeEnabled(),
+  setSftpHashMaxSizeEnabled: (enabled) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_ENABLED, String(enabled));
+    set({ sftpHashMaxSizeEnabled: enabled });
+  },
+  sftpPreserveMtime: readStoredPreserveMtime(),
+  setSftpPreserveMtime: (preserve) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_PRESERVE_MTIME, String(preserve));
+    set({ sftpPreserveMtime: preserve });
   },
 
   // Changes View Mode

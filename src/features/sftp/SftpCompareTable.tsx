@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ArrowUpRight,
   ArrowDownLeft,
+  ArrowUp,
+  ArrowDown,
   Eye,
   CheckCircle2,
   AlertTriangle,
@@ -23,7 +25,7 @@ import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { cn } from "@/lib/utils";
-import type { SftpCompareResult, SftpSyncStatus } from "@/lib/ipc";
+import type { SftpCompareResult } from "@/lib/ipc";
 import { useSftpStore } from "./store";
 import { useSettingsStore } from "@/app/settings";
 
@@ -324,8 +326,8 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
   const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
 
-  const getStatusBadge = (status: SftpSyncStatus) => {
-    switch (status) {
+  const getStatusBadge = (item: SftpCompareResult) => {
+    switch (item.status) {
       case "synced": {
         const label =
           sftpBadgeStyle === "icon_only"
@@ -344,6 +346,25 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
         );
       }
       case "modified": {
+        let tooltip = t("sftp.statusModified", "Modified");
+        if (item.diff_reason === "size") {
+          tooltip += ` (${t("sftp.diffReasonSize", "Different size")})`;
+        } else if (item.diff_reason === "timestamp") {
+          tooltip += ` (${t("sftp.diffReasonTimestamp", "Different time")}: ${
+            item.newer_side === "local"
+              ? t("sftp.localNewer", "Local newer")
+              : item.newer_side === "remote"
+                ? t("sftp.remoteNewer", "Remote newer")
+                : t("sftp.sameAge", "Same")
+          })`;
+        } else if (item.diff_reason === "checksum") {
+          tooltip += ` (${t("sftp.diffReasonChecksum", "Checksum differs")})`;
+        } else if (item.newer_side === "local") {
+          tooltip += ` (${t("sftp.localNewer", "Local newer")})`;
+        } else if (item.newer_side === "remote") {
+          tooltip += ` (${t("sftp.remoteNewer", "Remote newer")})`;
+        }
+
         const label =
           sftpBadgeStyle === "icon_only"
             ? null
@@ -352,11 +373,21 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
               : t("sftp.statusModified", "Modified");
         return (
           <span
-            title={t("sftp.statusModified", "Modified")}
+            title={tooltip}
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0"
           >
             <AlertTriangle className="size-3 shrink-0" />
             {label && <span>{label}</span>}
+            {item.newer_side === "local" && (
+              <span title={t("sftp.localNewer", "Local is newer")} className="inline-flex">
+                <ArrowUp className="size-2.5 text-blue-500 stroke-[2.5]" />
+              </span>
+            )}
+            {item.newer_side === "remote" && (
+              <span title={t("sftp.remoteNewer", "Remote is newer")} className="inline-flex">
+                <ArrowDown className="size-2.5 text-purple-500 stroke-[2.5]" />
+              </span>
+            )}
           </span>
         );
       }
@@ -738,7 +769,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {getStatusBadge(item.status)}
+                    {getStatusBadge(item)}
                     <span className="text-[11px] text-muted-foreground hidden sm:inline w-16 text-right">
                       {formatBytes(item.local_size || item.remote_size)}
                     </span>
@@ -792,6 +823,36 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           }}
           className="fixed z-50 min-w-[195px] rounded-md border bg-popover p-1 shadow-lg text-xs font-sans"
         >
+          {contextMenu.item.status === "modified" && (
+            <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border/40 mb-1">
+              <div>
+                {t("sftp.diffReason", "Diff")}:{" "}
+                <span className="text-foreground font-medium">
+                  {contextMenu.item.diff_reason === "size"
+                    ? t("sftp.diffReasonSize", "Different size")
+                    : contextMenu.item.diff_reason === "checksum"
+                      ? t("sftp.diffReasonChecksum", "Checksum differs")
+                      : t("sftp.diffReasonTimestamp", "Different time")}
+                </span>
+              </div>
+              {contextMenu.item.newer_side && (
+                <div className="flex items-center gap-1 mt-0.5 font-semibold text-foreground">
+                  {contextMenu.item.newer_side === "local" ? (
+                    <>
+                      <ArrowUp className="size-2.5 text-blue-500" />
+                      <span>{t("sftp.localNewer", "Local is newer")}</span>
+                    </>
+                  ) : contextMenu.item.newer_side === "remote" ? (
+                    <>
+                      <ArrowDown className="size-2.5 text-purple-500" />
+                      <span>{t("sftp.remoteNewer", "Remote is newer")}</span>
+                    </>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
+
           {contextMenu.item.status === "modified" && (
             <button
               onClick={() => {

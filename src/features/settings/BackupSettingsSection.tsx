@@ -30,7 +30,7 @@ import { useGitIdentityStore } from "@/features/identities/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { useThemeStore } from "@/app/theme";
 import { useSftpStore } from "@/features/sftp/store";
-import { useSettingsStore, SftpBadgeStyle } from "@/app/settings";
+import { useSettingsStore, SftpBadgeStyle, SftpCompareMode } from "@/app/settings";
 
 export function BackupSettingsSection() {
   const { t, i18n } = useTranslation();
@@ -99,6 +99,12 @@ export function BackupSettingsSection() {
         changesViewMode: s.changesViewMode,
         reposOrder: useRepoStore.getState().getReposOrder(),
         sftpBadgeStyle: s.sftpBadgeStyle,
+        sftpCompareMode: s.sftpCompareMode,
+        sftpHashIgnoreExtensions: s.sftpHashIgnoreExtensions,
+        sftpHashIgnoreExtsEnabled: s.sftpHashIgnoreExtsEnabled,
+        sftpHashMaxFileSizeMb: s.sftpHashMaxFileSizeMb,
+        sftpHashMaxSizeEnabled: s.sftpHashMaxSizeEnabled,
+        sftpPreserveMtime: s.sftpPreserveMtime,
         cloneBaseDir: s.cloneBaseDir,
         layout: {
           sidebarWidth: s.sidebarWidth,
@@ -225,6 +231,12 @@ export function BackupSettingsSection() {
           browseUninitialized?: string | boolean;
           reposOrder?: string;
           sftpBadgeStyle?: SftpBadgeStyle;
+          sftpCompareMode?: SftpCompareMode;
+          sftpHashIgnoreExtensions?: string;
+          sftpHashIgnoreExtsEnabled?: string | boolean;
+          sftpHashMaxFileSizeMb?: number;
+          sftpHashMaxSizeEnabled?: string | boolean;
+          sftpPreserveMtime?: string | boolean;
           cloneBaseDir?: string;
           layout?: {
             sidebarWidth?: string | number;
@@ -263,9 +275,27 @@ export function BackupSettingsSection() {
           useSettingsStore.getState().setCustomCursors(Boolean(p.customCursors));
         }
 
-        // 3. SFTP Badge Style
+        // 3. SFTP Badge Style & Compare Mode
         if (p.sftpBadgeStyle && p.sftpBadgeStyle !== useSettingsStore.getState().sftpBadgeStyle) {
           useSettingsStore.getState().setSftpBadgeStyle(p.sftpBadgeStyle);
+        }
+        if (p.sftpCompareMode && p.sftpCompareMode !== useSettingsStore.getState().sftpCompareMode) {
+          useSettingsStore.getState().setSftpCompareMode(p.sftpCompareMode);
+        }
+        if (p.sftpHashIgnoreExtensions !== undefined) {
+          useSettingsStore.getState().setSftpHashIgnoreExtensions(p.sftpHashIgnoreExtensions);
+        }
+        if (p.sftpHashIgnoreExtsEnabled !== undefined) {
+          useSettingsStore.getState().setSftpHashIgnoreExtsEnabled(Boolean(p.sftpHashIgnoreExtsEnabled));
+        }
+        if (p.sftpHashMaxFileSizeMb !== undefined) {
+          useSettingsStore.getState().setSftpHashMaxFileSizeMb(Number(p.sftpHashMaxFileSizeMb));
+        }
+        if (p.sftpHashMaxSizeEnabled !== undefined) {
+          useSettingsStore.getState().setSftpHashMaxSizeEnabled(Boolean(p.sftpHashMaxSizeEnabled));
+        }
+        if (p.sftpPreserveMtime !== undefined) {
+          useSettingsStore.getState().setSftpPreserveMtime(Boolean(p.sftpPreserveMtime));
         }
 
         // 4. Repos Order
@@ -493,12 +523,12 @@ export function BackupSettingsSection() {
             )}
             <span>
               {exporting
-                ? t("settings.backup.exporting", "Đang xuất…")
+                ? t("settings.backup.exporting", "Exporting…")
                 : enablePassword
-                  ? t("settings.backup.exportEncryptedBtn", "Xuất file đã mã hóa (🔐)")
+                  ? t("settings.backup.exportEncryptedBtn", "Export Encrypted Backup (🔐)")
                   : includeSecrets
-                    ? t("settings.backup.exportPlainSecretsBtn", "Xuất file sao lưu kèm Keys (.json)")
-                    : t("settings.backup.exportBtn", "Xuất file cấu hình (.json)")}
+                    ? t("settings.backup.exportPlainSecretsBtn", "Export Backup with Keys (.json)")
+                    : t("settings.backup.exportBtn", "Export Configuration (.json)")}
             </span>
           </button>
 
@@ -509,7 +539,7 @@ export function BackupSettingsSection() {
             className="flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-4 py-2.5 text-xs font-medium hover:bg-muted/70 transition shadow-sm"
           >
             <Upload className="h-3.5 w-3.5 text-emerald-500" />
-            <span>{t("settings.backup.importBtn", "Khôi phục từ file…")}</span>
+            <span>{t("settings.backup.importBtn", "Restore Backup…")}</span>
           </button>
         </div>
       </div>
@@ -531,10 +561,12 @@ export function BackupSettingsSection() {
                 </div>
                 <div>
                   <h3 className="font-semibold text-sm text-foreground">
-                    {t("settings.backup.previewTitle", "Phục hồi dữ liệu từ Bản sao lưu")}
+                    {t("settings.backup.previewTitle", "Restore Data from Backup")}
                   </h3>
                   <span className="text-[11px] text-muted-foreground">
-                    {summary.is_encrypted ? "Bản sao lưu có mã hóa (AES-256)" : "Bản sao lưu định dạng JSON"}
+                    {summary.is_encrypted
+                      ? t("settings.backup.encryptedAes", "Encrypted backup (AES-256)")
+                      : t("settings.backup.jsonFormat", "JSON backup format")}
                   </span>
                 </div>
               </div>
@@ -555,14 +587,14 @@ export function BackupSettingsSection() {
                   <span className="text-xs font-semibold">
                     {t(
                       "settings.backup.passwordRequiredTitle",
-                      "Bản sao lưu này được bảo vệ bằng mật khẩu",
+                      "This backup is protected with a password",
                     )}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {t(
                     "settings.backup.passwordPrompt",
-                    "Vui lòng nhập mật khẩu bạn đã đặt khi xuất file để giải mã và xem chi tiết nội dung:",
+                    "Please enter the password set when exporting to decrypt and view details:",
                   )}
                 </p>
 
@@ -578,7 +610,7 @@ export function BackupSettingsSection() {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") handleUnlockBackup();
                       }}
-                      placeholder="Nhập mật khẩu giải mã…"
+                      placeholder={t("settings.backup.enterPasswordPlaceholder", "Enter decryption password…")}
                       className="w-full rounded-md border border-border bg-background px-3 py-2 pr-8 text-xs font-mono placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                     <button
@@ -604,7 +636,7 @@ export function BackupSettingsSection() {
                     ) : (
                       <Unlock className="h-3.5 w-3.5" />
                     )}
-                    <span>Giải mã</span>
+                    <span>{t("settings.backup.decryptBtn", "Decrypt")}</span>
                   </button>
                 </div>
 
@@ -617,14 +649,14 @@ export function BackupSettingsSection() {
                 {/* Summary details */}
                 <div className="rounded-xl bg-muted/40 p-3.5 space-y-2 text-xs border border-border/60">
                   <div className="text-muted-foreground flex justify-between">
-                    <span>{t("settings.backup.exportedAt", "Ngày xuất bản sao lưu")}:</span>
+                    <span>{t("settings.backup.exportedAt", "Exported Date")}:</span>
                     <span className="font-medium text-foreground">
                       {new Date(summary.exported_at).toLocaleString()}
                     </span>
                   </div>
                   {summary.app_version && (
                     <div className="text-muted-foreground flex justify-between">
-                      <span>{t("settings.backup.appVersion", "Phiên bản App")}:</span>
+                      <span>{t("settings.backup.appVersion", "App Version")}:</span>
                       <span className="font-medium text-foreground">{summary.app_version}</span>
                     </div>
                   )}
@@ -632,10 +664,10 @@ export function BackupSettingsSection() {
                     <div className="text-emerald-500 font-medium flex items-center justify-between pt-1 border-t border-border/40">
                       <span className="flex items-center gap-1.5">
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        Khóa bí mật được bao gồm:
+                        {t("settings.backup.secretsIncluded", "Secrets included:")}
                       </span>
                       <span className="text-[11px] bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                        Bao gồm Key AI, Token PAT & Mật khẩu SFTP 🔐
+                        {t("settings.backup.secretsIncludedDesc", "Includes AI Keys, PAT Tokens & SFTP Passwords 🔐")}
                       </span>
                     </div>
                   )}
@@ -644,7 +676,7 @@ export function BackupSettingsSection() {
                 {/* Selectable Categories */}
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-muted-foreground">
-                    {t("settings.backup.selectItems", "Chọn dữ liệu bạn muốn khôi phục:")}
+                    {t("settings.backup.selectItems", "Select data to restore:")}
                   </span>
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
@@ -670,7 +702,7 @@ export function BackupSettingsSection() {
                       />
                       <UserCheck className="h-3.5 w-3.5 text-purple-500 shrink-0" />
                       <span className="truncate">
-                        {t("settings.backup.identities", "Tác giả Git")} ({summary.identities_count})
+                        {t("settings.backup.identities", "Identities")} ({summary.identities_count})
                       </span>
                     </label>
 
@@ -683,7 +715,7 @@ export function BackupSettingsSection() {
                       />
                       <Users className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
                       <span className="truncate">
-                        Tài khoản Git ({summary.accounts_count ?? 0})
+                        {t("settings.backup.accounts", "Git Accounts")} ({summary.accounts_count ?? 0})
                       </span>
                     </label>
 
@@ -696,7 +728,7 @@ export function BackupSettingsSection() {
                       />
                       <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                       <span className="truncate">
-                        {t("settings.backup.ai", "AI Configs")} ({summary.ai_settings_count})
+                        {t("settings.backup.ai", "AI Settings")} ({summary.ai_settings_count})
                       </span>
                     </label>
 
@@ -709,7 +741,7 @@ export function BackupSettingsSection() {
                       />
                       <Database className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
                       <span className="truncate">
-                        SFTP ({summary.sftp_servers_count ?? 0})
+                        {t("settings.backup.sftp", "SFTP Connections")} ({summary.sftp_servers_count ?? 0})
                       </span>
                     </label>
 
@@ -721,7 +753,7 @@ export function BackupSettingsSection() {
                         className="rounded border-border text-primary"
                       />
                       <Palette className="h-3.5 w-3.5 text-pink-500 shrink-0" />
-                      <span className="truncate">{t("settings.backup.uiPrefs", "Giao diện")}</span>
+                      <span className="truncate">{t("settings.backup.uiPrefs", "UI & Theme")}</span>
                     </label>
                   </div>
                 </div>
@@ -729,7 +761,7 @@ export function BackupSettingsSection() {
                 {/* Mode selection: Merge vs Clean Replace */}
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-muted-foreground">
-                    {t("settings.backup.modeLabel", "Phương thức hợp nhất dữ liệu:")}
+                    {t("settings.backup.modeLabel", "Conflict resolution mode:")}
                   </span>
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
@@ -744,10 +776,10 @@ export function BackupSettingsSection() {
                       />
                       <div>
                         <span className="font-medium text-foreground">
-                          {t("settings.backup.mergeTitle", "Hợp nhất (Merge)")}
+                          {t("settings.backup.mergeTitle", "Merge (Recommended)")}
                         </span>
                         <p className="text-[11px] text-muted-foreground">
-                          Giữ cấu hình hiện tại và thêm mới các mục từ bản sao lưu.
+                          {t("settings.backup.mergeDesc", "Keep current entries and add any missing configurations from backup.")}
                         </p>
                       </div>
                     </label>
@@ -763,10 +795,10 @@ export function BackupSettingsSection() {
                       />
                       <div>
                         <span className="font-medium text-foreground">
-                          {t("settings.backup.replaceTitle", "Ghi đè (Replace)")}
+                          {t("settings.backup.replaceTitle", "Clean Replace")}
                         </span>
                         <p className="text-[11px] text-muted-foreground">
-                          Xóa các mục cũ của module đã chọn và thay thế hoàn toàn.
+                          {t("settings.backup.replaceDesc", "Replace existing records with backup data completely.")}
                         </p>
                       </div>
                     </label>
@@ -780,7 +812,7 @@ export function BackupSettingsSection() {
                     onClick={() => setPreviewOpen(false)}
                     className="rounded-lg px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-muted transition"
                   >
-                    {t("actions.cancel", "Hủy")}
+                    {t("actions.cancel", "Cancel")}
                   </button>
                   <button
                     type="button"
@@ -803,8 +835,8 @@ export function BackupSettingsSection() {
                     )}
                     <span>
                       {importing
-                        ? t("settings.backup.importing", "Đang khôi phục…")
-                        : t("settings.backup.confirmBtn", "Khôi phục dữ liệu đã chọn")}
+                        ? t("settings.backup.importing", "Restoring…")
+                        : t("settings.backup.confirmBtn", "Restore Selected")}
                     </span>
                   </button>
                 </div>
