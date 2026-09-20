@@ -67,7 +67,7 @@ export function BackupSettingsSection() {
       notify.error(
         t(
           "settings.backup.passwordRequired",
-          "Vui lòng nhập mật khẩu để mã hóa bản sao lưu hoặc tắt tùy chọn mã hóa.",
+          "Please enter a password to encrypt the backup or disable the encryption option.",
         ),
       );
       return;
@@ -138,12 +138,12 @@ export function BackupSettingsSection() {
         enablePassword
           ? t(
               "settings.backup.exportEncryptedSuccess",
-              "Bản sao lưu đã được mã hóa AES-256 (bao gồm Key AI, Token Git & Mật khẩu SFTP) và xuất thành công!",
+              "Backup encrypted with AES-256 (including AI Keys, Git Tokens & SFTP Passwords) and exported successfully!",
             )
           : includeSecrets
             ? t(
                 "settings.backup.exportPlainSecretsSuccess",
-                "Đã xuất bản sao lưu kèm Key AI & Mật khẩu thành công!",
+                "Backup with AI Keys & Passwords exported successfully!",
               )
             : t("settings.backup.exportSuccess", "Configuration exported successfully!"),
       );
@@ -195,7 +195,13 @@ export function BackupSettingsSection() {
       setSummary(unlockedSummary);
     } catch (e) {
       const err = notify.humanize(notify.fromError(e));
-      setUnlockError(err || "Mật khẩu không chính xác hoặc dữ liệu bị lỗi.");
+      setUnlockError(
+        err ||
+          t(
+            "settings.backup.invalidPasswordOrCorrupt",
+            "Incorrect password or corrupted backup file.",
+          ),
+      );
     } finally {
       setUnlocking(false);
     }
@@ -344,13 +350,17 @@ export function BackupSettingsSection() {
       }
 
       const secretsMsg = report.secrets_restored
-        ? ` (${report.secrets_restored} khóa bí mật đã nạp vào OS Keyring)`
+        ? t(
+            "settings.backup.secretsRestoredMsg",
+            " ({{count}} secrets loaded into OS Keyring)",
+            { count: report.secrets_restored },
+          )
         : "";
 
       notify.success(
         t(
           "settings.backup.importSuccess",
-          "Đã khôi phục thành công: {{repos}} repos, {{ids}} danh tính, {{acc}} tài khoản Git, {{ai}} cấu hình AI, {{sftp}} SFTP!{{secrets}}",
+          "Successfully restored: {{repos}} repos, {{ids}} identities, {{acc}} Git accounts, {{ai}} AI configs, {{sftp}} SFTP!{{secrets}}",
           {
             repos: report.repos_imported,
             ids: report.identities_imported,
@@ -390,21 +400,21 @@ export function BackupSettingsSection() {
               <p className="text-[11px] text-muted-foreground">
                 {t(
                   "settings.backup.subtitle",
-                  "Sao lưu và phục hồi dữ liệu, cấu hình & khóa bảo mật",
+                  "Backup and restore workspace data, configurations & credentials",
                 )}
               </p>
             </div>
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/50">
             <ShieldCheck className="h-3 w-3 text-emerald-500" />
-            OS Keyring Integration
+            {t("settings.backup.keyringBadge", "OS Keyring Integration")}
           </span>
         </div>
 
         <p className="text-xs text-muted-foreground leading-relaxed">
           {t(
             "settings.backup.desc",
-            "Xuất toàn bộ kho lưu trữ, danh tính tác giả, tài khoản Git, cấu hình AI, SFTP và cài đặt giao diện ra file sao lưu duy nhất để chuyển sang máy khác.",
+            "Export all your repositories, git identities, AI configurations, and UI settings to a single file, or restore them onto this device.",
           )}
         </p>
 
@@ -418,13 +428,13 @@ export function BackupSettingsSection() {
                 <span className="text-xs font-semibold text-foreground">
                   {t(
                     "settings.backup.includeSecrets",
-                    "Xuất kèm Mật khẩu & Khóa bí mật (Key AI, Token Git PAT, Passwords SFTP)",
+                    "Include Passwords & Secrets (AI Keys, Git PAT Tokens, SFTP Passwords)",
                   )}
                 </span>
                 <p className="text-[11px] text-muted-foreground">
                   {t(
                     "settings.backup.includeSecretsDesc",
-                    "Đọc khóa từ OS Keyring để lưu vào backup giúp bạn không cần cấu hình lại khi chuyển máy.",
+                    "Read stored keys from OS Keyring to include in backup, so you don't need to reconfigure them on another machine.",
                   )}
                 </p>
               </div>
@@ -447,11 +457,14 @@ export function BackupSettingsSection() {
                     <span className="text-xs font-medium text-foreground">
                       {t(
                         "settings.backup.encryptWithPassword",
-                        "Mã hóa file sao lưu bằng Mật khẩu (Khuyên dùng)",
+                        "Encrypt backup file with Password (Recommended)",
                       )}
                     </span>
                     <p className="text-[11px] text-muted-foreground">
-                      Mã hóa chuẩn AES-256-GCM để bảo vệ toàn bộ API Key và Mật khẩu trong file.
+                      {t(
+                        "settings.backup.encryptWithPasswordDesc",
+                        "Industry-standard AES-256-GCM encryption to protect all API keys and passwords inside the file.",
+                      )}
                     </p>
                   </div>
                 </div>
@@ -472,7 +485,7 @@ export function BackupSettingsSection() {
                       onChange={(e) => setExportPassword(e.target.value)}
                       placeholder={t(
                         "settings.backup.passwordPlaceholder",
-                        "Nhập mật khẩu để mã hóa file sao lưu…",
+                        "Enter password to encrypt backup file…",
                       )}
                       className="w-full rounded-md border border-border bg-background px-3 py-1.5 pr-8 text-xs font-mono placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                     />
@@ -491,7 +504,10 @@ export function BackupSettingsSection() {
                   <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                     <Lock className="h-3 w-3 text-emerald-500 shrink-0" />
                     <span>
-                      Bản sao lưu sẽ được mã hóa an toàn. Hãy nhớ mật khẩu này để giải mã khi Restore.
+                      {t(
+                        "settings.backup.passwordSafeHint",
+                        "Backup file will be securely encrypted. Remember this password to decrypt when restoring.",
+                      )}
                     </span>
                   </p>
                 </div>
@@ -500,7 +516,13 @@ export function BackupSettingsSection() {
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 flex items-start gap-2 text-[11px] text-amber-600 dark:text-amber-400">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-semibold">Cảnh báo bảo mật:</span> File JSON xuất ra sẽ chứa API Key, Token Git và Mật khẩu SFTP dưới dạng <strong>văn bản rõ (plaintext)</strong>. Hãy lưu trữ file ở nơi an toàn và không chia sẻ file công khai!
+                    <span className="font-semibold">
+                      {t("settings.backup.securityWarning", "Security Warning:")}
+                    </span>{" "}
+                    {t(
+                      "settings.backup.securityWarningDesc",
+                      "The exported JSON file will contain API Keys, Git Tokens, and SFTP Passwords in plaintext. Store it in a secure location and do not share it publicly!",
+                    )}
                   </div>
                 </div>
               )}
