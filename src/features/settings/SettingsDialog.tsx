@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Settings,
@@ -9,7 +9,7 @@ import {
   UserCircle2,
   ChevronRight,
   Palette,
-  Database,
+  Archive,
   Server,
   Sun,
   Moon,
@@ -211,53 +211,56 @@ export function SettingsDialog({ open, onClose }: Props) {
     }
   }, [open, loadIdentities, loadSftpServers]);
 
+  const reloadAiSettings = useCallback(async () => {
+    try {
+      const bundle = await ipc.ai.listSettings();
+      const initialProvider =
+        bundle.active_provider ?? bundle.providers[0]?.provider ?? "";
+      const next: Record<string, ProviderFormState> = {};
+      for (const row of bundle.providers) {
+        const match = PROVIDERS.find((p) => p.id === row.provider);
+        next[row.provider] = {
+          model: row.model || match?.defaultModel || "",
+          baseUrl: row.base_url ?? match?.defaultBaseUrl ?? "",
+          apiKey: "",
+          hasApiKey: row.has_api_key,
+          fromDb: true,
+        };
+      }
+      for (const p of PROVIDERS) {
+        if (!next[p.id]) {
+          next[p.id] = freshProviderState(p);
+        }
+      }
+      setProvider(initialProvider);
+      setFormByProvider(next);
+      const activeRow = bundle.providers.find(
+        (r) => r.provider === initialProvider,
+      );
+      if (activeRow) {
+        setMaxDiffChars(activeRow.max_diff_chars);
+        setStyleLearningEnabled(activeRow.style_learning_enabled);
+      }
+      setLoaded(true);
+    } catch (e) {
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  }, []);
+
   // Initial DB load on dialog open
   useEffect(() => {
     if (!open) {
       setLoaded(false);
       return;
     }
-    let cancelled = false;
-    ipc.ai
-      .listSettings()
-      .then((bundle) => {
-        if (cancelled) return;
-        const initialProvider =
-          bundle.active_provider ?? bundle.providers[0]?.provider ?? "";
-        const next: Record<string, ProviderFormState> = {};
-        for (const row of bundle.providers) {
-          const match = PROVIDERS.find((p) => p.id === row.provider);
-          next[row.provider] = {
-            model: row.model || match?.defaultModel || "",
-            baseUrl: row.base_url ?? match?.defaultBaseUrl ?? "",
-            apiKey: "",
-            hasApiKey: row.has_api_key,
-            fromDb: true,
-          };
-        }
-        for (const p of PROVIDERS) {
-          if (!next[p.id]) {
-            next[p.id] = freshProviderState(p);
-          }
-        }
-        setProvider(initialProvider);
-        setFormByProvider(next);
-        const activeRow = bundle.providers.find(
-          (r) => r.provider === initialProvider,
-        );
-        if (activeRow) {
-          setMaxDiffChars(activeRow.max_diff_chars);
-          setStyleLearningEnabled(activeRow.style_learning_enabled);
-        }
-        setLoaded(true);
-      })
-      .catch((e) => {
-        if (!cancelled) notify.error(notify.humanize(notify.fromError(e)));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
+    void reloadAiSettings();
+  }, [open, reloadAiSettings]);
+
+  const handleImportSuccess = useCallback(() => {
+    loadIdentities();
+    loadSftpServers();
+    void reloadAiSettings();
+  }, [loadIdentities, loadSftpServers, reloadAiSettings]);
 
   // Esc closes the dialog
   useEffect(() => {
@@ -402,7 +405,7 @@ export function SettingsDialog({ open, onClose }: Props) {
     {
       id: "backup" as const,
       label: t("settings.backup.sectionTitle", "Backup & Restore"),
-      icon: Database,
+      icon: Archive,
       subtitle: t("settings.backup.subtitle", "Export & import workspace data"),
     },
   ];
@@ -1177,7 +1180,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                         transition={{ duration: 0.15 }}
                         className="space-y-4"
                       >
-                        <BackupSettingsSection />
+                        <BackupSettingsSection onImportSuccess={handleImportSuccess} />
                       </motion.div>
                     )}
                   </AnimatePresence>

@@ -2,12 +2,12 @@ import { useState } from "react";
 import {
   Download,
   Upload,
-  Database,
+  Archive,
   FileJson,
   CheckCircle2,
-  FolderArchive,
+  FolderGit2,
   Sparkles,
-  UserCheck,
+  UserCircle2,
   Palette,
   X,
   RefreshCw,
@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   Users,
   AlertTriangle,
-  Key,
+  Server,
 } from "lucide-react";
 import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -32,7 +32,11 @@ import { useThemeStore } from "@/app/theme";
 import { useSftpStore } from "@/features/sftp/store";
 import { useSettingsStore, SftpBadgeStyle, SftpCompareMode } from "@/app/settings";
 
-export function BackupSettingsSection() {
+interface BackupSettingsSectionProps {
+  onImportSuccess?: () => void;
+}
+
+export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSectionProps = {}) {
   const { t, i18n } = useTranslation();
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -372,7 +376,11 @@ export function BackupSettingsSection() {
       const restoredRepos = useRepoStore.getState().repos;
       if (restoredRepos.length > 0) {
         useRepoStore.getState().selectRepo(restoredRepos[0].id);
+        void useSftpStore.getState().loadProfiles(restoredRepos[0].id);
       }
+
+      // Notify parent dialog if callback provided
+      onImportSuccess?.();
 
       const secretsMsg = report.secrets_restored
         ? t(
@@ -416,7 +424,7 @@ export function BackupSettingsSection() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Database className="h-4 w-4" />
+              <Archive className="size-4" />
             </div>
             <div>
               <span className="text-sm font-semibold text-foreground">
@@ -448,7 +456,7 @@ export function BackupSettingsSection() {
           {/* Option 1: Include Secrets from OS Keyring */}
           <label className="flex items-center justify-between cursor-pointer select-none">
             <div className="flex items-center gap-2">
-              <Key className="h-4 w-4 text-amber-500" />
+              <KeyRound className="size-4 text-primary shrink-0" />
               <div>
                 <span className="text-xs font-semibold text-foreground">
                   {t(
@@ -477,7 +485,7 @@ export function BackupSettingsSection() {
             <div className="pt-2.5 border-t border-border/60 space-y-2.5">
               <label className="flex items-center justify-between cursor-pointer select-none">
                 <div className="flex items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-primary" />
+                  <Lock className="size-4 text-primary shrink-0" />
                   <div>
                     <span className="text-xs font-medium text-foreground">
                       {t(
@@ -527,7 +535,7 @@ export function BackupSettingsSection() {
                     </button>
                   </div>
                   <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                    <Lock className="h-3 w-3 text-emerald-500 shrink-0" />
+                    <Lock className="size-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>
                       {t(
                         "settings.backup.passwordSafeHint",
@@ -564,15 +572,17 @@ export function BackupSettingsSection() {
             className="flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-4 py-2.5 text-xs font-medium hover:bg-muted/70 transition shadow-sm disabled:opacity-50"
           >
             {exporting ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              <RefreshCw className="size-3.5 animate-spin" />
+            ) : enablePassword ? (
+              <Lock className="size-3.5 text-primary" />
             ) : (
-              <Download className="h-3.5 w-3.5 text-primary" />
+              <Download className="size-3.5 text-primary" />
             )}
             <span>
               {exporting
                 ? t("settings.backup.exporting", "Exporting…")
                 : enablePassword
-                  ? t("settings.backup.exportEncryptedBtn", "Export Encrypted Backup (🔐)")
+                  ? t("settings.backup.exportEncryptedBtn", "Export Encrypted Backup")
                   : includeSecrets
                     ? t("settings.backup.exportPlainSecretsBtn", "Export Backup with Keys (.json)")
                     : t("settings.backup.exportBtn", "Export Configuration (.json)")}
@@ -585,7 +595,7 @@ export function BackupSettingsSection() {
             onClick={handleSelectFile}
             className="flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-4 py-2.5 text-xs font-medium hover:bg-muted/70 transition shadow-sm"
           >
-            <Upload className="h-3.5 w-3.5 text-emerald-500" />
+            <Upload className="size-3.5 text-primary" />
             <span>{t("settings.backup.importBtn", "Restore Backup…")}</span>
           </button>
         </div>
@@ -714,7 +724,7 @@ export function BackupSettingsSection() {
                         {t("settings.backup.secretsIncluded", "Secrets included:")}
                       </span>
                       <span className="text-[11px] bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                        {t("settings.backup.secretsIncludedDesc", "Includes AI Keys, PAT Tokens & SFTP Passwords 🔐")}
+                        {t("settings.backup.secretsIncludedDesc", "Includes AI Keys, PAT Tokens & SFTP Passwords")}
                       </span>
                     </div>
                   )}
@@ -734,7 +744,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludeRepos(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <FolderArchive className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                      <FolderGit2 className="size-3.5 text-blue-500 shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.repos", "Repos")} ({summary.repos_count})
                       </span>
@@ -747,7 +757,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludeIdentities(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <UserCheck className="h-3.5 w-3.5 text-purple-500 shrink-0" />
+                      <UserCircle2 className="size-3.5 text-purple-500 shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.identities", "Identities")} ({summary.identities_count})
                       </span>
@@ -760,7 +770,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludeAccounts(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <Users className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                      <Users className="size-3.5 text-indigo-500 shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.accounts", "Git Accounts")} ({summary.accounts_count ?? 0})
                       </span>
@@ -773,7 +783,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludeAi(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                      <Sparkles className="size-3.5 text-amber-500 shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.ai", "AI Settings")} ({summary.ai_settings_count})
                       </span>
@@ -786,7 +796,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludeSftp(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <Database className="h-3.5 w-3.5 text-cyan-500 shrink-0" />
+                      <Server className="size-3.5 text-cyan-500 shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.sftp", "SFTP Connections")} ({summary.sftp_servers_count ?? 0})
                       </span>
@@ -799,7 +809,7 @@ export function BackupSettingsSection() {
                         onChange={(e) => setIncludePrefs(e.target.checked)}
                         className="rounded border-border text-primary"
                       />
-                      <Palette className="h-3.5 w-3.5 text-pink-500 shrink-0" />
+                      <Palette className="size-3.5 text-pink-500 shrink-0" />
                       <span className="truncate">{t("settings.backup.uiPrefs", "UI & Theme")}</span>
                     </label>
                   </div>
