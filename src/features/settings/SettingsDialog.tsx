@@ -19,6 +19,7 @@ import {
   MousePointer2,
   TextCursor,
   Hand,
+  CheckSquare,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -172,6 +173,10 @@ export function SettingsDialog({ open, onClose }: Props) {
   const loadSftpServers = useSftpStore((s) => s.loadServers);
   const customCursors = useSettingsStore((s) => s.customCursors);
   const setCustomCursors = useSettingsStore((s) => s.setCustomCursors);
+  const explorerShowCheckboxes = useSettingsStore((s) => s.explorerShowCheckboxes);
+  const setExplorerShowCheckboxes = useSettingsStore((s) => s.setExplorerShowCheckboxes);
+  const sftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.sftpRemoteTreeShowCheckboxes);
+  const setSftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.setSftpRemoteTreeShowCheckboxes);
 
   // AI State
   const [provider, setProvider] = useState<string>("");
@@ -760,6 +765,82 @@ export function SettingsDialog({ open, onClose }: Props) {
                               <span className="text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
                                 {t("settings.appearance.cursorGrabLabel", "Grab / Pan")}
                               </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* File Explorers & Tree Views Section */}
+                        <div className="space-y-4 pt-4 border-t border-border/70">
+                          <div>
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                              <CheckSquare className="size-3.5 text-primary" />
+                              <span>{t("settings.appearance.explorers", "Explorers & Tree Views")}</span>
+                            </h4>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {t(
+                                "settings.appearance.explorersHint",
+                                "Configure item selection and batch operation displays in tree explorers."
+                              )}
+                            </p>
+                          </div>
+
+                          <div className="space-y-3">
+                            {/* File Explorer Checkboxes Toggle */}
+                            <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border/80 bg-card/40">
+                              <div>
+                                <span className="text-xs font-semibold text-foreground block">
+                                  {t("editor.checkboxesTitle", "Project Explorer Checkboxes")}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground block mt-0.5">
+                                  {t("editor.checkboxesHint", "Show selection checkboxes next to items in Project Explorer for easy multi-selection and batch actions")}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={explorerShowCheckboxes}
+                                onClick={() => setExplorerShowCheckboxes(!explorerShowCheckboxes)}
+                                className={cn(
+                                  "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                                  explorerShowCheckboxes ? "bg-primary" : "bg-muted-foreground/30"
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                                    explorerShowCheckboxes ? "translate-x-5" : "translate-x-0"
+                                  )}
+                                />
+                              </button>
+                            </div>
+
+                            {/* SFTP Remote Explorer Checkboxes Toggle */}
+                            <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border/80 bg-card/40">
+                              <div>
+                                <span className="text-xs font-semibold text-foreground block">
+                                  {t("sftp.checkboxesTitle", "Remote Explorer Checkboxes")}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground block mt-0.5">
+                                  {t("sftp.checkboxesHint", "Show selection checkboxes next to items in Remote Explorer for batch download and delete")}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={sftpRemoteTreeShowCheckboxes}
+                                onClick={() => setSftpRemoteTreeShowCheckboxes(!sftpRemoteTreeShowCheckboxes)}
+                                className={cn(
+                                  "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                                  sftpRemoteTreeShowCheckboxes ? "bg-primary" : "bg-muted-foreground/30"
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                                    sftpRemoteTreeShowCheckboxes ? "translate-x-5" : "translate-x-0"
+                                  )}
+                                />
+                              </button>
                             </div>
                           </div>
                         </div>

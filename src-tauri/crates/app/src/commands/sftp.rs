@@ -260,6 +260,9 @@ pub async fn sftp_compare_workspace(
     compare_mode: Option<String>,
     hash_max_size_mb: Option<u64>,
     hash_ignore_exts: Option<String>,
+    hash_fallback_mtime: Option<bool>,
+    hash_max_size_fallback: Option<String>,
+    hash_ignore_exts_fallback: Option<String>,
 ) -> CommandResult<Vec<sftp::FileCompareResult>> {
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
@@ -273,6 +276,9 @@ pub async fn sftp_compare_workspace(
             compare_mode.as_deref(),
             hash_max_size_mb,
             hash_ignore_exts.as_deref(),
+            hash_fallback_mtime,
+            hash_max_size_fallback.as_deref(),
+            hash_ignore_exts_fallback.as_deref(),
         )
         .map_err(|e| CommandError::Io(e.to_string()))
     })
@@ -289,6 +295,9 @@ pub async fn sftp_compare_single_file(
     compare_mode: Option<String>,
     hash_max_size_mb: Option<u64>,
     hash_ignore_exts: Option<String>,
+    hash_fallback_mtime: Option<bool>,
+    hash_max_size_fallback: Option<String>,
+    hash_ignore_exts_fallback: Option<String>,
 ) -> CommandResult<Option<sftp::FileCompareResult>> {
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
@@ -301,6 +310,9 @@ pub async fn sftp_compare_single_file(
             compare_mode.as_deref(),
             hash_max_size_mb,
             hash_ignore_exts.as_deref(),
+            hash_fallback_mtime,
+            hash_max_size_fallback.as_deref(),
+            hash_ignore_exts_fallback.as_deref(),
         )
         .map_err(|e| CommandError::Io(e.to_string()))
     })

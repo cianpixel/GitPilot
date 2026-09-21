@@ -324,7 +324,6 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   };
 
   const sftpBadgeStyle = useSettingsStore((s) => s.sftpBadgeStyle);
-  const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
 
   const getStatusBadge = (item: SftpCompareResult) => {
     switch (item.status) {
@@ -465,8 +464,8 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs bg-background">
       {/* Quick Selection Helpers */}
-      <div className="flex items-center justify-between px-3 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground select-none shrink-0">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="flex items-center justify-between px-2.5 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground select-none shrink-0 gap-2">
+        <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
           <div
             role="checkbox"
             aria-checked={allSelected}
@@ -487,77 +486,37 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
               <Minus className="size-2.5 stroke-[2.5]" />
             ) : null}
           </div>
-          <CheckCheck className="size-3.5 text-primary" />
-          <span>{t("sftp.quickSelect", "Select:")}</span>
-          <button
-            onClick={() => selectByStatus("modified")}
-            className="px-1 py-0.5 rounded hover:bg-muted hover:text-amber-500 transition-colors cursor-pointer font-medium"
-          >
-            {t("sftp.statusModified", "Modified")}
-          </button>
-          <span>•</span>
-          <button
-            onClick={() => selectByStatus("local_only")}
-            className="px-1 py-0.5 rounded hover:bg-muted hover:text-blue-500 transition-colors cursor-pointer font-medium"
-          >
-            {t("sftp.statusLocalOnly", "Local")}
-          </button>
-          <span>•</span>
-          <button
-            onClick={() => selectByStatus("remote_only")}
-            className="px-1 py-0.5 rounded hover:bg-muted hover:text-purple-500 transition-colors cursor-pointer font-medium"
-          >
-            {t("sftp.statusRemoteOnly", "Remote")}
-          </button>
+          <CheckCheck className="size-3 text-primary/70 shrink-0" />
+          <span className="text-[10px] font-medium shrink-0">{t("sftp.quickSelect", "Select:")}</span>
+          <div className="flex items-center gap-1 text-[10px] shrink-0">
+            <button
+              onClick={() => selectByStatus("modified")}
+              className="px-1 py-0.5 rounded hover:bg-muted hover:text-amber-500 transition-colors cursor-pointer font-medium"
+            >
+              {t("sftp.statusModified", "Modified")}
+            </button>
+            <span className="opacity-40">•</span>
+            <button
+              onClick={() => selectByStatus("local_only")}
+              className="px-1 py-0.5 rounded hover:bg-muted hover:text-blue-500 transition-colors cursor-pointer font-medium"
+            >
+              {t("sftp.statusLocalOnly", "Local")}
+            </button>
+            <span className="opacity-40">•</span>
+            <button
+              onClick={() => selectByStatus("remote_only")}
+              className="px-1 py-0.5 rounded hover:bg-muted hover:text-purple-500 transition-colors cursor-pointer font-medium"
+            >
+              {t("sftp.statusRemoteOnly", "Remote")}
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {/* Badge Display Style Switcher */}
-          <div className="flex items-center gap-0.5 bg-muted/60 p-0.5 rounded border border-border/50 text-[10px] select-none">
-            <button
-              onClick={() => setSftpBadgeStyle("full")}
-              className={cn(
-                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
-                sftpBadgeStyle === "full"
-                  ? "bg-background text-foreground font-semibold shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-              title={t("sftp.badgeStyleFull", "Full text")}
-            >
-              Full
-            </button>
-            <button
-              onClick={() => setSftpBadgeStyle("compact")}
-              className={cn(
-                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
-                sftpBadgeStyle === "compact"
-                  ? "bg-background text-foreground font-semibold shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-              title={t("sftp.badgeStyleCompact", "Compact")}
-            >
-              Compact
-            </button>
-            <button
-              onClick={() => setSftpBadgeStyle("icon_only")}
-              className={cn(
-                "px-1.5 py-0.5 rounded cursor-pointer transition-colors",
-                sftpBadgeStyle === "icon_only"
-                  ? "bg-background text-foreground font-semibold shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-              title={t("sftp.badgeStyleIconOnly", "Icon only")}
-            >
-              Icon
-            </button>
-          </div>
-
-          <div className="text-[10px] text-muted-foreground hidden sm:inline">
-            {t("editor.showingFiles", "Showing {{count}} of {{total}} files", {
-              count: flatVisibleRows.filter((r) => !r.isDir && !r.isMoreRow).length,
-              total: filteredFiles.length,
-            })}
-          </div>
+        <div className="text-[10px] text-muted-foreground font-mono shrink-0 whitespace-nowrap">
+          {t("editor.showingFiles", "Showing {{count}} of {{total}} files", {
+            count: flatVisibleRows.filter((r) => !r.isDir && !r.isMoreRow).length,
+            total: filteredFiles.length,
+          })}
         </div>
       </div>
 

@@ -726,6 +726,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         const settings = useSettingsStore.getState();
         const hashMaxSizeMb = settings.sftpHashMaxSizeEnabled ? settings.sftpHashMaxFileSizeMb : 0;
         const hashIgnoreExts = settings.sftpHashIgnoreExtsEnabled ? settings.sftpHashIgnoreExtensions : "";
+        const hashFallbackMtime = settings.sftpHashFallbackMtime;
+        const hashMaxSizeFallback = settings.sftpHashMaxSizeFallback;
+        const hashIgnoreExtsFallback = settings.sftpHashIgnoreExtsFallback;
         const results = await ipc.sftp.compareWorkspace(
           activeProfileId,
           localBase,
@@ -733,6 +736,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
           settings.sftpCompareMode,
           hashMaxSizeMb,
           hashIgnoreExts,
+          hashFallbackMtime,
+          hashMaxSizeFallback,
+          hashIgnoreExtsFallback,
         );
         set({
           compareResults: results,
@@ -1256,6 +1262,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         const settings = useSettingsStore.getState();
         const hashMaxSizeMb = settings.sftpHashMaxSizeEnabled ? settings.sftpHashMaxFileSizeMb : 0;
         const hashIgnoreExts = settings.sftpHashIgnoreExtsEnabled ? settings.sftpHashIgnoreExtensions : "";
+        const hashFallbackMtime = settings.sftpHashFallbackMtime;
+        const hashMaxSizeFallback = settings.sftpHashMaxSizeFallback;
+        const hashIgnoreExtsFallback = settings.sftpHashIgnoreExtsFallback;
         const result = await ipc.sftp.compareSingleFile(
           activeProfileId,
           base,
@@ -1263,6 +1272,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
           settings.sftpCompareMode,
           hashMaxSizeMb,
           hashIgnoreExts,
+          hashFallbackMtime,
+          hashMaxSizeFallback,
+          hashIgnoreExtsFallback,
         );
         const current = get().compareResults;
         const cleanLower = cleanRel.toLowerCase();

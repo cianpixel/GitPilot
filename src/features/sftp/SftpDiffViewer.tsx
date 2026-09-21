@@ -18,6 +18,7 @@ import {
   ArrowDown,
   Space,
   WrapText,
+  FileCode,
 } from "lucide-react";
 import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
@@ -26,7 +27,8 @@ import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
 import { detectLanguage, useEditorStore } from "@/features/editor/store";
 import { notify } from "@/lib/toast";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
+import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
 
 interface SftpDiffViewerProps {
   localBase: string;
@@ -90,6 +92,16 @@ export function SftpDiffViewer({
   const compareResults = useSftpStore((s) => s.compareResults);
 
   const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+
+  const isImageFile = useMemo(() => {
+    return Boolean(cleanRel && /\.(png|jpe?g|gif|webp|bmp|ico|svg|tiff?)$/i.test(cleanRel));
+  }, [cleanRel]);
+
+  const [localDataUrl, setLocalDataUrl] = useState<string | null>(null);
+  const [remoteDataUrl, setRemoteDataUrl] = useState<string | null>(null);
+  const [localSize, setLocalSize] = useState<number>(0);
+  const [remoteSize, setRemoteSize] = useState<number>(0);
+  const [isBinaryFile, setIsBinaryFile] = useState<boolean>(false);
 
   const diffFileList = useMemo(() => {
     const changed = compareResults
@@ -171,30 +183,64 @@ export function SftpDiffViewer({
 
       // 1. Load local content
       let localText = "";
+      let localData: string | null = null;
+      let localSz = 0;
+      let isBin = false;
       try {
         const localRes = await ipc.repos.readFileContent(localBase, cleanRel);
         localText = localRes.content;
+        localData = localRes.data_url ?? null;
+        localSz = localRes.size;
+        if (localRes.is_binary) isBin = true;
       } catch {
         localText = "(Local file does not exist)";
       }
 
       // 2. Load remote content
       let remText = "";
+      let remData: string | null = null;
+      let remSz = 0;
       try {
         const remRes = await ipc.sftp.readRemoteFile(activeProfileId, remoteTarget);
         remText = remRes.content;
+        remSz = remRes.size;
+        if (remRes.is_binary) {
+          isBin = true;
+          if (isImageFile && remRes.content) {
+            const ext = cleanRel.split(".").pop()?.toLowerCase() ?? "";
+            const mimeMap: Record<string, string> = {
+              png: "image/png",
+              jpg: "image/jpeg",
+              jpeg: "image/jpeg",
+              gif: "image/gif",
+              webp: "image/webp",
+              svg: "image/svg+xml",
+              ico: "image/x-icon",
+              bmp: "image/bmp",
+            };
+            const mime = mimeMap[ext] || "image/png";
+            remData = remRes.content.startsWith("data:")
+              ? remRes.content
+              : `data:${mime};base64,${remRes.content}`;
+          }
+        }
       } catch {
         remText = "(Remote file does not exist on server)";
       }
 
       setLocalContent(localText);
       setRemoteContent(remText);
+      setLocalDataUrl(localData);
+      setRemoteDataUrl(remData);
+      setLocalSize(localSz);
+      setRemoteSize(remSz);
+      setIsBinaryFile(isBin);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [cleanRel, activeProfileId, activeProfile, localBase]);
+  }, [cleanRel, activeProfileId, activeProfile, localBase, isImageFile]);
 
   useEffect(() => {
     void loadDiffData();
@@ -232,7 +278,13 @@ export function SftpDiffViewer({
 
   // Setup / update Monaco Diff Editor
   useEffect(() => {
-    if (!containerRef.current || loading || error) return;
+    if (!containerRef.current || loading || error || isImageFile || isBinaryFile) {
+      originalModelRef.current?.dispose();
+      modifiedModelRef.current?.dispose();
+      originalModelRef.current = null;
+      modifiedModelRef.current = null;
+      return;
+    }
 
     monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
 
@@ -329,7 +381,7 @@ export function SftpDiffViewer({
         clearTimeout(t2);
       };
     }
-  }, [localContent, remoteContent, loading, error, isDark, isSideBySide, ignoreWhitespace, wordWrap, cleanRel]);
+  }, [localContent, remoteContent, loading, error, isDark, isSideBySide, ignoreWhitespace, wordWrap, cleanRel, isImageFile, isBinaryFile]);
 
   // Cleanup Monaco models on unmount
   useEffect(() => {
@@ -343,7 +395,14 @@ export function SftpDiffViewer({
     };
   }, []);
 
-  const isSynced = !loading && !error && localContent === remoteContent;
+  const isSynced =
+    !loading &&
+    !error &&
+    (isImageFile
+      ? Boolean(localDataUrl && remoteDataUrl && localDataUrl === remoteDataUrl)
+      : isBinaryFile
+        ? localSize === remoteSize
+        : localContent === remoteContent);
   const isLineEndingsOnly =
     !loading &&
     !error &&
@@ -447,82 +506,88 @@ export function SftpDiffViewer({
             </div>
           )}
 
-          {/* Jump to Next/Prev diff */}
-          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+          {/* Jump to Next/Prev diff and text formatting toggles (text files only) */}
+          {!isImageFile && !isBinaryFile && (
+            <>
+              <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+                <button
+                  type="button"
+                  onClick={prevDiff}
+                  className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
+                  title={t("diff.prevDiff", "Previous difference")}
+                >
+                  <ArrowUp className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={nextDiff}
+                  className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
+                  title={t("diff.nextDiff", "Next difference")}
+                >
+                  <ArrowDown className="size-3.5" />
+                </button>
+              </div>
+
+              {/* Ignore Whitespace Toggle */}
+              <button
+                type="button"
+                onClick={toggleIgnoreWhitespace}
+                className={cn(
+                  "rounded p-1 transition-colors border cursor-pointer",
+                  ignoreWhitespace
+                    ? "border-primary/60 bg-primary/10 text-primary"
+                    : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                title={t("diff.ignoreWhitespace", "Ignore whitespace")}
+                aria-label={t("diff.ignoreWhitespace", "Ignore whitespace")}
+              >
+                <Space className="size-3.5" />
+              </button>
+
+              {/* Word Wrap Toggle */}
+              <button
+                type="button"
+                onClick={toggleWordWrap}
+                className={cn(
+                  "rounded p-1 transition-colors border cursor-pointer",
+                  wordWrap
+                    ? "border-primary/60 bg-primary/10 text-primary"
+                    : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+                title={t("diff.wordWrap", "Toggle word wrap")}
+                aria-label={t("diff.wordWrap", "Toggle word wrap")}
+              >
+                <WrapText className="size-3.5" />
+              </button>
+
+              {/* View Mode Toggle: Side-by-side vs Unified */}
+              <button
+                type="button"
+                onClick={toggleSideBySide}
+                title={isSideBySide ? t("diff.unified", "Inline Diff") : t("diff.sideBySide", "Side-by-side Diff")}
+                className="rounded p-1 transition-colors border border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                {isSideBySide ? (
+                  <Columns className="size-3.5" />
+                ) : (
+                  <Square className="size-3.5" />
+                )}
+              </button>
+            </>
+          )}
+
+          {/* Edit File in Code Editor (text files only) */}
+          {!isImageFile && !isBinaryFile && (
             <button
               type="button"
-              onClick={prevDiff}
-              className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
-              title={t("diff.prevDiff", "Previous difference")}
+              onClick={handleEditFile}
+              title={t("editor.editFile", "Edit File in Code Editor")}
+              aria-label={t("editor.editFile", "Edit File in Code Editor")}
+              className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-primary cursor-pointer"
             >
-              <ArrowUp className="size-3.5" />
+              <FileCode2 className="size-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={nextDiff}
-              className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground transition-colors cursor-pointer"
-              title={t("diff.nextDiff", "Next difference")}
-            >
-              <ArrowDown className="size-3.5" />
-            </button>
-          </div>
-
-          {/* Ignore Whitespace Toggle */}
-          <button
-            type="button"
-            onClick={toggleIgnoreWhitespace}
-            className={cn(
-              "rounded p-1 transition-colors border cursor-pointer",
-              ignoreWhitespace
-                ? "border-primary/60 bg-primary/10 text-primary"
-                : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-            title={t("diff.ignoreWhitespace", "Ignore whitespace")}
-            aria-label={t("diff.ignoreWhitespace", "Ignore whitespace")}
-          >
-            <Space className="size-3.5" />
-          </button>
-
-          {/* Word Wrap Toggle */}
-          <button
-            type="button"
-            onClick={toggleWordWrap}
-            className={cn(
-              "rounded p-1 transition-colors border cursor-pointer",
-              wordWrap
-                ? "border-primary/60 bg-primary/10 text-primary"
-                : "border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-            title={t("diff.wordWrap", "Toggle word wrap")}
-            aria-label={t("diff.wordWrap", "Toggle word wrap")}
-          >
-            <WrapText className="size-3.5" />
-          </button>
-
-          {/* View Mode Toggle: Side-by-side vs Unified */}
-          <button
-            type="button"
-            onClick={toggleSideBySide}
-            title={isSideBySide ? t("diff.unified", "Inline Diff") : t("diff.sideBySide", "Side-by-side Diff")}
-            className="rounded p-1 transition-colors border border-border/60 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-          >
-            {isSideBySide ? (
-              <Columns className="size-3.5" />
-            ) : (
-              <Square className="size-3.5" />
-            )}
-          </button>
-
-          {/* Edit File in Code Editor */}
-          <button
-            type="button"
-            onClick={handleEditFile}
-            title={t("editor.editFile", "Edit File in Code Editor")}
-            aria-label={t("editor.editFile", "Edit File in Code Editor")}
-            className="p-1 rounded transition-colors border border-border/60 bg-background hover:bg-accent text-primary cursor-pointer"
-          >
-            <FileCode2 className="size-3.5" />
-          </button>
+          )}
 
           {/* Upload to Server */}
           <button
@@ -556,7 +621,6 @@ export function SftpDiffViewer({
             <RefreshCw className={cn("size-3.5", (loading || actionBusy) && "animate-spin text-primary")} />
           </button>
 
-
           {onClose && (
             <button
               type="button"
@@ -570,8 +634,8 @@ export function SftpDiffViewer({
         </div>
       </div>
 
-      {/* Side Legend Subheader with Line Endings (IntelliJ/DiffPane Style) */}
-      {!loading && !error && (
+      {/* Side Legend Subheader with Line Endings (IntelliJ/DiffPane Style) - only for text files */}
+      {!loading && !error && !isImageFile && !isBinaryFile && (
         <div
           className={cn(
             "border-b border-border/40 bg-muted/10 px-3 py-1 font-mono text-[11px] text-muted-foreground shrink-0",
@@ -671,6 +735,28 @@ export function SftpDiffViewer({
               <RefreshCw className="size-3.5" />
               <span>Retry</span>
             </button>
+          </div>
+        ) : isImageFile && (localDataUrl || remoteDataUrl) ? (
+          <ImageDiffViewer
+            originalDataUrl={localDataUrl}
+            modifiedDataUrl={remoteDataUrl}
+            originalSize={localSize}
+            modifiedSize={remoteSize}
+            baseLabel="Local Workspace"
+            modifiedLabel="Remote SFTP Server"
+          />
+        ) : isBinaryFile ? (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <FileCode className="size-10 text-muted-foreground/50" />
+            <span className="text-sm font-medium text-foreground">
+              {t("diff.binaryFile", "Binary file cannot be displayed")}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground">{cleanRel}</span>
+            <div className="flex items-center gap-4 text-xs font-mono text-muted-foreground mt-2 bg-muted/30 px-3 py-1.5 rounded border border-border/50">
+              <span>Local: {formatBytes(localSize)}</span>
+              <span>•</span>
+              <span>Remote: {formatBytes(remoteSize)}</span>
+            </div>
           </div>
         ) : (
           <div ref={containerRef} className="h-full w-full" />

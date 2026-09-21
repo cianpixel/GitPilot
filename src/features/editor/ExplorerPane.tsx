@@ -19,12 +19,17 @@ import {
   GitCompare,
   Loader2,
   ArrowUpRight,
+  CheckSquare,
+  Check,
+  Minus,
+  CheckCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
+import { useSettingsStore } from "@/app/settings";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -85,6 +90,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   // Selection state for multi-select (Ctrl+Click / Ctrl+RightClick)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+
+  const explorerShowCheckboxes = useSettingsStore((s) => s.explorerShowCheckboxes);
+  const setExplorerShowCheckboxes = useSettingsStore((s) => s.setExplorerShowCheckboxes);
 
   // Creation / Rename inline states
   const [creatingType, setCreatingType] = useState<"file" | "folder" | null>(null);
@@ -596,6 +604,116 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   const totalCount = flatVisibleRows.length;
   const totalHeight = totalCount * ROW_HEIGHT;
 
+  const toggleSelectPath = useCallback((path: string) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const allVisibleSelected = useMemo(
+    () =>
+      flatVisibleRows.length > 0 &&
+      flatVisibleRows.every((r) => r.node && selectedPaths.has(r.node.path)),
+    [flatVisibleRows, selectedPaths],
+  );
+
+  const someVisibleSelected = useMemo(
+    () =>
+      !allVisibleSelected &&
+      flatVisibleRows.some((r) => r.node && selectedPaths.has(r.node.path)),
+    [allVisibleSelected, flatVisibleRows, selectedPaths],
+  );
+
+  const toggleSelectAll = useCallback(() => {
+    if (allVisibleSelected) {
+      setSelectedPaths(new Set());
+    } else {
+      const paths = flatVisibleRows.filter((r) => r.node).map((r) => r.node!.path);
+      setSelectedPaths(new Set(paths));
+    }
+  }, [allVisibleSelected, flatVisibleRows]);
+
+  const handleBatchUpload = async () => {
+    let currentProfileId = activeProfileId;
+    if (!currentProfileId) {
+      await loadProfiles(activeRepoId);
+      currentProfileId = useSftpStore.getState().activeProfileId;
+    }
+    if (!currentProfileId) {
+      setViewMode("sftp");
+      notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
+      return;
+    }
+    const profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
+    if (!profile || !repoPath) return;
+    const paths = Array.from(selectedPaths);
+    try {
+      useSftpStore.setState({
+        isTransferring: true,
+        activeTransfer: {
+          file: paths[0] || "",
+          current: 0,
+          total: 0,
+          percent: 0,
+          direction: "upload",
+        },
+      });
+      const count = await ipc.sftp.uploadBatch(
+        currentProfileId,
+        repoPath,
+        profile.remote_path,
+        paths,
+      );
+      notify.success(`Uploaded ${count} file(s) to server.`);
+      void useSftpStore.getState().markPendingRemoteTabReloads(repoPath, paths);
+    } catch (err: unknown) {
+      const msg = notify.fromError(err);
+      if (!msg.toLowerCase().includes("cancel")) {
+        notify.error(notify.humanize(msg));
+      }
+    } finally {
+      useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+    }
+  };
+
+  const handleBatchDelete = async () => {
+    const count = selectedPaths.size;
+    if (count === 0 || !repoPath) return;
+    const confirmed = await confirmAction({
+      title: t("common.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
+      description: t(
+        "common.confirmDeleteMultiple",
+        "Are you sure you want to move {{count}} selected items to Trash?",
+        { count },
+      ),
+      confirmText: t("common.delete", "Move to Trash"),
+      variant: "danger",
+    });
+    if (!confirmed) return;
+
+    try {
+      const paths = Array.from(selectedPaths);
+      await ipc.repos.deleteFiles(repoPath, paths);
+      for (const p of paths) {
+        closeTab(p);
+      }
+      notify.success(t("common.deletedCount", "Deleted {{count}} items", { count: paths.length }));
+      setSelectedPaths(new Set());
+      void loadDirectory("");
+      const currentExpanded = useEditorStore.getState().expandedFolders;
+      for (const f of Object.keys(currentExpanded)) {
+        if (f) void loadDirectory(f);
+      }
+      onRefresh?.();
+    } catch (e) {
+      console.error("Failed to delete selected files:", e);
+      notify.error(notify.humanize(notify.fromError(e)));
+    }
+  };
+
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const visibleItemCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const endIndex = Math.min(totalCount, startIndex + visibleItemCount);
@@ -647,6 +765,27 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             aria-label="New Folder"
           >
             <FolderPlus className="size-3.5" />
+          </button>
+
+          {/* Toggle Checkboxes */}
+          <button
+            onClick={() => setExplorerShowCheckboxes(!explorerShowCheckboxes)}
+            className={cn(
+              "rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors",
+              explorerShowCheckboxes && "text-primary bg-primary/10 hover:bg-primary/20",
+            )}
+            title={
+              explorerShowCheckboxes
+                ? t("editor.hideCheckboxes", "Hide Checkboxes")
+                : t("editor.showCheckboxes", "Show Checkboxes")
+            }
+            aria-label={
+              explorerShowCheckboxes
+                ? t("editor.hideCheckboxes", "Hide Checkboxes")
+                : t("editor.showCheckboxes", "Show Checkboxes")
+            }
+          >
+            <CheckSquare className="size-3.5" />
           </button>
 
           {/* Expand All */}
@@ -779,6 +918,77 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
           )}
         </div>
       </div>
+
+      {/* Batch Action Bar */}
+      {selectedPaths.size > 0 && (
+        <div className="flex items-center justify-between px-2.5 py-1 bg-primary/10 border-b border-primary/20 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-semibold text-primary font-mono text-[11px] truncate">
+              {t("sftp.selectedItems", "{{count}} items selected", { count: selectedPaths.size })}
+            </span>
+            <button
+              onClick={() => setSelectedPaths(new Set())}
+              className="text-muted-foreground hover:text-foreground cursor-pointer p-0.5"
+              title={t("common.clear", "Clear")}
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={handleBatchUpload}
+              className="flex items-center gap-1.5 h-6 px-2 py-0.5 rounded border border-border/70 bg-background/80 hover:bg-accent text-foreground text-[11px] font-medium transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+              title={t("sftp.uploadSelected", "Upload to Server")}
+            >
+              <ArrowUpRight className="size-3 text-primary shrink-0" />
+              <span>{t("sftp.upload", "Upload")}</span>
+            </button>
+            <button
+              onClick={handleBatchDelete}
+              className="flex items-center gap-1.5 h-6 px-2 py-0.5 rounded border border-border/70 bg-background/80 hover:border-destructive/40 hover:bg-destructive/10 text-muted-foreground hover:text-destructive text-[11px] font-medium transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+              title={t("common.delete", "Delete")}
+            >
+              <Trash2 className="size-3 shrink-0" />
+              <span>{t("common.delete", "Delete")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Selection / Status Summary Bar */}
+      {explorerShowCheckboxes && flatVisibleRows.length > 0 && (
+        <div className="flex items-center justify-between px-2.5 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div
+              role="checkbox"
+              aria-checked={allVisibleSelected}
+              onClick={toggleSelectAll}
+              className={cn(
+                "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                allVisibleSelected
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : someVisibleSelected
+                    ? "border-primary bg-primary/20 text-primary"
+                    : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+              )}
+              title="Select / Deselect all visible"
+            >
+              {allVisibleSelected ? (
+                <Check className="size-2.5 stroke-[2.5]" />
+              ) : someVisibleSelected ? (
+                <Minus className="size-2.5 stroke-[2.5]" />
+              ) : null}
+            </div>
+            <CheckCheck className="size-3.5 text-primary shrink-0" />
+            <span className="truncate">
+              {t("editor.showingFilesCount", "{{count}} items", {
+                count: flatVisibleRows.filter((r) => r.node).length,
+              })}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Tree Content (High-Performance DOM Virtualization) */}
       <div
@@ -984,6 +1194,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                             : "hover:bg-accent/50 text-muted-foreground hover:text-foreground",
                       )}
                     >
+                      {/* Checkbox (conditional) */}
+                      {explorerShowCheckboxes && (
+                        <div
+                          role="checkbox"
+                          aria-checked={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectPath(node.path);
+                          }}
+                          className={cn(
+                            "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                            isSelected
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                          )}
+                        >
+                          {isSelected && <Check className="size-2.5 stroke-[2.5]" />}
+                        </div>
+                      )}
+
                       {/* Chevron for directories */}
                       {node.isDir ? (
                         <span

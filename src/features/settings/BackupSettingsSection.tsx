@@ -104,7 +104,12 @@ export function BackupSettingsSection() {
         sftpHashIgnoreExtsEnabled: s.sftpHashIgnoreExtsEnabled,
         sftpHashMaxFileSizeMb: s.sftpHashMaxFileSizeMb,
         sftpHashMaxSizeEnabled: s.sftpHashMaxSizeEnabled,
+        sftpHashFallbackMtime: s.sftpHashFallbackMtime,
+        sftpHashMaxSizeFallback: s.sftpHashMaxSizeFallback,
+        sftpHashIgnoreExtsFallback: s.sftpHashIgnoreExtsFallback,
         sftpPreserveMtime: s.sftpPreserveMtime,
+        explorerShowCheckboxes: s.explorerShowCheckboxes,
+        sftpRemoteTreeShowCheckboxes: s.sftpRemoteTreeShowCheckboxes,
         cloneBaseDir: s.cloneBaseDir,
         layout: {
           sidebarWidth: s.sidebarWidth,
@@ -242,7 +247,12 @@ export function BackupSettingsSection() {
           sftpHashIgnoreExtsEnabled?: string | boolean;
           sftpHashMaxFileSizeMb?: number;
           sftpHashMaxSizeEnabled?: string | boolean;
+          sftpHashFallbackMtime?: string | boolean;
+          sftpHashMaxSizeFallback?: "size_mtime" | "size_only" | "skip";
+          sftpHashIgnoreExtsFallback?: "size_mtime" | "size_only" | "skip";
           sftpPreserveMtime?: string | boolean;
+          explorerShowCheckboxes?: string | boolean;
+          sftpRemoteTreeShowCheckboxes?: string | boolean;
           cloneBaseDir?: string;
           layout?: {
             sidebarWidth?: string | number;
@@ -300,8 +310,23 @@ export function BackupSettingsSection() {
         if (p.sftpHashMaxSizeEnabled !== undefined) {
           useSettingsStore.getState().setSftpHashMaxSizeEnabled(Boolean(p.sftpHashMaxSizeEnabled));
         }
+        if (p.sftpHashFallbackMtime !== undefined) {
+          useSettingsStore.getState().setSftpHashFallbackMtime(Boolean(p.sftpHashFallbackMtime));
+        }
+        if (p.sftpHashMaxSizeFallback !== undefined) {
+          useSettingsStore.getState().setSftpHashMaxSizeFallback(p.sftpHashMaxSizeFallback);
+        }
+        if (p.sftpHashIgnoreExtsFallback !== undefined) {
+          useSettingsStore.getState().setSftpHashIgnoreExtsFallback(p.sftpHashIgnoreExtsFallback);
+        }
         if (p.sftpPreserveMtime !== undefined) {
           useSettingsStore.getState().setSftpPreserveMtime(Boolean(p.sftpPreserveMtime));
+        }
+        if (p.explorerShowCheckboxes !== undefined) {
+          useSettingsStore.getState().setExplorerShowCheckboxes(Boolean(p.explorerShowCheckboxes));
+        }
+        if (p.sftpRemoteTreeShowCheckboxes !== undefined) {
+          useSettingsStore.getState().setSftpRemoteTreeShowCheckboxes(Boolean(p.sftpRemoteTreeShowCheckboxes));
         }
 
         // 4. Repos Order

@@ -27,7 +27,7 @@
 :root:not(.dark).custom-cursor-enabled .cursor-text,
 :root:not(.dark).custom-cursor-enabled .monaco-editor,
 :root:not(.dark).custom-cursor-enabled .monaco-editor *,
-:root:not(.dark).custom-cursor-enabled p,
+/* :root:not(.dark).custom-cursor-enabled p,
 :root:not(.dark).custom-cursor-enabled span,
 :root:not(.dark).custom-cursor-enabled label,
 :root:not(.dark).custom-cursor-enabled h1,
@@ -42,7 +42,7 @@
 :root:not(.dark).custom-cursor-enabled td,
 :root:not(.dark).custom-cursor-enabled th,
 :root:not(.dark).custom-cursor-enabled code,
-:root:not(.dark).custom-cursor-enabled pre,
+:root:not(.dark).custom-cursor-enabled pre, */
 :root:not(.dark).custom-cursor-enabled blockquote {
   cursor: var(--cursor-text);
 }

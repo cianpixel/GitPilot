@@ -113,6 +113,11 @@ fn collect_remote_tree(
     base_path: &Path,
     current_rel: &str,
     ignore_set: &[String],
+    ignored_ext_list: &[String],
+    ext_fallback: &str,
+    max_hash_bytes: u64,
+    size_fallback: &str,
+    mode: CompareMode,
     map: &mut HashMap<String, RemoteEntry>,
     depth: usize,
 ) -> Result<(), SftpError> {
@@ -120,13 +125,18 @@ fn collect_remote_tree(
         return Ok(());
     }
 
-    let full_remote_path = if current_rel.is_empty() {
-        base_path.to_path_buf()
+    let full_remote_path_str = if current_rel.is_empty() {
+        base_path.to_string_lossy().replace('\\', "/")
     } else {
-        base_path.join(current_rel)
+        format!(
+            "{}/{}",
+            base_path.to_string_lossy().replace('\\', "/").trim_end_matches('/'),
+            current_rel.trim_start_matches('/')
+        )
     };
+    let full_remote_path = Path::new(&full_remote_path_str);
 
-    let entries = match sftp.readdir(&full_remote_path) {
+    let entries = match sftp.readdir(full_remote_path) {
         Ok(e) => e,
         Err(_) => return Ok(()),
     };
@@ -154,6 +164,17 @@ fn collect_remote_tree(
 
         let is_dir = stat.is_dir();
         let size = stat.size.unwrap_or(0);
+
+        // Early filter in Checksum mode if excluded from comparison
+        if mode == CompareMode::Checksum && !is_dir {
+            if ext_fallback == "skip" && is_extension_ignored(&rel_path, ignored_ext_list) {
+                continue;
+            }
+            if size_fallback == "skip" && size > max_hash_bytes {
+                continue;
+            }
+        }
+
         let mtime = stat
             .mtime
             .and_then(|t| Utc.timestamp_opt(t as i64, 0).single());
@@ -168,7 +189,19 @@ fn collect_remote_tree(
         );
 
         if is_dir {
-            collect_remote_tree(sftp, base_path, &rel_path, ignore_set, map, depth + 1)?;
+            collect_remote_tree(
+                sftp,
+                base_path,
+                &rel_path,
+                ignore_set,
+                ignored_ext_list,
+                ext_fallback,
+                max_hash_bytes,
+                size_fallback,
+                mode,
+                map,
+                depth + 1,
+            )?;
         }
     }
 
@@ -255,6 +288,56 @@ fn hash_remote_file(
     None
 }
 
+fn batch_hash_remote_files(
+    session: &ssh2::Session,
+    remote_paths: &[String],
+) -> HashMap<String, String> {
+    let mut results = HashMap::new();
+    if remote_paths.is_empty() {
+        return results;
+    }
+
+    // Process in chunks of 150 files to stay well within shell command length limits
+    for chunk in remote_paths.chunks(150) {
+        if let Ok(mut channel) = session.channel_session() {
+            let mut args = String::new();
+            for path in chunk {
+                let escaped = path.replace('\'', "'\\''");
+                args.push(' ');
+                args.push('\'');
+                args.push_str(&escaped);
+                args.push('\'');
+            }
+
+            let cmd = format!(
+                "sha256sum{} 2>/dev/null || shasum -a 256{} 2>/dev/null",
+                args, args
+            );
+
+            if channel.exec(&cmd).is_ok() {
+                let mut output = String::new();
+                let _ = channel.read_to_string(&mut output);
+                let _ = channel.wait_close();
+
+                for line in output.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.len() > 66 {
+                        let hash = &trimmed[0..64];
+                        if hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                            let path = trimmed[64..]
+                                .trim_start_matches(|c| c == ' ' || c == '*')
+                                .trim();
+                            results.insert(path.to_string(), hash.to_lowercase());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    results
+}
+
 fn is_extension_ignored(path_str: &str, ignored_exts: &[String]) -> bool {
     if ignored_exts.is_empty() {
         return false;
@@ -267,6 +350,21 @@ fn is_extension_ignored(path_str: &str, ignored_exts: &[String]) -> bool {
     false
 }
 
+fn parse_fallback_mode(fallback: Option<&str>, legacy_mtime: Option<bool>) -> &'static str {
+    match fallback {
+        Some("skip") | Some("none") => "skip",
+        Some("size_only") | Some("size") => "size_only",
+        Some("size_mtime") | Some("mtime") => "size_mtime",
+        _ => {
+            if legacy_mtime == Some(false) {
+                "size_only"
+            } else {
+                "size_mtime"
+            }
+        }
+    }
+}
+
 /// Compare local directory with remote directory.
 /// Returns a list of FileCompareResult for files that differ or are unique.
 pub fn compare_workspace(
@@ -276,8 +374,13 @@ pub fn compare_workspace(
     compare_mode: Option<&str>,
     hash_max_size_mb: Option<u64>,
     hash_ignore_exts: Option<&str>,
+    hash_fallback_mtime: Option<bool>,
+    hash_max_size_fallback: Option<&str>,
+    hash_ignore_exts_fallback: Option<&str>,
 ) -> Result<Vec<FileCompareResult>, SftpError> {
     let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
+    let size_fallback = parse_fallback_mode(hash_max_size_fallback, hash_fallback_mtime);
+    let ext_fallback = parse_fallback_mode(hash_ignore_exts_fallback, hash_fallback_mtime);
     let conn = SftpConnection::connect(profile)?;
 
     let default_ignore_exts = "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
@@ -301,7 +404,7 @@ pub fn compare_workspace(
         .filter(|s| !s.is_empty())
         .collect();
 
-    // 1. Collect remote tree
+    // 1. Collect remote tree (with early filtering for excluded files)
     let mut remote_map = HashMap::new();
     let remote_path_buf = PathBuf::from(if remote_base.is_empty() {
         &profile.remote_path
@@ -314,11 +417,16 @@ pub fn compare_workspace(
         &remote_path_buf,
         "",
         &ignore_patterns,
+        &ignored_ext_list,
+        ext_fallback,
+        max_hash_bytes,
+        size_fallback,
+        mode,
         &mut remote_map,
         0,
     )?;
 
-    // 2. Walk local directory using ignore crate (respects .gitignore)
+    // 2. Walk local directory using ignore crate (respects .gitignore and early filters)
     let mut local_map = HashMap::new();
     let mut walker_builder = WalkBuilder::new(local_base);
     walker_builder.hidden(false);
@@ -350,6 +458,17 @@ pub fn compare_workspace(
         let is_dir = entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
         let metadata = std::fs::metadata(path).ok();
         let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+
+        // Early filter in Checksum mode if excluded from comparison
+        if mode == CompareMode::Checksum && !is_dir {
+            if ext_fallback == "skip" && is_extension_ignored(&rel, &ignored_ext_list) {
+                continue;
+            }
+            if size_fallback == "skip" && size > max_hash_bytes {
+                continue;
+            }
+        }
+
         let mtime = metadata.and_then(|m| m.modified().ok()).map(|st| {
             let dur = st.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             Utc.timestamp_opt(dur.as_secs() as i64, dur.subsec_nanos())
@@ -366,6 +485,42 @@ pub fn compare_workspace(
         all_keys.insert(k.clone());
     }
 
+    // Pre-collect all candidate remote files that need SHA256 hashes to query in a single batch SSH command!
+    let candidates_to_hash: Vec<String> = if mode == CompareMode::Checksum {
+        all_keys
+            .iter()
+            .filter_map(|rel| {
+                let local_entry = local_map.get(rel);
+                let remote_entry = remote_map.get(rel);
+                match (local_entry, remote_entry) {
+                    (Some(&(false, local_sz, _)), Some(rem)) if !rem.is_dir && local_sz == rem.size => {
+                        let is_ext = is_extension_ignored(rel, &ignored_ext_list);
+                        let is_sz = local_sz > max_hash_bytes;
+                        if !is_ext && !is_sz {
+                            let rem_prefix = if remote_base.is_empty() {
+                                &profile.remote_path
+                            } else {
+                                remote_base
+                            };
+                            Some(format!("{}/{}", rem_prefix.trim_end_matches('/'), rel))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let remote_hashes = if !candidates_to_hash.is_empty() {
+        batch_hash_remote_files(&conn.session, &candidates_to_hash)
+    } else {
+        HashMap::new()
+    };
+
     let mut results = Vec::new();
 
     for rel in all_keys {
@@ -375,71 +530,106 @@ pub fn compare_workspace(
         match (local_entry, remote_entry) {
             (Some(&(local_dir, local_sz, local_mtime)), Some(rem)) => {
                 let is_dir = local_dir || rem.is_dir;
-                let (status, diff_reason, newer_side) = if is_dir {
-                    (SyncStatus::Synced, None, None)
-                } else {
-                    let size_differs = local_sz != rem.size;
-                    let (times_match, side) = compare_timestamps(local_mtime, rem.mtime);
+                if is_dir {
+                    results.push(FileCompareResult {
+                        relative_path: rel,
+                        is_dir: true,
+                        status: SyncStatus::Synced,
+                        local_size: Some(local_sz),
+                        local_modified_at: local_mtime,
+                        remote_size: Some(rem.size),
+                        remote_modified_at: rem.mtime,
+                        diff_reason: None,
+                        newer_side: None,
+                    });
+                    continue;
+                }
 
-                    match mode {
-                        CompareMode::SizeOnly => {
-                            if size_differs {
-                                (SyncStatus::Modified, Some("size".to_string()), side)
-                            } else {
-                                (SyncStatus::Synced, None, side)
-                            }
+                let is_ext = is_extension_ignored(&rel, &ignored_ext_list);
+                let is_sz = local_sz > max_hash_bytes || rem.size > max_hash_bytes;
+
+                if mode == CompareMode::Checksum {
+                    if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
+                        continue;
+                    }
+                }
+
+                let size_differs = local_sz != rem.size;
+                let (times_match, side) = compare_timestamps(local_mtime, rem.mtime);
+
+                let (status, diff_reason, newer_side) = match mode {
+                    CompareMode::SizeOnly => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else {
+                            (SyncStatus::Synced, None, side)
                         }
-                        CompareMode::SizeMtime => {
-                            if size_differs {
-                                (SyncStatus::Modified, Some("size".to_string()), side)
+                    }
+                    CompareMode::SizeMtime => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else if !times_match {
+                            (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                        } else {
+                            (SyncStatus::Synced, None, side)
+                        }
+                    }
+                    CompareMode::Checksum => {
+                        if size_differs {
+                            (SyncStatus::Modified, Some("size".to_string()), side)
+                        } else if is_ext || is_sz {
+                            let active_fallback = if is_ext && ext_fallback == "size_only"
+                                || is_sz && size_fallback == "size_only"
+                            {
+                                "size_only"
+                            } else {
+                                "size_mtime"
+                            };
+
+                            if active_fallback == "size_only" {
+                                (SyncStatus::Synced, None, side)
                             } else if !times_match {
                                 (SyncStatus::Modified, Some("timestamp".to_string()), side)
                             } else {
                                 (SyncStatus::Synced, None, side)
                             }
-                        }
-                        CompareMode::Checksum => {
-                            if size_differs {
-                                (SyncStatus::Modified, Some("size".to_string()), side)
-                            } else if is_extension_ignored(&rel, &ignored_ext_list)
-                                || local_sz > max_hash_bytes
-                            {
-                                if !times_match {
-                                    (SyncStatus::Modified, Some("timestamp".to_string()), side)
-                                } else {
-                                    (SyncStatus::Synced, None, side)
-                                }
+                        } else {
+                            let local_file_path = local_base.join(Path::new(&rel));
+                            let rem_prefix = if remote_base.is_empty() {
+                                &profile.remote_path
                             } else {
-                                let local_file_path = local_base.join(Path::new(&rel));
-                                let rem_prefix = if remote_base.is_empty() {
-                                    &profile.remote_path
-                                } else {
-                                    remote_base
-                                };
-                                let remote_file_path =
-                                    format!("{}/{}", rem_prefix.trim_end_matches('/'), rel);
-                                let local_hash = hash_local_file(&local_file_path);
-                                let remote_hash = hash_remote_file(
-                                    &conn.session,
-                                    &conn.sftp,
-                                    &remote_file_path,
-                                    max_hash_bytes.min(10 * 1024 * 1024),
-                                );
+                                remote_base
+                            };
+                            let remote_file_path =
+                                format!("{}/{}", rem_prefix.trim_end_matches('/'), rel);
+                            let local_hash = hash_local_file(&local_file_path);
+                            let remote_hash = remote_hashes
+                                .get(&remote_file_path)
+                                .cloned()
+                                .or_else(|| {
+                                    hash_remote_file(
+                                        &conn.session,
+                                        &conn.sftp,
+                                        &remote_file_path,
+                                        max_hash_bytes.min(10 * 1024 * 1024),
+                                    )
+                                });
 
-                                match (local_hash, remote_hash) {
-                                    (Some(lh), Some(rh)) => {
-                                        if lh != rh {
-                                            (SyncStatus::Modified, Some("checksum".to_string()), side)
-                                        } else {
-                                            (SyncStatus::Synced, None, side)
-                                        }
+                            match (local_hash, remote_hash) {
+                                (Some(lh), Some(rh)) => {
+                                    if lh != rh {
+                                        (SyncStatus::Modified, Some("checksum".to_string()), side)
+                                    } else {
+                                        (SyncStatus::Synced, None, side)
                                     }
-                                    _ => {
-                                        if !times_match {
-                                            (SyncStatus::Modified, Some("timestamp".to_string()), side)
-                                        } else {
-                                            (SyncStatus::Synced, None, side)
-                                        }
+                                }
+                                _ => {
+                                    if size_fallback == "size_only" {
+                                        (SyncStatus::Synced, None, side)
+                                    } else if !times_match {
+                                        (SyncStatus::Modified, Some("timestamp".to_string()), side)
+                                    } else {
+                                        (SyncStatus::Synced, None, side)
                                     }
                                 }
                             }
@@ -460,6 +650,13 @@ pub fn compare_workspace(
                 });
             }
             (Some(&(local_dir, local_sz, local_mtime)), None) => {
+                if mode == CompareMode::Checksum && !local_dir {
+                    let is_ext = is_extension_ignored(&rel, &ignored_ext_list);
+                    let is_sz = local_sz > max_hash_bytes;
+                    if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
+                        continue;
+                    }
+                }
                 results.push(FileCompareResult {
                     relative_path: rel,
                     is_dir: local_dir,
@@ -473,6 +670,13 @@ pub fn compare_workspace(
                 });
             }
             (None, Some(rem)) => {
+                if mode == CompareMode::Checksum && !rem.is_dir {
+                    let is_ext = is_extension_ignored(&rel, &ignored_ext_list);
+                    let is_sz = rem.size > max_hash_bytes;
+                    if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
+                        continue;
+                    }
+                }
                 results.push(FileCompareResult {
                     relative_path: rel,
                     is_dir: rem.is_dir,
@@ -507,8 +711,13 @@ pub fn compare_single_file(
     compare_mode: Option<&str>,
     hash_max_size_mb: Option<u64>,
     hash_ignore_exts: Option<&str>,
+    hash_fallback_mtime: Option<bool>,
+    hash_max_size_fallback: Option<&str>,
+    hash_ignore_exts_fallback: Option<&str>,
 ) -> Result<Option<FileCompareResult>, SftpError> {
     let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
+    let size_fallback = parse_fallback_mode(hash_max_size_fallback, hash_fallback_mtime);
+    let ext_fallback = parse_fallback_mode(hash_ignore_exts_fallback, hash_fallback_mtime);
     let default_ignore_exts = "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
     let exts_str = hash_ignore_exts.unwrap_or(default_ignore_exts);
     let ignored_ext_list: Vec<String> = exts_str
@@ -564,6 +773,15 @@ pub fn compare_single_file(
     }
 
     let is_dir = local_is_dir || remote_is_dir;
+
+    if mode == CompareMode::Checksum && !is_dir {
+        let is_ext = is_extension_ignored(&clean_rel, &ignored_ext_list);
+        let is_sz = local_size.unwrap_or(0) > max_hash_bytes || remote_size.unwrap_or(0) > max_hash_bytes;
+        if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
+            return Ok(None);
+        }
+    }
+
     let (status, diff_reason, newer_side) = match (local_exists, remote_exists) {
         (true, true) => {
             if is_dir {
@@ -595,7 +813,19 @@ pub fn compare_single_file(
                         } else if is_extension_ignored(&clean_rel, &ignored_ext_list)
                             || local_size.unwrap_or(0) > max_hash_bytes
                         {
-                            if !times_match {
+                            let is_ext = is_extension_ignored(&clean_rel, &ignored_ext_list);
+                            let is_sz = local_size.unwrap_or(0) > max_hash_bytes;
+                            let active_fallback = if is_ext && ext_fallback == "size_only"
+                                || is_sz && size_fallback == "size_only"
+                            {
+                                "size_only"
+                            } else {
+                                "size_mtime"
+                            };
+
+                            if active_fallback == "size_only" {
+                                (SyncStatus::Synced, None, side)
+                            } else if !times_match {
                                 (SyncStatus::Modified, Some("timestamp".to_string()), side)
                             } else {
                                 (SyncStatus::Synced, None, side)
@@ -617,7 +847,9 @@ pub fn compare_single_file(
                                     }
                                 }
                                 _ => {
-                                    if !times_match {
+                                    if size_fallback == "size_only" {
+                                        (SyncStatus::Synced, None, side)
+                                    } else if !times_match {
                                         (SyncStatus::Modified, Some("timestamp".to_string()), side)
                                     } else {
                                         (SyncStatus::Synced, None, side)

@@ -13,6 +13,9 @@ export const STORAGE_KEYS = {
   SFTP_HASH_IGNORE_EXTS_ENABLED: "gitpilot.sftp.hashIgnoreExtsEnabled",
   SFTP_HASH_MAX_SIZE_MB: "gitpilot.sftp.hashMaxSizeMb",
   SFTP_HASH_MAX_SIZE_ENABLED: "gitpilot.sftp.hashMaxSizeEnabled",
+  SFTP_HASH_FALLBACK_MTIME: "gitpilot.sftp.hashFallbackMtime",
+  SFTP_HASH_MAX_SIZE_FALLBACK: "gitpilot.sftp.hashMaxSizeFallback",
+  SFTP_HASH_IGNORE_EXTS_FALLBACK: "gitpilot.sftp.hashIgnoreExtsFallback",
   SFTP_PRESERVE_MTIME: "gitpilot.sftp.preserveMtime",
   CHANGES_VIEW_MODE: "gitpilot.changes.viewMode",
   CLONE_BASE_DIR: "gitpilot.clone.baseDir",
@@ -29,4 +32,6 @@ export const STORAGE_KEYS = {
   DIFF_SIDE_BY_SIDE: "gitpilot.diff.sideBySide",
   DIFF_IGNORE_WHITESPACE: "gitpilot.diff.ignoreWhitespace",
   DIFF_WORD_WRAP: "gitpilot.diff.wordWrap",
+  EXPLORER_SHOW_CHECKBOXES: "gitpilot.explorer.showCheckboxes",
+  SFTP_REMOTE_TREE_SHOW_CHECKBOXES: "gitpilot.sftp.remoteTreeShowCheckboxes",
 } as const;

@@ -14,6 +14,7 @@ import {
   CheckCheck,
   Check,
   Minus,
+  CheckSquare,
   FolderTree,
   FolderMinus,
   FileCode2,
@@ -26,6 +27,7 @@ import {
 import { FileIcon } from "@/features/editor/fileIcons";
 import { confirmAction } from "@/lib/confirm";
 import { useSftpStore } from "./store";
+import { useSettingsStore } from "@/app/settings";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
@@ -80,6 +82,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     setRemoteAllExpanded,
     setRemoteFolderLimit,
   } = useSftpStore();
+
+  const sftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.sftpRemoteTreeShowCheckboxes);
+  const setSftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.setSftpRemoteTreeShowCheckboxes);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const rootRemotePath = (activeProfile?.remote_path || "/").replace(/\\/g, "/");
@@ -733,6 +738,20 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
             <FolderPlus className="size-3.5" />
           </button>
           <button
+            onClick={() => setSftpRemoteTreeShowCheckboxes(!sftpRemoteTreeShowCheckboxes)}
+            title={
+              sftpRemoteTreeShowCheckboxes
+                ? t("sftp.hideCheckboxes", "Hide Checkboxes")
+                : t("sftp.showCheckboxes", "Show Checkboxes")
+            }
+            className={cn(
+              "p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors",
+              sftpRemoteTreeShowCheckboxes && "text-primary bg-primary/10 hover:bg-primary/20",
+            )}
+          >
+            <CheckSquare className="size-3.5" />
+          </button>
+          <button
             onClick={handleExpandAll}
             title={t("sftp.expandAll", "Expand All")}
             className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
@@ -865,26 +884,28 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       {flatVisibleRows.length > 0 && (
         <div className="flex items-center justify-between px-2.5 py-1 bg-muted/20 border-b border-border/40 text-[11px] text-muted-foreground shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <div
-              role="checkbox"
-              aria-checked={allVisibleSelected}
-              onClick={toggleSelectAll}
-              className={cn(
-                "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
-                allVisibleSelected
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : someVisibleSelected
-                    ? "border-primary bg-primary/20 text-primary"
-                    : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
-              )}
-              title="Select / Deselect all visible"
-            >
-              {allVisibleSelected ? (
-                <Check className="size-2.5 stroke-[2.5]" />
-              ) : someVisibleSelected ? (
-                <Minus className="size-2.5 stroke-[2.5]" />
-              ) : null}
-            </div>
+            {sftpRemoteTreeShowCheckboxes && (
+              <div
+                role="checkbox"
+                aria-checked={allVisibleSelected}
+                onClick={toggleSelectAll}
+                className={cn(
+                  "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                  allVisibleSelected
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : someVisibleSelected
+                      ? "border-primary bg-primary/20 text-primary"
+                      : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                )}
+                title="Select / Deselect all visible"
+              >
+                {allVisibleSelected ? (
+                  <Check className="size-2.5 stroke-[2.5]" />
+                ) : someVisibleSelected ? (
+                  <Minus className="size-2.5 stroke-[2.5]" />
+                ) : null}
+              </div>
+            )}
             <CheckCheck className="size-3.5 text-primary shrink-0" />
             <span className="truncate">
               {t("editor.showingFilesCount", "{{count}} items", {
@@ -1049,22 +1070,24 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                     {/* Left node label */}
                     <div className="flex items-center gap-1.5 flex-1 min-w-0">
                       {/* Checkbox */}
-                      <div
-                        role="checkbox"
-                        aria-checked={isSelected}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleSelectPath(item.path);
-                        }}
-                        className={cn(
-                          "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
-                          isSelected
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
-                        )}
-                      >
-                        {isSelected && <Check className="size-2.5 stroke-[2.5]" />}
-                      </div>
+                      {sftpRemoteTreeShowCheckboxes && (
+                        <div
+                          role="checkbox"
+                          aria-checked={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectPath(item.path);
+                          }}
+                          className={cn(
+                            "flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-colors",
+                            isSelected
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-muted-foreground/40 hover:border-muted-foreground bg-background",
+                          )}
+                        >
+                          {isSelected && <Check className="size-2.5 stroke-[2.5]" />}
+                        </div>
+                      )}
 
                       {/* Expand / Collapse Chevron for Folders */}
                       {item.is_dir ? (

@@ -20,6 +20,8 @@ import {
   Check,
   Clock,
   SlidersHorizontal,
+  Info,
+  CheckSquare,
 } from "lucide-react";
 import type { SftpServer } from "@/lib/ipc";
 import { confirmAction } from "@/lib/confirm";
@@ -29,6 +31,7 @@ import {
   useSettingsStore,
   SftpBadgeStyle,
   SftpCompareMode,
+  SftpHashFallbackMode,
   DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS,
 } from "@/app/settings";
 import { cn } from "@/lib/utils";
@@ -62,8 +65,14 @@ export function SftpSettingsSection() {
   const setSftpHashMaxFileSizeMb = useSettingsStore((s) => s.setSftpHashMaxFileSizeMb);
   const sftpHashMaxSizeEnabled = useSettingsStore((s) => s.sftpHashMaxSizeEnabled);
   const setSftpHashMaxSizeEnabled = useSettingsStore((s) => s.setSftpHashMaxSizeEnabled);
+  const sftpHashMaxSizeFallback = useSettingsStore((s) => s.sftpHashMaxSizeFallback);
+  const setSftpHashMaxSizeFallback = useSettingsStore((s) => s.setSftpHashMaxSizeFallback);
+  const sftpHashIgnoreExtsFallback = useSettingsStore((s) => s.sftpHashIgnoreExtsFallback);
+  const setSftpHashIgnoreExtsFallback = useSettingsStore((s) => s.setSftpHashIgnoreExtsFallback);
   const sftpPreserveMtime = useSettingsStore((s) => s.sftpPreserveMtime);
   const setSftpPreserveMtime = useSettingsStore((s) => s.setSftpPreserveMtime);
+  const sftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.sftpRemoteTreeShowCheckboxes);
+  const setSftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.setSftpRemoteTreeShowCheckboxes);
 
   // Local component state
   const [testingServerId, setTestingServerId] = useState<string | null>(null);
@@ -432,6 +441,17 @@ export function SftpSettingsSection() {
 
         {/* Hash Mode Options */}
         <div className="p-3.5 rounded-xl border border-border/60 bg-muted/20 space-y-4">
+          {/* Optimization Note */}
+          <div className="flex items-start gap-2.5 p-2.5 rounded-lg bg-primary/5 border border-primary/15 text-[11px] text-muted-foreground leading-relaxed">
+            <Info className="size-3.5 text-primary shrink-0 mt-0.5" />
+            <span>
+              {t(
+                "sftp.hashOptimizationNote",
+                "Optimization Note: Files with different sizes are flagged immediately without computing SHA256. Only files with matching sizes are hashed to guarantee 100% precision while maximizing performance."
+              )}
+            </span>
+          </div>
+
           {/* Max File Size Option */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-4">
@@ -478,22 +498,72 @@ export function SftpSettingsSection() {
             </div>
 
             {sftpHashMaxSizeEnabled ? (
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <span className="text-[11px] text-muted-foreground">
-                  {t("sftp.maxSizeLimitLabel", "Size threshold:")}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    value={sftpHashMaxFileSizeMb}
-                    onChange={(e) =>
-                      setSftpHashMaxFileSizeMb(Math.max(1, parseInt(e.target.value) || 1))
-                    }
-                    className="w-20 px-2 py-1 text-xs text-right font-mono rounded-md border border-input bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
-                  />
-                  <span className="text-xs font-mono text-muted-foreground">MB</span>
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("sftp.maxSizeLimitLabel", "Size threshold:")}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={sftpHashMaxFileSizeMb}
+                      onChange={(e) =>
+                        setSftpHashMaxFileSizeMb(Math.max(1, parseInt(e.target.value) || 1))
+                      }
+                      className="w-20 px-2 py-1 text-xs text-right font-mono rounded-md border border-input bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
+                    />
+                    <span className="text-xs font-mono text-muted-foreground">MB</span>
+                  </div>
+                </div>
+
+                {/* 3-way Fallback for Max Size */}
+                <div className="space-y-1.5 pt-1 border-t border-border/30">
+                  <span className="text-[11px] text-muted-foreground block">
+                    {t("sftp.hashMaxSizeFallbackLabel", "When file exceeds max size:")}
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      {
+                        id: "size_mtime" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSizeMtime", "Size & Modified Time"),
+                        desc: t("sftp.hashFallbackSizeMtimeDesc", "Compare timestamp if file sizes match"),
+                      },
+                      {
+                        id: "size_only" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSizeOnly", "Size Only"),
+                        desc: t("sftp.hashFallbackSizeOnlyDesc", "Files with identical size are marked as Synced"),
+                      },
+                      {
+                        id: "skip" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSkip", "Exclude from comparison"),
+                        desc: t("sftp.hashFallbackSkipDesc", "Skip and do not include in comparison results"),
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSftpHashMaxSizeFallback(opt.id)}
+                        className={cn(
+                          "flex flex-col items-start p-2 rounded-lg border text-left transition-all cursor-pointer",
+                          sftpHashMaxSizeFallback === opt.id
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/30 text-foreground"
+                            : "border-border/60 bg-background/50 hover:bg-muted/40 text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 w-full">
+                          <span className="text-[11px] font-medium leading-none">{opt.label}</span>
+                          {sftpHashMaxSizeFallback === opt.id && (
+                            <Check className="size-3 text-primary ml-auto shrink-0" />
+                          )}
+                        </div>
+                        <span className="text-[9px] text-muted-foreground mt-1 leading-tight line-clamp-2">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -549,7 +619,7 @@ export function SftpSettingsSection() {
             </div>
 
             {sftpHashIgnoreExtsEnabled ? (
-              <div className="space-y-1.5 pt-0.5">
+              <div className="space-y-2 pt-0.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">
                     {t("sftp.extensionsList", "Extensions list:")}
@@ -571,6 +641,54 @@ export function SftpSettingsSection() {
                   placeholder="png, jpg, mp4, zip, pdf..."
                   className="w-full px-2.5 py-1.5 text-xs font-mono rounded-md border border-input bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
                 />
+
+                {/* 3-way Fallback for Ignored Extensions */}
+                <div className="space-y-1.5 pt-1 border-t border-border/30">
+                  <span className="text-[11px] text-muted-foreground block">
+                    {t("sftp.hashIgnoreExtsFallbackLabel", "When file extension is in skip list:")}
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      {
+                        id: "size_mtime" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSizeMtime", "Size & Modified Time"),
+                        desc: t("sftp.hashFallbackSizeMtimeDesc", "Compare timestamp if file sizes match"),
+                      },
+                      {
+                        id: "size_only" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSizeOnly", "Size Only"),
+                        desc: t("sftp.hashFallbackSizeOnlyDesc", "Files with identical size are marked as Synced"),
+                      },
+                      {
+                        id: "skip" as SftpHashFallbackMode,
+                        label: t("sftp.hashFallbackSkip", "Exclude from comparison"),
+                        desc: t("sftp.hashFallbackSkipDesc", "Skip and do not include in comparison results"),
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSftpHashIgnoreExtsFallback(opt.id)}
+                        className={cn(
+                          "flex flex-col items-start p-2 rounded-lg border text-left transition-all cursor-pointer",
+                          sftpHashIgnoreExtsFallback === opt.id
+                            ? "border-primary bg-primary/10 ring-1 ring-primary/30 text-foreground"
+                            : "border-border/60 bg-background/50 hover:bg-muted/40 text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 w-full">
+                          <span className="text-[11px] font-medium leading-none">{opt.label}</span>
+                          {sftpHashIgnoreExtsFallback === opt.id && (
+                            <Check className="size-3 text-primary ml-auto shrink-0" />
+                          )}
+                        </div>
+                        <span className="text-[9px] text-muted-foreground mt-1 leading-tight line-clamp-2">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="text-[11px] text-primary/80 font-medium pt-0.5">
@@ -724,6 +842,41 @@ export function SftpSettingsSection() {
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* Remote Explorer Checkboxes Setting */}
+        <div className="space-y-3 pt-4 border-t border-border/70">
+          <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border/80 bg-card/40">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <CheckSquare className="size-3.5 text-primary" />
+                <span>{t("sftp.checkboxesTitle", "Remote Explorer Checkboxes")}</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5 max-w-md">
+                {t(
+                  "sftp.checkboxesHint",
+                  "Show selection checkboxes next to items in Remote Explorer for batch download and delete"
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sftpRemoteTreeShowCheckboxes}
+              onClick={() => setSftpRemoteTreeShowCheckboxes(!sftpRemoteTreeShowCheckboxes)}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                sftpRemoteTreeShowCheckboxes ? "bg-primary" : "bg-muted-foreground/30"
+              )}
+            >
+              <span
+                className={cn(
+                  "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                  sftpRemoteTreeShowCheckboxes ? "translate-x-5" : "translate-x-0"
+                )}
+              />
+            </button>
           </div>
         </div>
       </div>

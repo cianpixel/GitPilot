@@ -166,7 +166,7 @@ export function SftpPane() {
       )}
 
       {/* SFTP Profile Header Row 1 */}
-      <div className="flex items-center justify-between gap-1 border-b border-border/80 bg-card/60 px-2 py-1 shrink-0">
+      <div className="flex items-center justify-between gap-1 border-b border-border/80 bg-card/60 px-2.5 py-1.5 shrink-0">
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
           <Server className="size-3.5 text-primary shrink-0" />
           {profiles.length > 0 ? (
@@ -285,7 +285,7 @@ export function SftpPane() {
       ) : (
         <>
           {/* Header Row 2: Subview & ViewMode Switcher & Quick Sync */}
-          <div className="flex items-center justify-between gap-1 border-b border-border/60 bg-muted/20 px-2 py-1 shrink-0 overflow-x-auto scrollbar-thin">
+          <div className="flex items-center justify-between gap-1.5 border-b border-border/60 bg-muted/20 px-2.5 py-1 shrink-0 overflow-x-auto scrollbar-thin">
             <div className="flex items-center gap-1 shrink-0">
               {/* Subviews: Compare / Remote */}
               <div className="flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50 text-[11px] shrink-0">
@@ -347,71 +347,40 @@ export function SftpPane() {
 
               {/* Compare Mode Selector */}
               {subView === "compare" && (
-                <div className="flex items-center bg-muted/60 p-0.5 rounded-md border border-border/50 text-[10px] shrink-0">
-                  <button
-                    onClick={() => {
-                      if (sftpCompareMode !== "size_mtime") {
-                        setSftpCompareMode("size_mtime");
-                        if (repoPath) scanCompare(repoPath);
-                      }
-                    }}
-                    title={t("sftp.modeSizeMtimeHint", "Compare by size and modified timestamp (recommended)")}
-                    className={cn(
-                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
-                      sftpCompareMode === "size_mtime"
-                        ? "bg-background text-foreground shadow-xs font-semibold"
-                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
-                    )}
-                  >
+                <select
+                  value={sftpCompareMode}
+                  onChange={(e) => {
+                    const mode = e.target.value as "size_mtime" | "size_only" | "checksum";
+                    if (mode !== sftpCompareMode) {
+                      setSftpCompareMode(mode);
+                      if (repoPath) scanCompare(repoPath);
+                    }
+                  }}
+                  title={t("sftp.compareModeHint", "Comparison mode: Size+Time, Size only, or SHA256 Hash")}
+                  className="h-[22px] rounded border border-border/50 bg-background/80 hover:bg-background px-1.5 py-0 text-[10px] font-medium text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary cursor-pointer transition-colors shrink-0 shadow-2xs"
+                >
+                  <option value="size_mtime">
                     {t("sftp.modeSizeMtimeShort", "Size+Time")}
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (sftpCompareMode !== "size_only") {
-                        setSftpCompareMode("size_only");
-                        if (repoPath) scanCompare(repoPath);
-                      }
-                    }}
-                    title={t("sftp.modeSizeOnlyHint", "Compare by file size only")}
-                    className={cn(
-                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
-                      sftpCompareMode === "size_only"
-                        ? "bg-background text-foreground shadow-xs font-semibold"
-                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
-                    )}
-                  >
+                  </option>
+                  <option value="size_only">
                     {t("sftp.modeSizeOnlyShort", "Size")}
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (sftpCompareMode !== "checksum") {
-                        setSftpCompareMode("checksum");
-                        if (repoPath) scanCompare(repoPath);
-                      }
-                    }}
-                    title={t("sftp.modeChecksumHint", "Deep content comparison via SHA256 checksum")}
-                    className={cn(
-                      "px-1.5 py-0.5 rounded font-medium cursor-pointer transition-all whitespace-nowrap",
-                      sftpCompareMode === "checksum"
-                        ? "bg-background text-foreground shadow-xs font-semibold"
-                        : "text-muted-foreground hover:text-foreground hover:bg-background/40",
-                    )}
-                  >
+                  </option>
+                  <option value="checksum">
                     {t("sftp.modeChecksumShort", "Hash")}
-                  </button>
-                </div>
+                  </option>
+                </select>
               )}
             </div>
 
             {/* Quick Sync 1-Click Buttons */}
             {activeProfile && subView === "compare" && (
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {hasUpChanges && (
                   <button
                     disabled={isScanning || isTransferring || !repoPath}
                     onClick={() => syncUp(repoPath)}
                     title={`Sync Up (${stats.modified + stats.localOnly}) - ${t("sftp.syncUpHint", "Upload all modified and local-only files")}`}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
                     <UploadCloud className="size-3 shrink-0" />
                     <span className="sftp-sync-label">Sync Up</span>
@@ -425,7 +394,7 @@ export function SftpPane() {
                     disabled={isScanning || isTransferring || !repoPath}
                     onClick={() => syncDown(repoPath)}
                     title={`Sync Down (${stats.modified + stats.remoteOnly}) - ${t("sftp.syncDownHint", "Download all modified and remote-only files")}`}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
                     <DownloadCloud className="size-3 shrink-0" />
                     <span className="sftp-sync-label">Sync Down</span>
@@ -440,7 +409,7 @@ export function SftpPane() {
 
           {/* Header Row 3: Filter Tabs & Search */}
           {subView === "compare" && (
-            <div className="flex items-center justify-between gap-1 border-b border-border/40 bg-muted/10 px-2 py-1 shrink-0 overflow-x-auto scrollbar-thin">
+            <div className="flex items-center justify-between gap-1 border-b border-border/40 bg-muted/10 px-2.5 py-1 shrink-0 overflow-x-auto scrollbar-thin">
               <div className="flex items-center gap-0.5 text-[11px] shrink-0">
                 <button
                   onClick={() => setFilterStatus("changes")}

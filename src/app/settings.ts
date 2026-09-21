@@ -3,6 +3,8 @@ import { STORAGE_KEYS } from "@/lib/storageKeys";
 
 export type SftpBadgeStyle = "full" | "compact" | "icon_only";
 export type SftpCompareMode = "size_mtime" | "size_only" | "checksum";
+export type SftpHashFallbackMode = "size_mtime" | "size_only" | "skip";
+export const DEFAULT_SFTP_HASH_FALLBACK_MODE: SftpHashFallbackMode = "size_mtime";
 export const DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS =
   "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
 export const DEFAULT_SFTP_HASH_MAX_SIZE_MB = 10;
@@ -54,8 +56,20 @@ interface SettingsState {
   setSftpHashMaxFileSizeMb: (mb: number) => void;
   sftpHashMaxSizeEnabled: boolean;
   setSftpHashMaxSizeEnabled: (enabled: boolean) => void;
+  sftpHashFallbackMtime: boolean;
+  setSftpHashFallbackMtime: (fallback: boolean) => void;
+  sftpHashMaxSizeFallback: SftpHashFallbackMode;
+  setSftpHashMaxSizeFallback: (fallback: SftpHashFallbackMode) => void;
+  sftpHashIgnoreExtsFallback: SftpHashFallbackMode;
+  setSftpHashIgnoreExtsFallback: (fallback: SftpHashFallbackMode) => void;
   sftpPreserveMtime: boolean;
   setSftpPreserveMtime: (preserve: boolean) => void;
+
+  // Explorer Checkboxes
+  explorerShowCheckboxes: boolean;
+  setExplorerShowCheckboxes: (show: boolean) => void;
+  sftpRemoteTreeShowCheckboxes: boolean;
+  setSftpRemoteTreeShowCheckboxes: (show: boolean) => void;
 
   // Changes View Mode (List vs Tree)
   changesViewMode: ChangesViewMode;
@@ -141,6 +155,27 @@ function readStoredHashMaxSizeEnabled(): boolean {
   return v !== null ? v === "true" : true;
 }
 
+function readStoredHashFallbackMtime(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_FALLBACK_MTIME);
+  return v !== null ? v === "true" : true;
+}
+
+function readStoredHashMaxSizeFallback(): SftpHashFallbackMode {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_FALLBACK);
+  if (v === "size_mtime" || v === "size_only" || v === "skip") return v;
+  const legacy = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_FALLBACK_MTIME);
+  if (legacy === "false") return "size_only";
+  return DEFAULT_SFTP_HASH_FALLBACK_MODE;
+}
+
+function readStoredHashIgnoreExtsFallback(): SftpHashFallbackMode {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS_FALLBACK);
+  if (v === "size_mtime" || v === "size_only" || v === "skip") return v;
+  const legacy = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_FALLBACK_MTIME);
+  if (legacy === "false") return "size_only";
+  return DEFAULT_SFTP_HASH_FALLBACK_MODE;
+}
+
 function readStoredPreserveMtime(): boolean {
   const v = localStorage.getItem(STORAGE_KEYS.SFTP_PRESERVE_MTIME);
   return v !== null ? v === "true" : true;
@@ -220,6 +255,16 @@ function readStoredCustomCursors(): boolean {
   return v !== null ? v === "true" : true;
 }
 
+function readStoredExplorerShowCheckboxes(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.EXPLORER_SHOW_CHECKBOXES);
+  return v !== null ? v === "true" : false;
+}
+
+function readStoredSftpRemoteTreeShowCheckboxes(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_REMOTE_TREE_SHOW_CHECKBOXES);
+  return v !== null ? v === "true" : true;
+}
+
 function applyCustomCursors(enabled: boolean) {
   if (typeof document !== "undefined") {
     document.documentElement.classList.toggle("custom-cursor-enabled", enabled);
@@ -275,10 +320,39 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     localStorage.setItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_ENABLED, String(enabled));
     set({ sftpHashMaxSizeEnabled: enabled });
   },
+  sftpHashFallbackMtime: readStoredHashFallbackMtime(),
+  setSftpHashFallbackMtime: (fallback) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_FALLBACK_MTIME, String(fallback));
+    set({ sftpHashFallbackMtime: fallback });
+  },
+  sftpHashMaxSizeFallback: readStoredHashMaxSizeFallback(),
+  setSftpHashMaxSizeFallback: (fallback) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_MAX_SIZE_FALLBACK, fallback);
+    set({ sftpHashMaxSizeFallback: fallback });
+  },
+  sftpHashIgnoreExtsFallback: readStoredHashIgnoreExtsFallback(),
+  setSftpHashIgnoreExtsFallback: (fallback) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS_FALLBACK, fallback);
+    set({ sftpHashIgnoreExtsFallback: fallback });
+  },
   sftpPreserveMtime: readStoredPreserveMtime(),
   setSftpPreserveMtime: (preserve) => {
     localStorage.setItem(STORAGE_KEYS.SFTP_PRESERVE_MTIME, String(preserve));
     set({ sftpPreserveMtime: preserve });
+  },
+
+  // Explorer Checkboxes
+  explorerShowCheckboxes: readStoredExplorerShowCheckboxes(),
+  setExplorerShowCheckboxes: (show) => {
+    if (show === get().explorerShowCheckboxes) return;
+    localStorage.setItem(STORAGE_KEYS.EXPLORER_SHOW_CHECKBOXES, String(show));
+    set({ explorerShowCheckboxes: show });
+  },
+  sftpRemoteTreeShowCheckboxes: readStoredSftpRemoteTreeShowCheckboxes(),
+  setSftpRemoteTreeShowCheckboxes: (show) => {
+    if (show === get().sftpRemoteTreeShowCheckboxes) return;
+    localStorage.setItem(STORAGE_KEYS.SFTP_REMOTE_TREE_SHOW_CHECKBOXES, String(show));
+    set({ sftpRemoteTreeShowCheckboxes: show });
   },
 
   // Changes View Mode

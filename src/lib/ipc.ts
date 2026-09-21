@@ -995,6 +995,9 @@ export const sftp = {
     compareMode?: string | null,
     hashMaxFileSizeMb?: number | null,
     hashIgnoreExtensions?: string | null,
+    hashFallbackMtime?: boolean | null,
+    hashMaxSizeFallback?: string | null,
+    hashIgnoreExtsFallback?: string | null,
   ) =>
     tauriInvoke<SftpCompareResult[]>("sftp_compare_workspace", {
       profileId,
@@ -1004,6 +1007,9 @@ export const sftp = {
       hashMaxSizeBytes: null, // legacy / not used directly
       hashMaxSizeMb: hashMaxFileSizeMb ?? null,
       hashIgnoreExts: hashIgnoreExtensions ?? null,
+      hashFallbackMtime: hashFallbackMtime ?? null,
+      hashMaxSizeFallback: hashMaxSizeFallback ?? null,
+      hashIgnoreExtsFallback: hashIgnoreExtsFallback ?? null,
     }),
   compareSingleFile: (
     profileId: string,
@@ -1012,6 +1018,9 @@ export const sftp = {
     compareMode?: string | null,
     hashMaxFileSizeMb?: number | null,
     hashIgnoreExtensions?: string | null,
+    hashFallbackMtime?: boolean | null,
+    hashMaxSizeFallback?: string | null,
+    hashIgnoreExtsFallback?: string | null,
   ) =>
     tauriInvoke<SftpCompareResult | null>("sftp_compare_single_file", {
       profileId,
@@ -1020,6 +1029,9 @@ export const sftp = {
       compareMode: compareMode ?? null,
       hashMaxSizeMb: hashMaxFileSizeMb ?? null,
       hashIgnoreExts: hashIgnoreExtensions ?? null,
+      hashFallbackMtime: hashFallbackMtime ?? null,
+      hashMaxSizeFallback: hashMaxSizeFallback ?? null,
+      hashIgnoreExtsFallback: hashIgnoreExtsFallback ?? null,
     }),
   uploadFile: (
     profileId: string,
