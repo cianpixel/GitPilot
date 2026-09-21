@@ -591,7 +591,7 @@ export function DiffPane({
             window.matchMedia("(prefers-color-scheme: dark)").matches) ||
           (typeof document !== "undefined" &&
             document.documentElement.classList.contains("dark"))
-            ? "vs-dark"
+            ? "gitpilot-dark"
             : "vs";
 
         const editor = monaco.editor.createDiffEditor(node, {
@@ -655,7 +655,7 @@ export function DiffPane({
 
   // Update Options & Theme dynamically
   useEffect(() => {
-    const targetTheme = isDark ? "vs-dark" : "vs";
+    const targetTheme = isDark ? "gitpilot-dark" : "vs";
     monaco.editor.setTheme(targetTheme);
 
     const editor = diffEditorRef.current;

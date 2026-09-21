@@ -476,7 +476,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
               type="checkbox"
               checked={includeSecrets}
               onChange={(e) => setIncludeSecrets(e.target.checked)}
-              className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+              className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
             />
           </label>
 
@@ -505,7 +505,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                   type="checkbox"
                   checked={enablePassword}
                   onChange={(e) => setEnablePassword(e.target.checked)}
-                  className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                  className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
                 />
               </label>
 
@@ -742,9 +742,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includeRepos}
                         onChange={(e) => setIncludeRepos(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <FolderGit2 className="size-3.5 text-blue-500 shrink-0" />
+                      <FolderGit2 className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.repos", "Repos")} ({summary.repos_count})
                       </span>
@@ -755,9 +755,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includeIdentities}
                         onChange={(e) => setIncludeIdentities(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <UserCircle2 className="size-3.5 text-purple-500 shrink-0" />
+                      <UserCircle2 className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.identities", "Identities")} ({summary.identities_count})
                       </span>
@@ -768,9 +768,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includeAccounts}
                         onChange={(e) => setIncludeAccounts(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <Users className="size-3.5 text-indigo-500 shrink-0" />
+                      <Users className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.accounts", "Git Accounts")} ({summary.accounts_count ?? 0})
                       </span>
@@ -781,9 +781,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includeAi}
                         onChange={(e) => setIncludeAi(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <Sparkles className="size-3.5 text-amber-500 shrink-0" />
+                      <Sparkles className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.ai", "AI Settings")} ({summary.ai_settings_count})
                       </span>
@@ -794,9 +794,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includeSftp}
                         onChange={(e) => setIncludeSftp(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <Server className="size-3.5 text-cyan-500 shrink-0" />
+                      <Server className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">
                         {t("settings.backup.sftp", "SFTP Connections")} ({summary.sftp_servers_count ?? 0})
                       </span>
@@ -807,9 +807,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         type="checkbox"
                         checked={includePrefs}
                         onChange={(e) => setIncludePrefs(e.target.checked)}
-                        className="rounded border-border text-primary"
+                        className="rounded border-border accent-foreground cursor-pointer"
                       />
-                      <Palette className="size-3.5 text-pink-500 shrink-0" />
+                      <Palette className="size-3.5 text-muted-foreground shrink-0" />
                       <span className="truncate">{t("settings.backup.uiPrefs", "UI & Theme")}</span>
                     </label>
                   </div>
@@ -829,7 +829,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         value="merge"
                         checked={importMode === "merge"}
                         onChange={() => setImportMode("merge")}
-                        className="mt-0.5 text-primary"
+                        className="mt-0.5 accent-foreground cursor-pointer"
                       />
                       <div>
                         <span className="font-medium text-foreground">
@@ -848,7 +848,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
                         value="clean_replace"
                         checked={importMode === "clean_replace"}
                         onChange={() => setImportMode("clean_replace")}
-                        className="mt-0.5 text-primary"
+                        className="mt-0.5 accent-foreground cursor-pointer"
                       />
                       <div>
                         <span className="font-medium text-foreground">

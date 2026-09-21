@@ -286,7 +286,7 @@ export function SftpDiffViewer({
       return;
     }
 
-    monaco.editor.setTheme(isDark ? "vs-dark" : "vs");
+    monaco.editor.setTheme(isDark ? "gitpilot-dark" : "vs");
 
     if (!diffEditorRef.current) {
       const editor = monaco.editor.createDiffEditor(containerRef.current, {

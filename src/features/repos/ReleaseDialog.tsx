@@ -629,7 +629,7 @@ export function ReleaseDialog({
                       type="checkbox"
                       checked={autoBumpFiles}
                       onChange={(e) => setAutoBumpFiles(e.target.checked)}
-                      className="size-3.5 rounded border-muted-foreground/40 text-primary accent-primary"
+                      className="size-3.5 rounded border-muted-foreground/40 accent-foreground cursor-pointer"
                     />
                     <span className="flex items-center gap-1.5 font-medium">
                       <FileCode2 className="size-3.5 text-muted-foreground" />
@@ -642,7 +642,7 @@ export function ReleaseDialog({
                       type="checkbox"
                       checked={pushRemote}
                       onChange={(e) => setPushRemote(e.target.checked)}
-                      className="size-3.5 rounded border-muted-foreground/40 text-primary accent-primary"
+                      className="size-3.5 rounded border-muted-foreground/40 accent-foreground cursor-pointer"
                     />
                     <span className="flex items-center gap-1.5 font-medium">
                       <GitPullRequest className="size-3.5 text-muted-foreground" />
@@ -755,7 +755,7 @@ export function ReleaseDialog({
                             type="checkbox"
                             checked={newTagPushRemote}
                             onChange={(e) => setNewTagPushRemote(e.target.checked)}
-                            className="size-3 rounded border-muted-foreground/40 text-primary accent-primary"
+                            className="size-3 rounded border-muted-foreground/40 accent-foreground cursor-pointer"
                           />
                           <span>{t("release.pushRemote", "Push tag to remote")}</span>
                         </label>

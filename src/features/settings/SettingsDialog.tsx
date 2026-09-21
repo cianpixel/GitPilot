@@ -435,7 +435,7 @@ export function SettingsDialog({ open, onClose }: Props) {
             onClick={handleClose}
           >
             <motion.div
-              className="flex h-[600px] max-h-[90vh] w-[880px] max-w-[96vw] overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
+              className="flex h-[600px] max-h-[90vh] w-[880px] max-w-[96vw] overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
               initial={{ scale: 0.97, opacity: 0, y: 6 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.97, opacity: 0, y: 6 }}
@@ -472,18 +472,18 @@ export function SettingsDialog({ open, onClose }: Props) {
                         className={cn(
                           "group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-all duration-150 cursor-pointer",
                           isActive
-                            ? "bg-primary/10 text-primary font-medium shadow-2xs"
+                            ? "bg-accent text-foreground font-medium shadow-2xs"
                             : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                         )}
                       >
                         {isActive && (
-                          <div className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary" />
+                          <div className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-foreground" />
                         )}
                         <Icon
                           className={cn(
                             "size-4.5 shrink-0 transition-colors",
                             isActive
-                              ? "text-primary"
+                              ? "text-foreground"
                               : "text-muted-foreground group-hover:text-foreground"
                           )}
                         />
@@ -497,7 +497,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 className={cn(
                                   "rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums",
                                   isActive
-                                    ? "bg-primary/20 text-primary"
+                                    ? "bg-foreground/15 text-foreground"
                                     : "bg-muted text-muted-foreground"
                                 )}
                               >
@@ -509,7 +509,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                             className={cn(
                               "truncate text-[10px] leading-normal",
                               isActive
-                                ? "text-primary/70"
+                                ? "text-muted-foreground"
                                 : "text-muted-foreground/70"
                             )}
                           >
@@ -531,7 +531,7 @@ export function SettingsDialog({ open, onClose }: Props) {
               </div>
 
               {/* Right Content Area */}
-              <div className="flex flex-1 flex-col min-w-0 bg-background">
+              <div className="flex flex-1 flex-col min-w-0 bg-card">
                 {/* Top Bar with Title & Close Button */}
                 <div className="flex h-16 shrink-0 items-center justify-between border-b border-border/70 px-6">
                   <div className="min-w-0">
@@ -586,21 +586,18 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 label: t("settings.appearance.light", "Light"),
                                 icon: Sun,
                                 desc: "Clean and bright interface",
-                                bg: "bg-white border-zinc-200 text-zinc-900",
                               },
                               {
                                 id: "dark" as const,
                                 label: t("settings.appearance.dark", "Dark"),
                                 icon: Moon,
                                 desc: "Easy on the eyes at night",
-                                bg: "bg-zinc-900 border-zinc-800 text-zinc-100",
                               },
                               {
                                 id: "system" as const,
                                 label: t("settings.appearance.system", "System"),
                                 icon: Monitor,
                                 desc: "Follow OS light/dark schedule",
-                                bg: "bg-linear-to-r from-white to-zinc-900 border-zinc-300",
                               },
                             ].map((item) => {
                               const Icon = item.icon;
@@ -613,12 +610,12 @@ export function SettingsDialog({ open, onClose }: Props) {
                                   className={cn(
                                     "relative flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all cursor-pointer",
                                     isSelected
-                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20 shadow-xs"
-                                      : "border-border bg-card/40 hover:bg-accent/40 hover:border-border/80"
+                                      ? "border-foreground/50 bg-accent/60 ring-1 ring-foreground/20 shadow-xs"
+                                      : "border-border bg-muted/20 hover:bg-muted/40 hover:border-border/80"
                                   )}
                                 >
                                   {isSelected && (
-                                    <div className="absolute right-3 top-3 flex size-4.5 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                    <div className="absolute right-3 top-3 flex size-4.5 items-center justify-center rounded-full bg-foreground text-background">
                                       <Check className="size-3 stroke-3" />
                                     </div>
                                   )}
@@ -626,7 +623,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                     className={cn(
                                       "flex size-8 items-center justify-center rounded-lg",
                                       isSelected
-                                        ? "bg-primary text-primary-foreground"
+                                        ? "bg-foreground text-background"
                                         : "bg-muted text-muted-foreground"
                                     )}
                                   >
@@ -684,8 +681,8 @@ export function SettingsDialog({ open, onClose }: Props) {
                                   className={cn(
                                     "relative flex items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
                                     isSelected
-                                      ? "border-primary bg-primary/5 ring-2 ring-primary/20"
-                                      : "border-border bg-card/40 hover:bg-accent/40"
+                                      ? "border-foreground/50 bg-accent/60 ring-1 ring-foreground/20 shadow-xs"
+                                      : "border-border bg-muted/20 hover:bg-muted/40 hover:border-border/80"
                                   )}
                                 >
                                   <span className="text-2xl">{lang.flag}</span>
@@ -698,7 +695,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                     </div>
                                   </div>
                                   {isSelected && (
-                                    <div className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                    <div className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
                                       <Check className="size-3 stroke-3" />
                                     </div>
                                   )}
@@ -713,7 +710,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                           <div className="flex items-center justify-between gap-4">
                             <div>
                               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                <MousePointer2 className="size-3.5 text-primary" />
+                                <MousePointer2 className="size-3.5 text-foreground" />
                                 <span>{t("settings.appearance.customCursors", "Custom Cursors (High-Contrast)")}</span>
                               </h4>
                               <p className="text-xs text-muted-foreground mt-0.5 max-w-md">
@@ -732,7 +729,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                               onClick={() => setCustomCursors(!customCursors)}
                               className={cn(
                                 "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
-                                customCursors ? "bg-primary" : "bg-muted-foreground/30"
+                                customCursors ? "bg-foreground" : "bg-muted-foreground/30"
                               )}
                             >
                               <span
@@ -747,7 +744,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                           {/* Interactive Cursor Demo Preview */}
                           <div className="grid grid-cols-2 gap-3 pt-1">
                             <div
-                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-text transition-all hover:bg-accent/40 hover:border-border select-none"
+                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-muted/20 p-3.5 text-center cursor-text transition-all hover:bg-accent/40 hover:border-primary/40 select-none"
                               title={t("settings.appearance.cursorTextDemo", "Hover here to test text cursor")}
                             >
                               <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
@@ -759,7 +756,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                             </div>
 
                             <div
-                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 p-3.5 text-center cursor-grab active:cursor-grabbing transition-all hover:bg-accent/40 hover:border-border select-none"
+                              className="group flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-muted/20 p-3.5 text-center cursor-grab active:cursor-grabbing transition-all hover:bg-accent/40 hover:border-primary/40 select-none"
                               title={t("settings.appearance.cursorGrabDemo", "Hover & hold click to test grab cursor")}
                             >
                               <div className="flex size-7 items-center justify-center rounded-lg bg-muted text-foreground transition-colors group-hover:bg-primary/10 group-hover:text-primary">
@@ -1098,7 +1095,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                           <label className="flex items-start gap-2.5 text-xs text-foreground cursor-pointer">
                             <input
                               type="checkbox"
-                              className="mt-0.5 rounded border-border text-primary focus:ring-primary"
+                              className="mt-0.5 rounded border-border accent-foreground cursor-pointer"
                               checked={styleLearningEnabled}
                               onChange={(e) =>
                                 setStyleLearningEnabled(e.target.checked)

@@ -780,7 +780,7 @@ export function AddRepoDialog({
                                 onChange={(e) =>
                                   setSetAsPreferred(e.target.checked)
                                 }
-                                className="rounded border-border text-primary focus:ring-primary size-3.5"
+                                className="rounded border-border accent-foreground cursor-pointer size-3.5"
                               />
                               <span>
                                 {t(

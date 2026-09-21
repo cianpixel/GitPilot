@@ -164,7 +164,7 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
                   type="checkbox"
                   checked={isDefault}
                   onChange={(e) => setIsDefault(e.target.checked)}
-                  className="rounded border-border size-3.5 text-primary accent-primary"
+                  className="rounded border-border size-3.5 accent-foreground cursor-pointer"
                 />
                 <span className="text-xs font-medium text-foreground">
                   {t("identities.setAsDefault", "Set as default git identity")}
