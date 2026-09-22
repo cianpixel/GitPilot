@@ -30,6 +30,7 @@ impl SftpConnection {
                 SftpError::Connection(format!("Failed to connect to {}: {}", addr_str, e))
             })?;
 
+        tcp.set_nodelay(true).map_err(SftpError::Io)?;
         tcp.set_read_timeout(Some(Duration::from_secs(30)))
             .map_err(SftpError::Io)?;
         tcp.set_write_timeout(Some(Duration::from_secs(30)))

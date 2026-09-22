@@ -369,6 +369,7 @@ pub async fn sftp_upload_file(
                 &rem_parent,
                 &[rel_name],
                 preserve,
+                false,
                 |file, cur, tot, file_percent, overall_percent, ok| {
                     let _ = app_clone.emit(
                         "sftp-progress",
@@ -451,11 +452,13 @@ pub async fn sftp_upload_batch(
     remote_base: String,
     relative_paths: Vec<String>,
     preserve_mtime: Option<bool>,
+    all_files: Option<bool>,
 ) -> CommandResult<usize> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
     let local_root = Path::new(&local_base).to_path_buf();
     let preserve = preserve_mtime.unwrap_or(true);
+    let is_all_files = all_files.unwrap_or(false);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -468,6 +471,7 @@ pub async fn sftp_upload_batch(
             &remote_base,
             &relative_paths,
             preserve,
+            is_all_files,
             |file, cur, tot, file_percent, overall_percent, ok| {
                 let _ = app_clone.emit(
                     "sftp-progress",
@@ -557,11 +561,13 @@ pub async fn sftp_download_batch(
     remote_base: String,
     relative_paths: Vec<String>,
     preserve_mtime: Option<bool>,
+    all_files: Option<bool>,
 ) -> CommandResult<usize> {
     use tauri::Emitter;
     let profile = resolve_profile(&state, &profile_id)?;
     let local_root = Path::new(&local_base).to_path_buf();
     let preserve = preserve_mtime.unwrap_or(true);
+    let is_all_files = all_files.unwrap_or(false);
 
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -574,6 +580,7 @@ pub async fn sftp_download_batch(
             &remote_base,
             &relative_paths,
             preserve,
+            is_all_files,
             |file, cur, tot, file_percent, overall_percent, ok| {
                 let _ = app_clone.emit(
                     "sftp-progress",

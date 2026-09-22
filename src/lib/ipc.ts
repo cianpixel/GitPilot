@@ -1051,6 +1051,7 @@ export const sftp = {
     remoteBase: string,
     relativePaths: string[],
     preserveMtime?: boolean,
+    allFiles?: boolean,
   ) =>
     tauriInvoke<number>("sftp_upload_batch", {
       profileId,
@@ -1058,6 +1059,7 @@ export const sftp = {
       remoteBase,
       relativePaths,
       preserveMtime: preserveMtime ?? null,
+      allFiles: allFiles ?? null,
     }),
   downloadFile: (
     profileId: string,
@@ -1077,6 +1079,7 @@ export const sftp = {
     remoteBase: string,
     relativePaths: string[],
     preserveMtime?: boolean,
+    allFiles?: boolean,
   ) =>
     tauriInvoke<number>("sftp_download_batch", {
       profileId,
@@ -1084,6 +1087,7 @@ export const sftp = {
       remoteBase,
       relativePaths,
       preserveMtime: preserveMtime ?? null,
+      allFiles: allFiles ?? null,
     }),
   cancelTransfer: () => tauriInvoke<void>("sftp_cancel_transfer"),
   readRemoteFile: (profileId: string, remotePath: string) =>

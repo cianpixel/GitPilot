@@ -804,18 +804,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     uploadSelected: async (localBase) => {
-      const { activeProfileId, profiles, selectedPaths } = get();
+      const { activeProfileId, profiles, selectedPaths, subView } = get();
       if (!activeProfileId || selectedPaths.size === 0) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
       const paths = Array.from(selectedPaths);
+      const isAllFiles = subView === "compare";
       set({
         isTransferring: true,
         activeTransfer: {
           file: paths[0] || "",
-          current: 0,
-          total: 0,
+          current: 1,
+          total: paths.length,
           percent: 0,
           direction: "upload",
         },
@@ -828,6 +829,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
           useSettingsStore.getState().sftpPreserveMtime,
+          isAllFiles,
         );
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
@@ -856,6 +858,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           });
           set({ compareResults: updated });
         }
+
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
@@ -869,18 +872,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     downloadSelected: async (localBase) => {
-      const { activeProfileId, profiles, selectedPaths } = get();
+      const { activeProfileId, profiles, selectedPaths, subView } = get();
       if (!activeProfileId || selectedPaths.size === 0) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
       const paths = Array.from(selectedPaths);
+      const isAllFiles = subView === "compare";
       set({
         isTransferring: true,
         activeTransfer: {
           file: paths[0] || "",
-          current: 0,
-          total: 0,
+          current: 1,
+          total: paths.length,
           percent: 0,
           direction: "download",
         },
@@ -893,6 +897,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           paths,
           useSettingsStore.getState().sftpPreserveMtime,
+          isAllFiles,
         );
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
@@ -920,6 +925,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           });
           set({ compareResults: updated });
         }
+
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
@@ -951,8 +957,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
         isTransferring: true,
         activeTransfer: {
           file: targets[0],
-          current: 0,
-          total: 0,
+          current: 1,
+          total: targets.length,
           percent: 0,
           direction: "upload",
         },
@@ -965,10 +971,15 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
           useSettingsStore.getState().sftpPreserveMtime,
+          true,
         );
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
-        notify.success(`Sync Up completed: ${count} file(s) uploaded.`);
+        if (count < targets.length) {
+          notify.warning(`Sync Up: ${count}/${targets.length} file(s) uploaded. Some files failed.`);
+        } else {
+          notify.success(`Sync Up completed: ${count} file(s) uploaded.`);
+        }
         void markPendingRemoteTabReloads(localBase, targets);
         
         // Optimistic in-memory update for compare list
@@ -1019,8 +1030,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
         isTransferring: true,
         activeTransfer: {
           file: targets[0],
-          current: 0,
-          total: 0,
+          current: 1,
+          total: targets.length,
           percent: 0,
           direction: "download",
         },
@@ -1033,10 +1044,15 @@ export const useSftpStore = create<SftpState>((set, get) => {
           profile.remote_path,
           targets,
           useSettingsStore.getState().sftpPreserveMtime,
+          true,
         );
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
-        notify.success(`Sync Down completed: ${count} file(s) downloaded.`);
+        if (count < targets.length) {
+          notify.warning(`Sync Down: ${count}/${targets.length} file(s) downloaded. Some files failed.`);
+        } else {
+          notify.success(`Sync Down completed: ${count} file(s) downloaded.`);
+        }
         
         // Optimistic in-memory update for compare list
         const targetSet = new Set(

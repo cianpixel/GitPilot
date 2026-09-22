@@ -6,7 +6,7 @@ use gitpilot_db::SftpProfileRecord;
 use ignore::WalkBuilder;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub fn is_path_ignored(rel_path: &str, file_name: &str, ignore_patterns: &[String]) -> bool {
@@ -897,7 +897,7 @@ fn ensure_remote_parent_dirs_cached(
             curr.push(comp);
             let curr_str = curr.to_string_lossy().replace('\\', "/");
             if !curr_str.is_empty() && curr_str != "/" && !created_dirs.contains(&curr_str) {
-                let _ = sftp.mkdir(&curr, 0o755);
+                let _ = sftp.mkdir(Path::new(&curr_str), 0o755);
                 created_dirs.insert(curr_str);
             }
         }
@@ -930,8 +930,9 @@ pub fn upload_file_with_progress_cancel(
     let remote_target = Path::new(remote_path);
     ensure_remote_parent_dirs_cached(sftp, remote_target, created_dirs)?;
 
-    let mut local_file = std::fs::File::open(local_path).map_err(SftpError::Io)?;
-    let total_size = local_file.metadata().map(|m| m.len()).unwrap_or(0);
+    let raw_file = std::fs::File::open(local_path).map_err(SftpError::Io)?;
+    let total_size = raw_file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut local_file = BufReader::with_capacity(64 * 1024, raw_file);
 
     let mut remote_file = sftp.create(remote_target).map_err(|e| {
         SftpError::Sftp(format!(
@@ -1023,6 +1024,7 @@ pub fn upload_batch_cancel(
     remote_prefix: &str,
     relative_paths: &[String],
     preserve_mtime: bool,
+    all_files: bool,
     mut on_progress: impl FnMut(&str, usize, usize, u32, u32, bool),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<usize, SftpError> {
@@ -1035,67 +1037,95 @@ pub fn upload_batch_cancel(
 
     let mut files_to_upload = Vec::new();
     let mut empty_dirs_to_create = Vec::new();
+    let mut seen_upload = std::collections::HashSet::new();
+    let mut seen_dirs = std::collections::HashSet::new();
 
-    for rel in relative_paths {
-        if is_cancelled() {
-            return Err(SftpError::Other("Transfer cancelled by user".to_string()));
-        }
-        let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
-        if clean_rel.is_empty() {
-            continue;
-        }
-        let local_path = local_root.join(&clean_rel);
-
-        if local_path.is_file() {
-            let file_name = local_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
-            let is_ignored = is_path_ignored(&clean_rel, file_name, &ignore_patterns);
-            if !is_ignored && !files_to_upload.contains(&clean_rel) {
-                files_to_upload.push(clean_rel);
+    if all_files {
+        // Fast-path: When caller guarantees paths are known files (e.g. syncUp or compare selection),
+        // directly inspect files locally and skip recursive directory walker entirely.
+        for rel in relative_paths {
+            if is_cancelled() {
+                return Err(SftpError::Other("Transfer cancelled by user".to_string()));
             }
-        } else if local_path.is_dir() {
-            let mut walker_builder = WalkBuilder::new(&local_path);
-            walker_builder.hidden(false);
-            walker_builder.git_ignore(true);
-            walker_builder.git_global(true);
-            walker_builder.git_exclude(true);
+            let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
+            if clean_rel.is_empty() {
+                continue;
+            }
+            let local_path = local_root.join(&clean_rel);
 
-            let mut has_files = false;
-
-            for result in walker_builder.build() {
-                let entry = match result {
-                    Ok(e) => e,
-                    Err(_) => continue,
-                };
-                let path = entry.path();
-                if path == local_path {
-                    continue;
+            if local_path.is_file() {
+                let file_name = local_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("");
+                let is_ignored = is_path_ignored(&clean_rel, file_name, &ignore_patterns);
+                if !is_ignored && seen_upload.insert(clean_rel.clone()) {
+                    files_to_upload.push(clean_rel);
                 }
-                let sub_rel = match path.strip_prefix(local_root) {
-                    Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                    Err(_) => continue,
-                };
-                let file_name = entry.file_name().to_string_lossy();
-                if is_path_ignored(&sub_rel, &file_name, &ignore_patterns) {
-                    continue;
-                }
+            }
+        }
+    } else {
+        for rel in relative_paths {
+            if is_cancelled() {
+                return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+            }
+            let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
+            if clean_rel.is_empty() {
+                continue;
+            }
+            let local_path = local_root.join(&clean_rel);
 
-                if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
-                    has_files = true;
-                    if !files_to_upload.contains(&sub_rel) {
-                        files_to_upload.push(sub_rel);
+            if local_path.is_file() {
+                let file_name = local_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("");
+                let is_ignored = is_path_ignored(&clean_rel, file_name, &ignore_patterns);
+                if !is_ignored && seen_upload.insert(clean_rel.clone()) {
+                    files_to_upload.push(clean_rel);
+                }
+            } else if local_path.is_dir() {
+                let mut walker_builder = WalkBuilder::new(&local_path);
+                walker_builder.hidden(false);
+                walker_builder.git_ignore(true);
+                walker_builder.git_global(true);
+                walker_builder.git_exclude(true);
+
+                let mut has_files = false;
+
+                for result in walker_builder.build() {
+                    let entry = match result {
+                        Ok(e) => e,
+                        Err(_) => continue,
+                    };
+                    let path = entry.path();
+                    if path == local_path {
+                        continue;
                     }
-                } else if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-                    && !empty_dirs_to_create.contains(&sub_rel)
-                {
-                    empty_dirs_to_create.push(sub_rel);
-                }
-            }
+                    let sub_rel = match path.strip_prefix(local_root) {
+                        Ok(r) => r.to_string_lossy().replace('\\', "/"),
+                        Err(_) => continue,
+                    };
+                    let file_name = entry.file_name().to_string_lossy();
+                    if is_path_ignored(&sub_rel, &file_name, &ignore_patterns) {
+                        continue;
+                    }
 
-            if !has_files {
-                empty_dirs_to_create.push(clean_rel);
+                    if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+                        has_files = true;
+                        if seen_upload.insert(sub_rel.clone()) {
+                            files_to_upload.push(sub_rel);
+                        }
+                    } else if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+                        && seen_dirs.insert(sub_rel.clone())
+                    {
+                        empty_dirs_to_create.push(sub_rel);
+                    }
+                }
+
+                if !has_files && seen_dirs.insert(clean_rel.clone()) {
+                    empty_dirs_to_create.push(clean_rel);
+                }
             }
         }
     }
@@ -1178,7 +1208,9 @@ pub fn upload_batch_cancel(
             Ok(_) => {
                 successful_count += 1;
                 let overall_percent = (((idx + 1) as f64 / total as f64) * 100.0).round() as u32;
-                on_progress(clean_rel, idx + 1, total, 100, overall_percent, true);
+                if last_file_percent != 100 {
+                    on_progress(clean_rel, idx + 1, total, 100, overall_percent, true);
+                }
             }
             Err(e) => {
                 if is_cancelled() {
@@ -1207,6 +1239,7 @@ pub fn upload_batch(
         remote_prefix,
         relative_paths,
         true,
+        false,
         on_progress,
         || false,
     )
@@ -1248,7 +1281,8 @@ pub fn download_file_with_progress_cancel(
         .and_then(|st| st.size)
         .unwrap_or(0);
 
-    let mut local_file = std::fs::File::create(local_path).map_err(SftpError::Io)?;
+    let raw_file = std::fs::File::create(local_path).map_err(SftpError::Io)?;
+    let mut local_file = BufWriter::with_capacity(64 * 1024, raw_file);
 
     let mut buf = [0u8; 64 * 1024];
     let mut downloaded_bytes = 0u64;
@@ -1270,6 +1304,7 @@ pub fn download_file_with_progress_cancel(
         on_progress(downloaded_bytes, total_size);
     }
 
+    local_file.flush().map_err(SftpError::Io)?;
     drop(remote_file);
     drop(local_file);
 
@@ -1344,46 +1379,59 @@ pub fn download_batch_cancel(
     remote_prefix: &str,
     relative_paths: &[String],
     preserve_mtime: bool,
+    all_files: bool,
     mut on_progress: impl FnMut(&str, usize, usize, u32, u32, bool),
     is_cancelled: impl Fn() -> bool,
 ) -> Result<usize, SftpError> {
     let conn = SftpConnection::connect(profile)?;
     let rem_prefix = remote_prefix.trim_end_matches('/');
 
-    let mut files_to_download = Vec::new();
+    let mut files_to_download = Vec::with_capacity(relative_paths.len());
+    let mut seen = std::collections::HashSet::with_capacity(relative_paths.len());
 
-    for rel in relative_paths {
-        if is_cancelled() {
-            return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+    if all_files {
+        // Fast-path: When caller guarantees paths are files (e.g. syncDown or compare selection),
+        // completely bypass sequential remote `sftp.stat()` network roundtrips.
+        // This eliminates the long freeze on the first file when downloading many files.
+        for rel in relative_paths {
+            if is_cancelled() {
+                return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+            }
+            let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
+            if !clean_rel.is_empty() && seen.insert(clean_rel.clone()) {
+                files_to_download.push(clean_rel);
+            }
         }
-        let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
-        if clean_rel.is_empty() {
-            continue;
-        }
-        let rem_target = if rem_prefix.is_empty() {
-            format!("/{}", clean_rel)
-        } else {
-            format!("{}/{}", rem_prefix, clean_rel)
-        };
-
-        let rem_path = Path::new(&rem_target);
-        if let Ok(stat) = conn.sftp.stat(rem_path) {
-            if stat.is_dir() {
-                let mut out = Vec::new();
-                let _ = collect_remote_file_paths(&conn.sftp, rem_path, "", &mut out);
-                for sub in out {
-                    let combined_rel = format!("{}/{}", clean_rel, sub);
-                    if !files_to_download.contains(&combined_rel) {
-                        files_to_download.push(combined_rel);
-                    }
-                }
+    } else {
+        for rel in relative_paths {
+            if is_cancelled() {
+                return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+            }
+            let clean_rel = rel.replace('\\', "/").trim_start_matches('/').to_string();
+            if clean_rel.is_empty() {
+                continue;
+            }
+            let rem_target = if rem_prefix.is_empty() {
+                format!("/{}", clean_rel)
             } else {
-                if !files_to_download.contains(&clean_rel) {
+                format!("{}/{}", rem_prefix, clean_rel)
+            };
+
+            let rem_path = Path::new(&rem_target);
+            if let Ok(stat) = conn.sftp.stat(rem_path) {
+                if stat.is_dir() {
+                    let mut out = Vec::new();
+                    let _ = collect_remote_file_paths(&conn.sftp, rem_path, "", &mut out);
+                    for sub in out {
+                        let combined_rel = format!("{}/{}", clean_rel, sub);
+                        if seen.insert(combined_rel.clone()) {
+                            files_to_download.push(combined_rel);
+                        }
+                    }
+                } else if seen.insert(clean_rel.clone()) {
                     files_to_download.push(clean_rel);
                 }
-            }
-        } else {
-            if !files_to_download.contains(&clean_rel) {
+            } else if seen.insert(clean_rel.clone()) {
                 files_to_download.push(clean_rel);
             }
         }
@@ -1443,7 +1491,9 @@ pub fn download_batch_cancel(
             Ok(_) => {
                 successful_count += 1;
                 let overall_percent = (((idx + 1) as f64 / total as f64) * 100.0).round() as u32;
-                on_progress(clean_rel, idx + 1, total, 100, overall_percent, true);
+                if last_file_percent != 100 {
+                    on_progress(clean_rel, idx + 1, total, 100, overall_percent, true);
+                }
             }
             Err(e) => {
                 if is_cancelled() {
@@ -1472,6 +1522,7 @@ pub fn download_batch(
         remote_prefix,
         relative_paths,
         true,
+        false,
         on_progress,
         || false,
     )
