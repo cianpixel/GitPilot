@@ -508,6 +508,23 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       notify.success(t("editor.deleted", "Deleted {{name}}", { name: node.name }));
 
       closeTab(node.path);
+
+      // Remove the deleted node from any active search results immediately so
+      // it disappears from the list without waiting for the next directory
+      // reload (search results are stored in `searchMatches`, separate from
+      // `dirMap`, so they would otherwise keep showing the stale entry).
+      setSearchMatches((prev) => (prev ? prev.filter((m) => m.path !== node.path) : prev));
+
+      // If the user is currently viewing this path in the search results,
+      // we also need to drop it from the in-memory tree directory cache so
+      // subsequent re-opens / refreshes don't resurrect it.
+      setDirMap((prev) => {
+        if (!prev[parentDir]) return prev;
+        const filtered = prev[parentDir].filter((n) => n.path !== node.path);
+        if (filtered.length === prev[parentDir].length) return prev;
+        return { ...prev, [parentDir]: filtered };
+      });
+
       await loadDirectory(parentDir);
       onRefresh?.();
     } catch (e) {
@@ -702,6 +719,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       }
       notify.success(t("common.deletedCount", "Deleted {{count}} items", { count: paths.length }));
       setSelectedPaths(new Set());
+
+      // Drop the deleted paths from the active search results immediately
+      // so the list refreshes without waiting for the (async) directory
+      // reload triggered below.
+      if (paths.length > 0) {
+        const removed = new Set(paths);
+        setSearchMatches((prev) => (prev ? prev.filter((m) => !removed.has(m.path)) : prev));
+      }
+
       void loadDirectory("");
       const currentExpanded = useEditorStore.getState().expandedFolders;
       for (const f of Object.keys(currentExpanded)) {
@@ -921,7 +947,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
       {/* Batch Action Bar */}
       {selectedPaths.size > 0 && (
-        <div className="flex items-center justify-between px-2.5 py-1 bg-primary/10 border-b border-primary/20 text-xs shrink-0">
+        <div className="flex items-center justify-between px-2.5 py-1 bg-primary/10 border-b border-primary/20 text-xs shrink-0 animate-in slide-in-from-top-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-semibold text-primary font-mono text-[11px] truncate">
               {t("sftp.selectedItems", "{{count}} items selected", { count: selectedPaths.size })}
@@ -1494,6 +1520,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                     }
                     notify.success(t("common.deletedCount", "Deleted {{count}} items", { count: paths.length }));
                     setSelectedPaths(new Set());
+
+                    // Drop deleted paths from any active search results so
+                    // the list refreshes immediately instead of waiting for
+                    // the directory reloads below.
+                    if (paths.length > 0) {
+                      const removed = new Set(paths);
+                      setSearchMatches((prev) => (prev ? prev.filter((m) => !removed.has(m.path)) : prev));
+                    }
+
                     void loadDirectory("");
                     const currentExpanded = useEditorStore.getState().expandedFolders;
                     for (const f of Object.keys(currentExpanded)) {

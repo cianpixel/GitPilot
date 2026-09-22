@@ -339,15 +339,24 @@ pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
+        // Use a plain Command (NOT silent_command) for explorer.exe:
+        // silent_command sets CREATE_NO_WINDOW which can cause Explorer to
+        // launch without the foreground window state required for
+        // /select,<path> to highlight the file. Explorer.exe is a GUI shell
+        // process so the no-window creation flag actually interferes with
+        // its single-instance / focus behaviour on Windows.
         let clean_path = target.to_string_lossy().replace('/', "\\");
         if is_file_to_select {
-            let _ = gc::silent_command("explorer.exe")
-                .raw_arg(format!("/select,\"{clean_path}\""))
+            // Pass /select,<path> as a single arg without surrounding quotes;
+            // explorer.exe parses this format reliably. Using `arg` (not
+            // `raw_arg`) lets std::process::Command handle escaping for any
+            // embedded spaces / special characters.
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(format!("/select,{}", clean_path))
                 .spawn();
         } else {
-            let _ = gc::silent_command("explorer.exe")
-                .raw_arg(format!("\"{clean_path}\""))
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(&clean_path)
                 .spawn();
         }
     }

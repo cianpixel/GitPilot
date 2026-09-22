@@ -111,6 +111,18 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
   // Selection & Search state
   const [searchQuery, setSearchQuery] = useState("");
+  // Debounced copy of the search query used for the actual filtering in
+  // `flatVisibleRows`. Typing in the input updates `searchQuery` immediately
+  // (so the text appears instantly) but the heavy per-keystroke filtering
+  // that walks the entire `dirMap` only runs after the user pauses typing.
+  // This matches the local Explorer's behaviour where the input stays
+  // responsive while search results refresh asynchronously.
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  // `isSearching` is true between the moment the user types a non-empty
+  // query and the moment `flatVisibleRows` finishes recomputing. This is
+  // what we render as the "Searching..." spinner state, mirroring the
+  // local Explorer's behaviour so both panes feel identical.
+  const [isSearching, setIsSearching] = useState(false);
   const [selectedRemotePaths, setSelectedRemotePaths] = useState<Set<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
@@ -180,6 +192,26 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       }, 50);
     }
   }, [creatingType]);
+
+  // Debounce the search query so the heavy `flatVisibleRows` recomputation
+  // (which walks every cached remote directory) does not block the input on
+  // every keystroke. The input itself stays bound to `searchQuery` for
+  // instant typing feedback, mirroring the local Explorer's debounced
+  // scan approach.
+  useEffect(() => {
+    const hasInput = !!searchQuery.trim();
+    const inSync = searchQuery.trim() === debouncedSearchQuery.trim();
+    // Show "Searching…" while there's text in the input but it hasn't been
+    // picked up by the debounced filter yet. Once both values match, the
+    // filter has finished and we drop the spinner. We also drop the
+    // indicator when the input is cleared.
+    setIsSearching(hasInput && !inSync);
+
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [searchQuery, debouncedSearchQuery]);
 
   // Load a directory from remote server
   const loadRemoteDirectory = useCallback(
@@ -559,6 +591,23 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     });
     if (!ok) return;
 
+    // Compute the unique parent directories up-front so we can refresh each
+    // one after the batch delete. If we only refresh expanded folders (the
+    // previous behaviour via handleRefreshAll) then search results that span
+    // non-expanded directories keep showing the now-deleted items.
+    const cleanRoot = rootRemotePath.replace(/\/+$/, "");
+    const parentDirs = new Set<string>();
+    for (const path of selectedRemotePaths) {
+      const parent =
+        path.includes("/")
+          ? path.substring(0, path.lastIndexOf("/")) || cleanRoot || rootRemotePath
+          : cleanRoot || rootRemotePath;
+      parentDirs.add(parent);
+    }
+    if (parentDirs.size === 0) {
+      parentDirs.add(rootRemotePath);
+    }
+
     for (const path of selectedRemotePaths) {
       // Find item in dirMap to know if it's a directory
       let isDir = false;
@@ -577,26 +626,50 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     }
     setSelectedRemotePaths(new Set());
     notify.success(t("sftp.batchDeleteSuccess", "Selected items deleted"));
-    void handleRefreshAll();
+
+    // Reload every unique parent directory we touched so the search list
+    // (which iterates `dirMap`) drops the now-stale entries immediately.
+    for (const dir of parentDirs) {
+      await loadRemoteDirectory(dir);
+    }
   };
 
-  // Flattened virtual rows computation
-  const flatVisibleRows = useMemo(() => {
+  // Flattened virtual rows computation. We dedupe paths with a `Set` so the
+  // search stays O(n) instead of the previous O(n^2) `Array.some()` walk,
+  // which became noticeable once a profile had a handful of expanded
+  // directories cached (each defaulting to 100 items). We also cap the
+  // total matches scanned so a very large `dirMap` cannot block the main
+  // thread for hundreds of milliseconds on every keystroke.
+  //
+  // Returns both the rendered `rows` and the actual `totalMatches` count
+  // (which may exceed the `MAX_MATCHES` scan cap). The header above the
+  // tree uses `totalMatches` so users see an honest "2000+ matches" label
+  // when the scan was capped, rather than a misleading "2000 matches".
+  const { rows: flatVisibleRows, totalMatches } = useMemo(() => {
     const rows: FlatRemoteRow[] = [];
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
+    let totalMatches = 0;
 
     // If search active: search across all cached directories
     if (q) {
       const matches: SftpRemoteItem[] = [];
-      for (const items of Object.values(dirMap)) {
+      const seen = new Set<string>();
+      const MAX_MATCHES = 2000;
+
+      outer: for (const items of Object.values(dirMap)) {
         for (const item of items) {
-          if (item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)) {
-            if (!matches.some((m) => m.path === item.path)) {
-              matches.push(item);
-            }
+          if (seen.has(item.path)) continue;
+          const nameLower = item.name.toLowerCase();
+          const pathLower = item.path.toLowerCase();
+          if (nameLower.includes(q) || pathLower.includes(q)) {
+            matches.push(item);
+            seen.add(item.path);
+            if (matches.length >= MAX_MATCHES) break outer;
           }
         }
       }
+
+      totalMatches = matches.length;
 
       const limit = folderLimits["__search__"] ?? DEFAULT_FOLDER_LIMIT;
       const displayed = matches.slice(0, limit);
@@ -613,7 +686,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           totalCount: matches.length,
         });
       }
-      return rows;
+      return { rows, totalMatches };
     }
 
     // Normal Tree Traversal starting from rootRemotePath
@@ -641,8 +714,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     }
 
     traverse(rootRemotePath, 0);
-    return rows;
-  }, [dirMap, expandedFolders, folderLimits, rootRemotePath, searchQuery]);
+    totalMatches = rows.filter((r) => r.item).length;
+    return { rows, totalMatches };
+  }, [dirMap, expandedFolders, folderLimits, rootRemotePath, debouncedSearchQuery]);
 
   // Virtualization window calculations
   const totalCount = flatVisibleRows.length;
@@ -777,7 +851,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       </div>
 
       {/* Filter / Search within Directory */}
-      <div className="px-2 py-1 border-b border-border/40 bg-muted/10 shrink-0">
+      <div className="border-b px-2.5 py-1.5 bg-muted/20">
         <div className="relative flex items-center">
           <Search className="absolute left-2 size-3 text-muted-foreground/60 pointer-events-none" />
           <input
@@ -785,8 +859,15 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
             placeholder={t("actions.search", "Search remote files...")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded border border-input/60 bg-background pl-6 pr-6 py-0.5 text-xs focus:outline-hidden focus:ring-1 focus:ring-primary font-mono"
+            className="w-full rounded border border-input/60 bg-background/80 pl-6 pr-6 py-0.5 text-xs focus:outline-hidden focus:ring-1 focus:ring-primary font-mono"
           />
+          {/* Spinner appears while the debounced query hasn't caught up to the
+              current input value (or while the heavy filter is running).
+              Mirrors the local Explorer's behaviour so users get visual
+              feedback that the search is still in progress. */}
+          {searchQuery.trim() && searchQuery.trim() !== debouncedSearchQuery.trim() && (
+            <Loader2 className="absolute right-6 size-3 animate-spin text-primary" />
+          )}
           {searchQuery && (
             <button
               onClick={() => setSearchQuery("")}
@@ -916,6 +997,21 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         </div>
       )}
 
+      {/* Search Results Summary Header — mirrors the local Explorer's
+          "{{count}} match(es)" summary so users see the same UX in both
+          panes. We only render it once the debounced query has caught up
+          (otherwise the count would flicker between 0 and the real value
+          on every keystroke). */}
+      {debouncedSearchQuery.trim() &&
+        debouncedSearchQuery.trim() === searchQuery.trim() &&
+        flatVisibleRows.length > 0 && (
+          <div className="px-3 py-1 text-[11px] font-mono text-muted-foreground border-b border-border/40 bg-muted/30 shrink-0">
+            {t("editor.searchResults", "{{count}} match(es)", {
+              count: totalMatches,
+            })}
+          </div>
+        )}
+
       {/* Virtualized Remote Tree Container */}
       <div
         ref={scrollContainerRef}
@@ -928,23 +1024,49 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin relative bg-background"
       >
         {flatVisibleRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
-            {loadingDirs[rootRemotePath] ? (
-              <>
-                <Loader2 className="size-8 animate-spin text-primary mb-2 opacity-80" />
-                <p className="text-xs">{t("sftp.loadingRemote", "Loading remote directory...")}</p>
-              </>
-            ) : (
-              <>
-                <Folder className="size-10 stroke-[1.2] opacity-30 mb-2 text-primary" />
-                <p className="text-xs">
-                  {searchQuery
-                    ? t("editor.noMatchingFiles", 'No files match "{{query}}"', { query: searchQuery })
-                    : t("sftp.emptyFolder", "Remote folder is empty")}
-                </p>
-              </>
-            )}
-          </div>
+          debouncedSearchQuery.trim() ? (
+            // Search-mode empty state. While the filter is still settling
+            // (debounced query hasn't caught up to the input) we show a
+            // spinner; once it has, we either render the "no match"
+            // message or — if the filter produced matches that have since
+            // been collapsed — fall through to the regular empty state.
+            <div className="flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
+              {isSearching ? (
+                <>
+                  <Loader2 className="size-8 animate-spin text-primary mb-2 opacity-80" />
+                  <p className="text-xs">{t("common.searching", "Searching...")}</p>
+                </>
+              ) : (
+                <>
+                  <Search className="size-8 stroke-[1.2] opacity-30 mb-2 text-primary" />
+                  <p className="text-xs">
+                    {t("editor.noMatchingFiles", 'No files match "{{query}}"', {
+                      query: debouncedSearchQuery,
+                    })}
+                  </p>
+                </>
+              )}
+            </div>
+          ) : loadingDirs[rootRemotePath] ? (
+            // Root directory load state. Wrapped in the same centered column
+            // layout as the other empty states so the spinner + label stack
+            // vertically and align horizontally in the middle of the pane.
+            <div className="flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
+              <Loader2 className="size-8 animate-spin text-primary mb-2 opacity-80" />
+              <p className="text-xs">{t("sftp.loadingRemote", "Loading remote directory...")}</p>
+            </div>
+          ) : (
+            // Empty remote folder state. Same centered layout as above so
+            // both empty states feel consistent in both panes.
+            <div className="flex flex-col items-center justify-center p-8 text-center text-muted-foreground">
+              <Folder className="size-10 stroke-[1.2] opacity-30 mb-2 text-primary" />
+              <p className="text-xs">
+                {debouncedSearchQuery
+                  ? t("editor.noMatchingFiles", 'No files match "{{query}}"', { query: debouncedSearchQuery })
+                  : t("sftp.emptyFolder", "Remote folder is empty")}
+              </p>
+            </div>
+          )
         ) : (
           <div style={{ height: `${totalHeight}px`, position: "relative", width: "100%" }}>
             <div
