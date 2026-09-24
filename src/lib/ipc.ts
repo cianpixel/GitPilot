@@ -248,6 +248,28 @@ export const repos = {
     tauriInvoke<void>("clone", {
       input: { url, dest, account_id: accountId ?? null },
     }),
+  /**
+   * Clone a repository while emitting `repo://clone-progress` events.
+   * Returns a numeric token the caller can use to cancel the specific
+   * clone via `cancelClone(token)`. The Promise resolves once the
+   * clone finishes (success or cancellation).
+   */
+  cloneWithProgress: (
+    url: string,
+    dest: string,
+    accountId?: string | null,
+  ) =>
+    tauriInvoke<number>("clone_with_progress", {
+      input: { url, dest, account_id: accountId ?? null },
+    }),
+  /**
+   * Cancel an in-flight clone. `token` is the value returned by
+   * `cloneWithProgress`; pass `null` to cancel whichever clone is
+   * currently in flight (used as a fallback when the caller doesn't
+   * yet know the token).
+   */
+  cancelClone: (token: number | null) =>
+    tauriInvoke<boolean>("cancel_clone", { token }),
   branchInfo: (repoPath: string) =>
     tauriInvoke<BranchInfo>("branch_info", { repoPath }),
   isGitCliAvailable: () => tauriInvoke<boolean>("is_git_cli_available"),

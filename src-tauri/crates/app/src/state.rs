@@ -52,6 +52,13 @@ pub struct AppState {
     pub ai: RwLock<AiConfig>,
     pub watcher: std::sync::Mutex<Option<crate::watcher::RepoWatcher>>,
     pub sftp_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Registry of in-flight clone operations, keyed by the per-clone
+    /// token returned to the frontend. Each entry carries the cooperative
+    /// cancel flag (for the libgit2 fallback) and a slot for the `git
+    /// clone` subprocess PID (for the CLI path). Cleaned up automatically
+    /// when the clone finishes (or when cancelled).
+    pub active_clones:
+        std::sync::Mutex<std::collections::HashMap<u32, crate::commands::repos::ActiveCloneHandle>>,
 }
 
 pub struct AiConfig {
@@ -189,6 +196,7 @@ impl AppState {
             ai: RwLock::new(ai),
             watcher: std::sync::Mutex::new(None),
             sftp_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            active_clones: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
     }
 

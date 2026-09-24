@@ -1556,6 +1556,437 @@ pub fn clone(url: &str, dest: &std::path::Path, creds: &Credentials) -> GitResul
     Ok(())
 }
 
+/// Returns `true` if a working `git` CLI is available on `PATH`. Used
+/// by the clone-with-progress code path to decide between the native
+/// git CLI (preferred — supports `--progress`, real subprocess cancel,
+/// consistent with how push / fetch already work) and the in-process
+/// libgit2 fallback.
+pub fn is_git_cli_available() -> bool {
+    if let Ok(out) = crate::silent_command("git").arg("--version").output() {
+        return out.status.success();
+    }
+    false
+}
+
+/// Identifies the currently-running clone operation. Stored in
+/// `ACTIVE_CLONE_TOKEN` so the cancel command can ask the running fetch
+/// callback to bail out on the next progress poll. A non-zero value
+/// indicates "a clone is in flight"; zero means "idle".
+///
+/// We don't use the libgit2 fetch thread's pid (unlike push, where we
+/// shell out to the `git` CLI) — libgit2 runs the fetch on whatever
+/// thread invoked `RepoBuilder::clone`. Cancellation is therefore
+/// cooperative: the `transfer_progress` callback consults the atomic
+/// flag and returns a non-zero error code on the next poll to abort
+/// the fetch cleanly.
+static ACTIVE_CLONE_TOKEN: AtomicU32 = AtomicU32::new(0);
+
+/// Returns true if a clone was in flight (i.e. cancellation was
+/// requested). The flag is reset so the next `cancel_active_clone()`
+/// call returns false unless another clone started in the meantime.
+pub fn cancel_active_clone() -> bool {
+    let prev = ACTIVE_CLONE_TOKEN.swap(0, Ordering::SeqCst);
+    if prev != 0 {
+        // Only attempt process kill if the value is plausibly a real
+        // PID (PIDs are > 100 in practice on every supported platform).
+        // This avoids accidentally killing PID 1 (init/systemd) on
+        // Unix-like systems when the libgit2 sentinel was stored.
+        if prev > 100 {
+            kill_process_tree(prev);
+        }
+        tracing::info!(
+            "[GitPilot BE] 🛑 Cancelling active clone process PID/token: {}",
+            prev
+        );
+    }
+    prev != 0
+}
+
+/// Returns the current `ACTIVE_CLONE_TOKEN` value without resetting
+/// it. Used by the app layer to mirror the in-flight PID into its
+/// per-clone registry so `cancel_clone(token)` can find the right
+/// subprocess to kill. Returns `None` when no clone is in flight
+/// (token == 0) or when the libgit2 sentinel is in place (token == 1).
+pub fn active_clone_pid() -> Option<u32> {
+    let v = ACTIVE_CLONE_TOKEN.load(Ordering::SeqCst);
+    if v > 100 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Send `taskkill /F /T` (Windows) or `kill -9` (Unix) so the entire
+/// process tree dies. `git clone` spawns helpers like `git-remote-https`
+/// and `git-index-pack` that survive a bare `kill` of the parent.
+fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = crate::silent_command("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = crate::silent_command("kill")
+            .args(["-9", &pid.to_string()])
+            .output();
+    }
+}
+
+/// Per-call progress context shared between the libgit2 callbacks and
+/// the closure we hand to the frontend layer. We use a plain struct +
+/// `Mutex` because the callbacks only ever run on the same thread that
+/// called `clone_with_progress` (libgit2 is single-threaded for a
+/// single fetch).
+struct CloneProgressCtx {
+    received: u64,
+    total: u64,
+    /// Stage description from libgit2 (e.g. "Counting objects",
+    /// "Receiving objects", "Resolving deltas"). Useful for the UI
+    /// to label the spinner with something more descriptive than
+    /// just a percentage.
+    stage: String,
+    /// Set by `cancel_active_clone()` so the transfer callback knows
+    /// to abort on its next poll.
+    cancelled: Arc<AtomicU32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CloneProgress {
+    pub received_objects: u64,
+    pub total_objects: u64,
+    pub received_bytes: u64,
+    pub indexed_objects: u64,
+    pub total_deltas: u64,
+    pub indexed_deltas: u64,
+    pub stage: String,
+    pub percent: u8,
+}
+
+/// Clone a repository and emit progress updates through `on_progress`.
+///
+/// **Engine selection:** if a `git` CLI binary is available on `PATH`,
+/// we shell out to `git clone --progress` and parse stderr line-by-line
+/// for `(current/total)` object counts. Cancellation works by killing
+/// the child process (PID stored in `ACTIVE_CLONE_TOKEN`).
+///
+/// If no CLI is available, we fall back to libgit2's `RepoBuilder::clone`
+/// driven by a `transfer_progress` callback. Cancellation is cooperative:
+/// the callback polls `cancel_flag` and returns `false` to abort.
+///
+/// Both paths share the same `CloneProgress` shape so the frontend
+/// doesn't have to care which engine produced a given event.
+pub fn clone_with_progress<F>(
+    url: &str,
+    dest: &std::path::Path,
+    creds: &Credentials,
+    cancel_flag: Arc<AtomicU32>,
+    on_progress: F,
+) -> GitResult<()>
+where
+    F: FnMut(CloneProgress) + Send + 'static,
+{
+    // Reset the cancel flag in case the user previously cancelled a
+    // different clone — without this, the new clone would abort
+    // immediately under the libgit2 path.
+    cancel_flag.store(0, Ordering::SeqCst);
+
+    let result = if is_git_cli_available() {
+        tracing::info!(
+            "[GitPilot BE] Cloning {} via Native Git CLI",
+            url
+        );
+        // CLI path: pass a dummy cancel flag (unused since CLI uses
+        // PID-based kill); we need to satisfy the Arc<AtomicU32> parameter
+        // so both engine functions share the same call signature.
+        let dummy_flag = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        clone_with_cli_progress(url, dest, creds, dummy_flag, on_progress)
+    } else {
+        tracing::info!(
+            "[GitPilot BE] git CLI not found on PATH, falling back to libgit2 for clone"
+        );
+        clone_with_libgit2_progress(url, dest, creds, cancel_flag.clone(), on_progress)
+    };
+
+    // Always clear the global token + cancel flag on exit so subsequent
+    // clones start with a clean slate even if this one was cancelled.
+    ACTIVE_CLONE_TOKEN.store(0, Ordering::SeqCst);
+    cancel_flag.store(0, Ordering::SeqCst);
+
+    result
+}
+
+/// Shell out to `git clone --progress` and parse stderr for object
+/// counts. Mirrors the implementation in `push_with_progress` so the
+/// cancellation UX and progress parser feel familiar across features.
+fn clone_with_cli_progress<F>(
+    url: &str,
+    dest: &std::path::Path,
+    creds: &Credentials,
+    _cancel_flag: Arc<std::sync::atomic::AtomicU32>,
+    on_progress: F,
+) -> GitResult<()>
+where
+    F: FnMut(CloneProgress) + Send + 'static,
+{
+    let mut cmd = crate::silent_command("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GCM_INTERACTIVE", "never");
+
+    if let (Some(u), Some(p)) = (&creds.https_username, &creds.https_password) {
+        if let Some(base_domain) = url.strip_prefix("https://") {
+            let domain_only = base_domain.split('/').next().unwrap_or(base_domain);
+            let clean_domain = if let Some(idx) = domain_only.find('@') {
+                &domain_only[idx + 1..]
+            } else {
+                domain_only
+            };
+            let instead_of = format!(
+                "url.https://{}:{}@{}/.insteadOf=https://{}/",
+                u, p, clean_domain, clean_domain
+            );
+            cmd.arg("-c").arg(&instead_of);
+        }
+    }
+
+    cmd.arg("clone").arg("--progress").arg(url).arg(dest);
+
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+
+    cmd.stderr(std::process::Stdio::piped());
+    cmd.stdout(std::process::Stdio::null());
+
+    // Wrap `on_progress` in Arc<Mutex<Option<F>>> so we can call it
+    // from the reader thread (which is a std::thread, not a tokio task).
+    // `FnMut(CloneProgress) + Send` is the same bound `push_with_progress`
+    // uses for its callback — callers must satisfy it, which they do.
+    let on_progress = Arc::new(Mutex::new(Some(on_progress)));
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| GitError::Invalid(format!("failed to spawn `git clone`: {e}")))?;
+
+    let pid = child.id();
+    ACTIVE_CLONE_TOKEN.store(pid, Ordering::SeqCst);
+
+    if let Some(stderr) = child.stderr.take() {
+        let cb = Arc::clone(&on_progress);
+        let reader_thread = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut reader = std::io::BufReader::new(stderr);
+            let mut buf = Vec::with_capacity(256);
+            let mut byte = [0u8; 1];
+            loop {
+                match reader.read(&mut byte) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+                let b = byte[0];
+                if b == b'\r' || b == b'\n' {
+                    if buf.is_empty() {
+                        continue;
+                    }
+                    let line = String::from_utf8_lossy(&buf).to_string();
+                    let (stage, curr, total) = parse_git_clone_progress_line(&line);
+                    if let (Some(c), Some(t)) = (curr, total) {
+                        if t > 0 {
+                            let percent =
+                                ((c as f64 / t as f64) * 100.0).min(100.0) as u8;
+                            if let Ok(mut guard) = cb.lock() {
+                                if let Some(ref mut f) = *guard {
+                                    f(CloneProgress {
+                                        received_objects: c,
+                                        total_objects: t,
+                                        received_bytes: 0,
+                                        indexed_objects: 0,
+                                        total_deltas: 0,
+                                        indexed_deltas: 0,
+                                        stage,
+                                        percent,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    buf.clear();
+                } else {
+                    buf.push(b);
+                }
+            }
+        });
+
+        let out = child.wait_with_output();
+        let _ = reader_thread.join();
+
+        match out {
+            Ok(out) if out.status.success() => {
+                tracing::info!(
+                    "[GitPilot BE] ✅ Clone completed via Native Git CLI: {}",
+                    url
+                );
+                Ok(())
+            }
+            Ok(out) => {
+                let stderr_msg = String::from_utf8_lossy(&out.stderr).to_string();
+                if dest.exists() {
+                    let _ = std::fs::remove_dir_all(dest);
+                }
+                Err(GitError::Invalid(format!(
+                    "git clone failed: {stderr_msg}"
+                )))
+            }
+            Err(e) => {
+                if dest.exists() {
+                    let _ = std::fs::remove_dir_all(dest);
+                }
+                Err(GitError::Io(e))
+            }
+        }
+    } else {
+        let status = child.wait().map_err(GitError::Io)?;
+        ACTIVE_CLONE_TOKEN.store(0, Ordering::SeqCst);
+        if !status.success() && dest.exists() {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(GitError::Invalid(format!(
+                "git clone exited with code {:?}",
+                status.code()
+            )))
+        }
+    }
+}
+
+/// Parse a single line from `git clone --progress` stderr into a
+/// (stage, current, total) triple.
+fn parse_git_clone_progress_line(line: &str) -> (String, Option<u64>, Option<u64>) {
+    let stage = if line.contains("Counting objects") {
+        "Counting objects"
+    } else if line.contains("Compressing objects") {
+        "Compressing objects"
+    } else if line.contains("Receiving objects") {
+        "Receiving objects"
+    } else if line.contains("Resolving deltas") {
+        "Resolving deltas"
+    } else if line.contains("Checking out") {
+        "Checking out files"
+    } else {
+        return (String::new(), None, None);
+    };
+
+    if let Some(open) = line.find('(') {
+        if let Some(slash) = line[open..].find('/') {
+            if let Some(close) = line[open + slash..].find(')') {
+                let curr_str = line[open + 1..open + slash].trim();
+                let tot_str = line[open + slash + 1..open + slash + close].trim();
+                if let (Ok(c), Ok(t)) =
+                    (curr_str.parse::<u64>(), tot_str.parse::<u64>())
+                {
+                    return (stage.to_string(), Some(c), Some(t));
+                }
+            }
+        }
+    }
+    (stage.to_string(), None, None)
+}
+
+fn clone_with_libgit2_progress<F>(
+    url: &str,
+    dest: &std::path::Path,
+    creds: &Credentials,
+    cancel_flag: Arc<AtomicU32>,
+    mut on_progress: F,
+) -> GitResult<()>
+where
+    F: FnMut(CloneProgress) + Send + 'static,
+{
+    ACTIVE_CLONE_TOKEN.store(1, Ordering::SeqCst);
+
+    let progress = Arc::new(Mutex::new(CloneProgressCtx {
+        received: 0,
+        total: 0,
+        stage: "Preparing".to_string(),
+        cancelled: cancel_flag.clone(),
+    }));
+
+    let progress_for_transfer = progress.clone();
+
+    let mut callbacks = if let Some(cb) = creds.clone().into_callbacks() {
+        cb
+    } else {
+        RemoteCallbacks::new()
+    };
+    callbacks.transfer_progress(move |stats| {
+        let mut ctx = progress_for_transfer.lock().expect("progress mutex poisoned");
+
+        if ctx.cancelled.load(Ordering::SeqCst) != 0 {
+            tracing::info!(
+                "[GitPilot BE] 🛑 Clone aborted by user (libgit2 cancellation flag set)"
+            );
+            return false;
+        }
+
+        let received = stats.received_objects() as u64;
+        let total = stats.total_objects() as u64;
+        let bytes = stats.received_bytes() as u64;
+        ctx.received = received;
+        ctx.total = total;
+        ctx.stage = "Receiving objects".to_string();
+
+        let percent = if total > 0 {
+            ((received as f64 / total as f64) * 100.0).min(100.0) as u8
+        } else {
+            0
+        };
+
+        let p = CloneProgress {
+            received_objects: received,
+            total_objects: total,
+            received_bytes: bytes,
+            indexed_objects: stats.indexed_objects() as u64,
+            total_deltas: stats.total_deltas() as u64,
+            indexed_deltas: stats.indexed_deltas() as u64,
+            stage: ctx.stage.clone(),
+            percent,
+        };
+        drop(ctx);
+        on_progress(p);
+        true
+    });
+
+    let mut fetch_opts = FetchOptions::default();
+    fetch_opts.remote_callbacks(callbacks);
+
+    let mut builder = RepoBuilder::new();
+    builder.fetch_options(fetch_opts);
+
+    match builder.clone(url, dest) {
+        Ok(_repo) => Ok(()),
+        Err(e) => {
+            if cancel_flag.load(Ordering::SeqCst) != 0 {
+                if dest.exists() {
+                    let _ = std::fs::remove_dir_all(dest);
+                }
+                return Err(GitError::Invalid(
+                    "Clone cancelled by user (libgit2 fallback)".to_string(),
+                ));
+            }
+            if dest.exists() {
+                let _ = std::fs::remove_dir_all(dest);
+            }
+            Err(GitError::Git2(e))
+        }
+    }
+}
+
 // ----- Tag Operations -----
 
 pub fn list_tags(repo: &RepoHandle) -> GitResult<Vec<TagInfo>> {

@@ -71,6 +71,8 @@ fn main() {
             commands::repos::open_in_editor,
             commands::repos::commit,
             commands::repos::clone,
+            commands::repos::clone_with_progress,
+            commands::repos::cancel_clone,
             commands::repos::branch_info,
             commands::repos::git_identity,
             commands::repos::git_global_identity,

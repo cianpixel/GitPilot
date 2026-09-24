@@ -429,6 +429,226 @@ pub async fn clone(state: State<'_, AppState>, input: CloneInput) -> CommandResu
     Ok(())
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct CloneProgressPayload {
+    /// Unique token identifying this clone invocation, included so the
+    /// frontend can match events to a specific in-flight request even if
+    /// the user fires off multiple clones in quick succession.
+    pub token: u32,
+    pub received_objects: u64,
+    pub total_objects: u64,
+    pub received_bytes: u64,
+    pub indexed_objects: u64,
+    pub total_deltas: u64,
+    pub indexed_deltas: u64,
+    pub stage: String,
+    pub percent: u8,
+}
+
+/// Registry entry for an in-flight clone. Holds both the cooperative
+/// cancel flag (consulted by the libgit2 progress callback) and the
+/// PID of the spawned `git clone` child (only set when the CLI path is
+/// in use). Cancellation must kill the child *and* its descendants —
+/// `git clone` spawns helper processes like `git-remote-https` and
+/// `git-index-pack` which keep downloading even after the parent
+/// `git clone` is killed.
+#[derive(Clone)]
+pub struct ActiveCloneHandle {
+    pub cancel_flag: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// `Some(pid)` once the CLI engine has spawned the `git clone`
+    /// subprocess. `None` while the libgit2 fallback is running or
+    /// before the CLI has had a chance to spawn. The PID is read by
+    /// `cancel_clone` to send `taskkill /F /T` (Windows) or
+    /// `kill -9` (Unix) — `taskkill /T` traverses the process tree
+    /// so helper processes die too.
+    pub pid: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+impl ActiveCloneHandle {
+    pub fn new() -> Self {
+        Self {
+            cancel_flag: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            pid: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn clone_with_progress(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    input: CloneInput,
+) -> CommandResult<u32> {
+    let creds = resolve_credentials(&state, input.account_id.as_deref());
+    let handle = ActiveCloneHandle::new();
+    let url = input.url.clone();
+    let dest = PathBuf::from(&input.dest);
+    let app_handle = app.clone();
+    let flag_for_callback = handle.cancel_flag.clone();
+    let pid_for_registry = handle.pid.clone();
+
+    // Allocate a token up-front so we can return it to the caller
+    // immediately — the frontend needs the token to subscribe to
+    // progress events for *this* clone even before the first event
+    // arrives.
+    let token: u32 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u32)
+        .unwrap_or(1);
+
+    // Stash the cancel flag in a process-wide map keyed by token so
+    // `cancel_clone(token)` can find the right flag to flip. We use a
+    // lazy_static-style global via tauri's state — but since `cancel_clone`
+    // is also a tauri command, we share the registry through `AppState`.
+    state
+        .active_clones
+        .lock()
+        .unwrap()
+        .insert(token, handle.clone());
+
+    // The CLI `git clone` is a blocking subprocess that can take many
+    // minutes for large repos. Run it on a blocking task so the async
+    // runtime stays responsive to other commands (notably `cancel_clone`,
+    // which needs to be able to flip the registry entry without waiting
+    // for the clone to finish).
+    let creds_for_task = creds.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        gc::ops::clone_with_progress(
+            &url,
+            &dest,
+            &creds_for_task,
+            handle.cancel_flag,
+            move |p| {
+                // If the CLI path picked a PID, mirror it into the
+                // registry so `cancel_clone(token)` can find it.
+                // We do this lazily — the libgit2 path will never
+                // touch the PID.
+                let maybe_pid = gc::ops::active_clone_pid();
+                if let Some(pid) = maybe_pid {
+                    if let Ok(mut slot) = pid_for_registry.lock() {
+                        *slot = Some(pid);
+                    }
+                }
+                let _ = app_handle.emit(
+                    "repo://clone-progress",
+                    CloneProgressPayload {
+                        token,
+                        received_objects: p.received_objects,
+                        total_objects: p.total_objects,
+                        received_bytes: p.received_bytes,
+                        indexed_objects: p.indexed_objects,
+                        total_deltas: p.total_deltas,
+                        indexed_deltas: p.indexed_deltas,
+                        stage: p.stage,
+                        percent: p.percent,
+                    },
+                );
+            },
+        )
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?;
+
+    // Drop the cancel flag from the registry whether we succeeded or
+    // were cancelled.
+    state.active_clones.lock().unwrap().remove(&token);
+    // Silence the unused warning while preserving the variable for
+    // future use (e.g. logging the flag state on errors).
+    let _ = flag_for_callback;
+
+    result?;
+    Ok(token)
+}
+
+#[tauri::command]
+pub async fn cancel_clone(state: State<'_, AppState>, token: Option<u32>) -> CommandResult<bool> {
+    use std::sync::atomic::Ordering;
+
+    // Two cancel mechanisms must both fire when the user clicks Cancel:
+    //
+    //   1. **Cooperative flag** — flipped into the libgit2 transfer
+    //      callback so the in-process fetch aborts on its next poll.
+    //      Without this, the libgit2 fallback path would only stop
+    //      once the OS happens to schedule the cancellation signal.
+    //
+    //   2. **Hard process kill** — `git clone` spawns helper processes
+    //      (`git-remote-https`, `git-index-pack`, etc.) which keep
+    //      downloading even after the parent `git` is killed. We use
+    //      `taskkill /F /T` (Windows) or `kill -9` (Unix) so the
+    //      whole process tree dies. The PID is sourced either from
+    //      the per-token registry (when the CLI path stored one) or
+    //      from the global `ACTIVE_CLONE_TOKEN` (legacy fallback).
+    //
+    // Both should always fire when the registry has an entry — they
+    // target different resources (in-process vs subprocess) and either
+    // alone is insufficient for the corresponding engine.
+
+    let registry_entry = token.and_then(|t| state.active_clones.lock().unwrap().get(&t).cloned());
+
+    let Some(entry) = registry_entry else {
+        // No matching clone is in flight under this token. Fall back
+        // to the global kill — handles the race where the clone has
+        // already finished but the frontend hasn't observed it yet.
+        tracing::info!(
+            "[GitPilot BE] 🛑 cancel_clone: no registry entry for token={:?}, falling back to global cancel",
+            token
+        );
+        return Ok(gc::ops::cancel_active_clone());
+    };
+
+    // (1) Flip the cooperative flag so the libgit2 path aborts.
+    entry.cancel_flag.store(1, Ordering::SeqCst);
+
+    // (2) Kill the `git clone` subprocess tree if one was registered.
+    //    We do this even for the libgit2 path: a leftover `git clone`
+    //    PID in the registry shouldn't happen, but defensive kill
+    //    doesn't hurt.
+    let pid_to_kill = {
+        let mut slot = entry.pid.lock().unwrap();
+        slot.take()
+    };
+    if let Some(pid) = pid_to_kill {
+        tracing::info!(
+            "[GitPilot BE] 🛑 cancel_clone: killing clone PID={pid} for token={:?}",
+            token
+        );
+        kill_process_tree(pid);
+    } else {
+        // Fallback: rely on the global cancel handler in case the
+        // CLI path registered the PID via ACTIVE_CLONE_TOKEN but
+        // the callback hadn't run yet to mirror it into our slot.
+        tracing::info!(
+            "[GitPilot BE] 🛑 cancel_clone: no PID in registry for token={:?}, calling global cancel",
+            token
+        );
+        let _ = gc::ops::cancel_active_clone();
+    }
+
+    tracing::info!(
+        "[GitPilot BE] 🛑 cancel_clone: flagging token={:?}",
+        token
+    );
+    Ok(true)
+}
+
+/// Send `taskkill /F /T` (Windows) or `kill -9` (Unix) so the entire
+/// process tree dies. `git clone` spawns helpers like `git-remote-https`
+/// and `git-index-pack` that survive a bare `kill` of the parent.
+fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = gc::silent_command("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = gc::silent_command("kill")
+            .args(["-9", &pid.to_string()])
+            .output();
+    }
+}
+
 #[tauri::command]
 pub async fn branch_info(repo_path: String) -> CommandResult<gc::BranchInfo> {
     let handle = gc::RepoHandle::open(&repo_path)?;

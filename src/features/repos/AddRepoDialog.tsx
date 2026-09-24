@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore } from "@/features/accounts/store";
@@ -48,6 +49,21 @@ export function AddRepoDialog({
     initialTab ?? "local",
   );
   const [busy, setBusy] = useState(false);
+
+  // Clone progress state. We surface a thin progress bar inside the
+  // dialog footer whenever a clone is in flight; the user can press
+  // the Cancel button next to it to abort the operation. The libgit2
+  // transfer callback polls our cancellation flag and bails out on
+  // the next progress event, so cancellation feels snappy even for
+  // large repos.
+  const [cloneProgress, setCloneProgress] = useState<{
+    token: number;
+    receivedObjects: number;
+    totalObjects: number;
+    receivedBytes: number;
+    stage: string;
+    percent: number;
+  } | null>(null);
 
   // Local folder tab state
   const [dest, setDest] = useState("");
@@ -95,6 +111,7 @@ export function AddRepoDialog({
       setSelectedRepo(null);
       setAccountDest("");
       setBusy(false);
+      setCloneProgress(null);
     } else if (!open) {
       openRef.current = false;
     }
@@ -263,30 +280,24 @@ export function AddRepoDialog({
       notify.warning(t("empty.cloneHint", "URL and destination are required"));
       return;
     }
-    setBusy(true);
-    try {
-      await ipc.repos.clone(
-        url.trim(),
-        dest.trim(),
-        cloneUrlAccountId || undefined,
-      );
-      const record = await addRepo(dest.trim());
-      if (cloneUrlAccountId && record?.id) {
-        const account = accounts.find((a) => a.id === cloneUrlAccountId);
-        if (account) {
-          await useAccountStore.getState().setForRepo(record.id, account);
+    await runCloneWithProgress({
+      url: url.trim(),
+      dest: dest.trim(),
+      accountId: cloneUrlAccountId || undefined,
+      successToastKey: "toast.repoCloned",
+      successToastFallback: "Repository cloned",
+      onSuccess: async (finalDest) => {
+        const record = await addRepo(finalDest);
+        if (cloneUrlAccountId && record?.id) {
+          const account = accounts.find((a) => a.id === cloneUrlAccountId);
+          if (account) {
+            await useAccountStore.getState().setForRepo(record.id, account);
+          }
         }
-      }
-      notify.success(t("toast.repoCloned", "Repository cloned"));
-      onAdded?.();
-      onClose();
-      setUrl("");
-      setDest("");
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
-    } finally {
-      setBusy(false);
-    }
+        setUrl("");
+        setDest("");
+      },
+    });
   }
 
   async function cloneFromAccount() {
@@ -304,35 +315,137 @@ export function AddRepoDialog({
       return;
     }
 
-    setBusy(true);
-    try {
-      const cloneUrl = selectedRepo.html_url.endsWith(".git")
-        ? selectedRepo.html_url
-        : `${selectedRepo.html_url}.git`;
+    const cloneUrl = selectedRepo.html_url.endsWith(".git")
+      ? selectedRepo.html_url
+      : `${selectedRepo.html_url}.git`;
 
-      await ipc.repos.clone(cloneUrl, finalDest, selectedAccountId);
-      const record = await addRepo(finalDest);
-
-      if (setAsPreferred && selectedAccountId && record?.id) {
-        if (selectedAccount) {
-          await useAccountStore
-            .getState()
-            .setForRepo(record.id, selectedAccount);
+    await runCloneWithProgress({
+      url: cloneUrl,
+      dest: finalDest,
+      accountId: selectedAccountId ?? undefined,
+      successToastKey: "addRepo.cloneSuccess",
+      successToastFallback: `Repository '${selectedRepo.name}' cloned successfully`,
+      onSuccess: async (d) => {
+        const record = await addRepo(d);
+        if (setAsPreferred && selectedAccountId && record?.id) {
+          if (selectedAccount) {
+            await useAccountStore.getState().setForRepo(record.id, selectedAccount);
+          }
         }
-      }
+      },
+    });
+  }
 
-      notify.success(
-        t("addRepo.cloneSuccess", {
-          name: selectedRepo.name,
-          defaultValue: `Repository '${selectedRepo.name}' cloned successfully`,
-        }),
+  /**
+   * Shared clone helper used by both the URL tab and the "From
+   * Account" tab. It wires up the `repo://clone-progress` event
+   * listener, drives the `cloneProgress` state, and exposes a
+   * `cancelClone` button. On success it invokes the caller's
+   * `onSuccess` callback so each tab can record the new repo and
+   * close the dialog.
+   *
+   * Centralising the wiring here keeps the two tab handlers above
+   * free of event-listener boilerplate and ensures both paths behave
+   * identically if we tweak the progress UX later.
+   */
+  async function runCloneWithProgress(args: {
+    url: string;
+    dest: string;
+    accountId?: string;
+    successToastKey: string;
+    successToastFallback: string;
+    onSuccess: (dest: string) => Promise<void> | void;
+  }) {
+    setBusy(true);
+    let unlisten: UnlistenFn | null = null;
+    let wasCancelled = false;
+
+    try {
+      // Subscribe BEFORE invoking the command so we don't miss the
+      // first progress event — libgit2's transfer callback can fire
+      // very quickly after the clone starts.
+      unlisten = await listen<{
+        token: number;
+        received_objects: number;
+        total_objects: number;
+        received_bytes: number;
+        indexed_objects: number;
+        total_deltas: number;
+        indexed_deltas: number;
+        stage: string;
+        percent: number;
+      }>("repo://clone-progress", (e) => {
+        const p = e.payload;
+        setCloneProgress({
+          token: p.token,
+          receivedObjects: p.received_objects,
+          totalObjects: p.total_objects,
+          receivedBytes: p.received_bytes,
+          stage: p.stage,
+          percent: p.percent,
+        });
+      });
+
+      const token = await ipc.repos.cloneWithProgress(
+        args.url,
+        args.dest,
+        args.accountId ?? null,
       );
+      // Prime the progress UI with stage "Cloning…" so the bar
+      // appears immediately, even if the first progress event is
+      // still in flight.
+      setCloneProgress((prev) =>
+        prev
+          ? prev
+          : {
+              token,
+              receivedObjects: 0,
+              totalObjects: 0,
+              receivedBytes: 0,
+              stage: "Cloning…",
+              percent: 0,
+            },
+      );
+
+      // After the command returns, the clone has finished (success
+      // or error). The Rust side removes its cancel flag for us.
+      await args.onSuccess(args.dest);
+      notify.success(t(args.successToastKey, args.successToastFallback));
       onAdded?.();
       onClose();
-    } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+    } catch (e: unknown) {
+      // The Rust side returns a tagged error string when the user
+      // cancels (matches "Clone cancelled by user"). Treat that as a
+      // soft outcome: a warning toast, no error notification, and we
+      // leave the dialog open so the user can retry.
+      const msg = notify.fromError(e);
+      if (/cancel/i.test(msg)) {
+        wasCancelled = true;
+        notify.info(
+          t("addRepo.cloneCancelled", "Clone cancelled. Partial files removed."),
+        );
+      } else {
+        notify.error(notify.humanize(msg));
+      }
     } finally {
+      if (unlisten) unlisten();
+      setCloneProgress(null);
       setBusy(false);
+      // Silence the unused warning while preserving the flag for
+      // future analytics or telemetry wiring.
+      void wasCancelled;
+    }
+  }
+
+  async function cancelCurrentClone() {
+    if (!cloneProgress) return;
+    try {
+      await ipc.repos.cancelClone(cloneProgress.token);
+    } catch (e) {
+      // Best-effort: cancellation failures shouldn't crash the
+      // dialog. The Rust side will still tear down the clone via
+      // its own cleanup on the next error path.
+      console.error("Failed to cancel clone:", e);
     }
   }
 
@@ -798,53 +911,118 @@ export function AddRepoDialog({
               </div>
 
               {/* Footer */}
-              <footer className="flex items-center justify-between border-t bg-muted/30 px-5 py-3 shrink-0">
-                <div>
-                  {tab === "account" && accounts.length === 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      {t("empty.noAccounts", "No accounts configured")}
-                    </span>
+              <footer className="flex flex-col gap-2 border-t bg-muted/30 px-5 py-3 shrink-0">
+                {/* Inline clone progress bar — only rendered while a clone
+                    is in flight. Sits above the action buttons so users
+                    can monitor transfer speed and the object count as
+                    they watch. Mirrors the SFTP transfer overlay in
+                    ExplorerPane so users get the same affordance in
+                    both places. */}
+                <AnimatePresence>
+                  {cloneProgress && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center gap-1.5 min-w-0 font-mono">
+                            <Loader2 className="size-3 animate-spin text-primary shrink-0" />
+                            <span className="font-semibold text-primary shrink-0">
+                              {cloneProgress.stage}
+                            </span>
+                            <span className="text-muted-foreground truncate">
+                              {cloneProgress.totalObjects > 0
+                                ? `${cloneProgress.receivedObjects.toLocaleString()}/${cloneProgress.totalObjects.toLocaleString()} objects`
+                                : "Connecting…"}
+                              {cloneProgress.receivedBytes > 0 &&
+                                ` • ${(cloneProgress.receivedBytes / 1024).toFixed(1)} KB`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono font-semibold text-primary tabular-nums">
+                              {cloneProgress.percent}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={cancelCurrentClone}
+                              className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-background px-2 py-0.5 text-[11px] font-medium text-destructive hover:bg-destructive/10 cursor-pointer transition-colors"
+                              title={t(
+                                "addRepo.cancelClone",
+                                "Cancel clone",
+                              )}
+                            >
+                              <X className="size-3" />
+                              {t("actions.cancel", "Cancel")}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="w-full h-1 rounded-full bg-primary/20 overflow-hidden">
+                          <div
+                            className="h-full bg-primary transition-all duration-200 rounded-full"
+                            style={{
+                              width: `${Math.max(5, cloneProgress.percent)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </motion.div>
                   )}
-                  {tab === "account" && selectedRepo && (
-                    <span className="text-xs font-medium text-muted-foreground">
-                      Selected:{" "}
-                      <span className="font-semibold text-foreground">
-                        {selectedRepo.name}
+                </AnimatePresence>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    {tab === "account" && accounts.length === 0 && (
+                      <span className="text-xs text-muted-foreground">
+                        {t("empty.noAccounts", "No accounts configured")}
                       </span>
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={onClose}
-                    className="rounded-md px-3 py-1.5 text-xs font-medium hover:bg-accent cursor-pointer transition-colors"
-                  >
-                    {t("actions.cancel", "Cancel")}
-                  </button>
-                  <button
-                    onClick={
-                      tab === "local"
-                        ? addLocal
+                    )}
+                    {tab === "account" && selectedRepo && (
+                      <span className="text-xs font-medium text-muted-foreground">
+                        Selected:{" "}
+                        <span className="font-semibold text-foreground">
+                          {selectedRepo.name}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={onClose}
+                      disabled={busy && !!cloneProgress}
+                      className="rounded-md px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50 cursor-pointer transition-colors"
+                    >
+                      {t("actions.cancel", "Cancel")}
+                    </button>
+                    <button
+                      onClick={
+                        tab === "local"
+                          ? addLocal
+                          : tab === "clone"
+                            ? cloneUrl
+                            : cloneFromAccount
+                      }
+                      disabled={
+                        busy ||
+                        (tab === "local" && !dest.trim()) ||
+                        (tab === "clone" && (!url.trim() || !dest.trim())) ||
+                        (tab === "account" &&
+                          (!selectedRepo || !accountDest.trim()))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs transition-all"
+                    >
+                      {busy && !cloneProgress && (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      )}
+                      {tab === "local"
+                        ? t("actions.add", "Add")
                         : tab === "clone"
-                          ? cloneUrl
-                          : cloneFromAccount
-                    }
-                    disabled={
-                      busy ||
-                      (tab === "local" && !dest.trim()) ||
-                      (tab === "clone" && (!url.trim() || !dest.trim())) ||
-                      (tab === "account" &&
-                        (!selectedRepo || !accountDest.trim()))
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs transition-all"
-                  >
-                    {busy && <Loader2 className="size-3.5 animate-spin" />}
-                    {tab === "local"
-                      ? t("actions.add", "Add")
-                      : tab === "clone"
-                        ? t("actions.clone", "Clone")
-                        : t("addRepo.cloneAction", "Clone repository")}
-                  </button>
+                          ? t("actions.clone", "Clone")
+                          : t("addRepo.cloneAction", "Clone repository")}
+                    </button>
+                  </div>
                 </div>
               </footer>
             </motion.div>
