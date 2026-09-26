@@ -31,6 +31,8 @@ const DEFAULT_IGNORE_PATTERNS = [
   ".DS_Store",
   ".vscode",
   ".idea",
+  ".well-known",
+  ".user.ini",
 ].join("\n");
 
 export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalProps) {
