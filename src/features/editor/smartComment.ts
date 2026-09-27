@@ -256,12 +256,69 @@ function commentLineFor(text: string, context: EmbeddedContextType): string {
   if (context === "php" && isInlinePhpOpenWithCode(text)) {
     return commentInlinePhpOpen(text);
   }
-  const indent = indentOf(text);
-  const trimmed = trimTo(text);
+  // For HTML/CSS (or any leading-context) lines that CONTAIN inline
+  // `<?= expr ?>` segments, we want PHP to skip those segments even
+  // if the user later unwraps the outer comment. We rewrite each
+  // `<?= expr ?>` to `<?php //= expr ?>` before wrapping the line.
+  const preprocessed = rewriteInlinePhpSegments(text, "comment");
+  const indent = indentOf(preprocessed);
+  const trimmed = trimTo(preprocessed);
   if (context === "html") return `${indent}<!-- ${trimmed} -->`;
   if (context === "css") return `${indent}/* ${trimmed} */`;
   // php, js, default: // (html-templating languages also accept //)
   return `${indent}// ${trimmed}`;
+}
+
+/**
+ * Scan a line for inline `<?= expr ?>` segments and either comment or
+ * uncomment each one. This is what lets us safely wrap a mixed HTML/PHP
+ * line (e.g. a footer that says `© <?= date('Y') ?> <b><?= SITE_NAME ?></b>`)
+ * — the inline PHP segments get explicitly rewritten to `<?php //= expr ?>`
+ * so PHP skips them regardless of any outer HTML wrapper.
+ *
+ * `mode` is `"comment"` or `"uncomment"`. Already-converted segments
+ * are left alone, so this is idempotent and safe to call twice.
+ *
+ * The regex matches a balanced `<?= … ?>` with no nested tags. This
+ * is sufficient for expressions — PHP expressions in short-echo tags
+ * can't contain literal `?>` without quoting it, and templating use
+ * cases stay within that constraint.
+ */
+function rewriteInlinePhpSegments(text: string, mode: "comment" | "uncomment"): string {
+  // Comment-mode: match bare `<?= expr ?>` (NOT already converted to
+  // `<?php //=`). The negative lookbehind avoids double-conversion.
+  //   `(?<!php //=)` — preceded by anything but the literal sequence
+  //   `php //=` immediately before this `<?=`. We can't use a JS regex
+  //   variable-length lookbehind, so we use a capturing alternative:
+  //   either at start-of-string OR after a non-`/` character.
+  // Uncomment-mode: match `<?php //= expr ?>` and rewrite to `<?=expr ?>`.
+  const pattern =
+    mode === "comment"
+      ? /(^|[^/])<\?=([^?]|\?[^>])*\?>/g
+      : /(^|[^/])<\?php\s+\/\/=([^?]|\?[^>])*\?>/g;
+  return text.replace(pattern, (full, prefix: string, _expr: string, _offset: number) => {
+    // Skip the prefix (the leading char or `[^/]` we used to keep the
+    // match from running off the start of the string). Everything else
+    // IS the segment we want to rewrite.
+    const matchText = full.slice(prefix.length);
+    let replacement: string;
+    if (mode === "comment") {
+      // `<?= [ws]expr ?>` → `<?php //= [ws]expr ?>`
+      // Preserve the original whitespace between `<?=` and expr so the
+      // commented output is byte-identical to the original minus the
+      // leading tag. Convention: `<?=$x` stays tight, `<?= $x` keeps
+      // its single space, `<?=  $x` keeps double.
+      const wsMatch = matchText.match(/^<\?=(\s*)/);
+      const ws = wsMatch ? (wsMatch[1] ?? "") : "";
+      replacement = "<?php //=" + ws + matchText.slice(("<?=" + ws).length);
+    } else {
+      // `<?php //= [ws]expr ?>` → `<?=[ws]expr ?>` — preserve ws.
+      const wsMatch = matchText.match(/^<\?php\s+\/\/=(\s*)/);
+      const ws = wsMatch ? (wsMatch[1] ?? "") : "";
+      replacement = "<?=" + ws + matchText.slice(("<?php //=" + ws).length);
+    }
+    return prefix + replacement;
+  });
 }
 
 function lineIsCommentedWith(text: string, context: EmbeddedContextType): boolean {
@@ -273,16 +330,24 @@ function lineIsCommentedWith(text: string, context: EmbeddedContextType): boolea
 }
 
 function uncommentLineFor(text: string, context: EmbeddedContextType): string | null {
+  // Strip outer leading-context wrapper first, then reverse any inline
+  // `<?php //= … ?>` segment rewrites that `commentLineFor` produced.
+  // Doing them in this order means a round-trip on a mixed HTML/PHP
+  // line restores the original exactly: outer wrapper gone, then
+  // each `<?=` segment put back.
+  let stripped: string | null = null;
   if (context === "html") {
     const m = text.match(/^(\s*)<!--\s?([\s\S]*?)\s?-->\s*$/);
-    return m ? (m[1] ?? "") + (m[2] ?? "") : null;
-  }
-  if (context === "css") {
+    stripped = m ? (m[1] ?? "") + (m[2] ?? "") : null;
+  } else if (context === "css") {
     const m = text.match(/^(\s*)\/\*\s?([\s\S]*?)\s?\*\/\s*$/);
-    return m ? (m[1] ?? "") + (m[2] ?? "") : null;
+    stripped = m ? (m[1] ?? "") + (m[2] ?? "") : null;
+  } else {
+    const m = text.match(/^(\s*)\/\/\s?([\s\S]*?)\s*$/);
+    stripped = m ? (m[1] ?? "") + (m[2] ?? "") : null;
   }
-  const m = text.match(/^(\s*)\/\/\s?([\s\S]*?)\s*$/);
-  return m ? (m[1] ?? "") + (m[2] ?? "") : null;
+  if (stripped === null) return null;
+  return rewriteInlinePhpSegments(stripped, "uncomment");
 }
 
 /**
@@ -373,30 +438,61 @@ function isBarePhpDelimiter(text: string): boolean {
  * `// ` and the line is restored exactly.
  */
 function isInlinePhpOpenWithCode(text: string): boolean {
-  const m = text.match(/^(\s*)<\?(?:php|=)\s+(.+)$/);
+  // Match one of three PHP open tags followed by content on the same line:
+  //   - `<?php ` (must have whitespace after — `<?php` alone is bare)
+  //   - `<? `    (must have whitespace after — `<?` alone is bare)
+  //   - `<?=`    (short echo tag — content can start immediately)
+  // Captures: 1 = leading indent + open tag, 2 = content after.
+  // The regex is permissive about the boundary so `<?=$x`, `<?php $x`,
+  // and `<?  $x` all match.
+  const m = text.match(/^(\s*<\?(?:php|=|\s))\s*(.+)$/);
   if (!m) return false;
-  // Make sure there's actual content after `<?php ` — not just whitespace
-  // or another delimiter. Trim the remainder; if it's empty or another
-  // bare `?>` we're not in this category.
+  // The open-tag portion is m[1]. We need the actual open tag, not the
+  // trailing whitespace character class.
+  const openTag = (m[1] ?? "").trimEnd();
+  if (!isBarePhpDelimiter(openTag + " ") && openTag !== "<?=") {
+    // `<?php` and `<?` only count as inline open-with-code if they were
+    // followed by whitespace in the original text — otherwise they're
+    // just bare delimiters or text that happens to start with `<`.
+    if (!/^(<\?php|<\?)\s/.test(openTag) && openTag !== "<?=") return false;
+  }
   const remainder = (m[2] ?? "").trim();
   if (remainder.length === 0) return false;
-  // If the remainder is just `?>`, this is `<?php ?>` on one line — the
-  // open tag and the close tag with nothing in between. Commenting it
-  // doesn't make sense; leave bare.
+  // `<?php ?>` / `<?= ?>` / `<? ?>` on one line — open and close tags
+  // with nothing in between. Commenting doesn't make sense.
   if (remainder === "?>") return false;
   return true;
 }
 
 /**
- * Insert `// ` immediately after the PHP open tag. This is the comment
- * syntax used when a line begins with `<?php ` (or `<?=`, `<?`) and has
- * real code following on the same line.
+ * Insert a comment marker after the PHP open tag. Two strategies
+ * depending on which open tag is at the start of the line:
  *
- * Example: `    <?php require_once 'footer.php';`
- *       → `    <?php // require_once 'footer.php';`
+ *   1. `<?php` / `<?` (long tags) — already have whitespace after the
+ *      tag. Insert `// ` after that whitespace.
+ *        `<?php require_once 'footer.php';` → `<?php // require_once …`
+ *        `<?   $x = 1;`                    → `<?   // $x = 1;`
+ *
+ *   2. `<?=` (short echo tag) — special case. The short-echo form
+ *      `<?= expr ?>` is the idiomatic PHP short echo. The correct way
+ *      to comment it is to swap `<?=` for `<?php //=` — that way the
+ *      original `=` (which is part of the short-echo syntax, not a
+ *      comparison) is preserved immediately after the comment marker.
+ *      This is what PhpStorm / IntelliJ / most editors do.
+ *        `<?=$_username?>`                  → `<?php //=$_username?>`
+ *        `<?= $user['name'] ?>`            → `<?php //= $user['name'] ?>`
+ *        `    <?= $x ?>`                    → `    <?php //= $x ?>`
  */
 function commentInlinePhpOpen(text: string): string {
-  return text.replace(/^(\s*<\?(?:php|=))(\s+)/, "$1$2// ");
+  // Short echo tag — convert `<?=` into `<?php //=`.
+  if (/^\s*<\?=/.test(text)) {
+    return text.replace(/^(\s*)<\?=/, "$1<?php //=");
+  }
+  // Long tags: insert `// ` after the existing whitespace.
+  if (/^(\s*<\?php)\s/.test(text)) {
+    return text.replace(/^(\s*<\?php)(\s+)(\S)/, "$1$2// $3");
+  }
+  return text.replace(/^(\s*<\?)(\s+)(\S)/, "$1$2// $3");
 }
 
 /**
@@ -404,19 +500,25 @@ function commentInlinePhpOpen(text: string): string {
  * line was previously commented with this pattern, or null otherwise.
  */
 function uncommentInlinePhpOpen(text: string): string | null {
-  // Match: `<?php  // code…` (one or more spaces after `<?php`).
-  // We restore to `<?php code…` (single space).
-  const m = text.match(/^(\s*<\?(?:php|=))\s+\/\/\s?(.*)$/);
-  if (!m) return null;
-  return (m[1] ?? "") + " " + (m[2] ?? "");
+  // `<?php //= expr …` (the result of commenting a `<?= expr …` line)
+  // → restore to `<?=expr …`.
+  const mEq = text.match(/^(\s*)<\?php\s+\/\/=\s?(.*)$/);
+  if (mEq) return (mEq[1] ?? "") + "<?=" + (mEq[2] ?? "");
+  // `<?php // expr …` (long tag) → restore to `<?php expr …`.
+  const mPhp = text.match(/^(\s*<\?php)\s+\/\/\s?(.*)$/);
+  if (mPhp) return (mPhp[1] ?? "") + " " + (mPhp[2] ?? "");
+  // `<? // expr …` (short tag `<?`) → restore to `<? expr …`.
+  const mShort = text.match(/^(\s*<\?)\s+\/\/\s?(.*)$/);
+  if (mShort) return (mShort[1] ?? "") + " " + (mShort[2] ?? "");
+  return null;
 }
 
 /**
  * Returns true if `text` has already been commented using the inline
- * `<?php // …` pattern (so the toggle should uncomment it).
+ * `<?php // …` or `<?php //= …` pattern (so the toggle should uncomment it).
  */
 function lineIsInlinePhpOpenCommented(text: string): boolean {
-  return /^(\s*<\?(?:php|=))\s+\/\/\s?/.test(text);
+  return /^(\s*<\?)(?:php|=)\s*\/\/\s?/.test(text);
 }
 
 // --- Comment toggling -----------------------------------------------------
