@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 #[derive(Debug, Clone, Serialize)]
 pub struct RepoFsChangeEvent {
     pub repo_path: String,
+    pub paths: Vec<String>,
 }
 
 pub struct RepoWatcher {
@@ -40,15 +41,26 @@ impl RepoWatcher {
 
                 if let Ok(events) = res {
                     if should_trigger_refresh(&events, &repo_path_clone) {
+                        let base = Path::new(&repo_path_clone);
+                        let changed_paths: Vec<String> = events
+                            .iter()
+                            .filter_map(|e| {
+                                let rel = e.path.strip_prefix(base).ok()?;
+                                Some(rel.to_string_lossy().replace('\\', "/"))
+                            })
+                            .collect();
+
                         tracing::debug!(
                             target: "watcher",
-                            "FS changes detected in {}, emitting repo://fs-change",
-                            repo_path_clone
+                            "FS changes detected in {}, emitting repo://fs-change ({} paths)",
+                            repo_path_clone,
+                            changed_paths.len()
                         );
                         let _ = app_clone.emit(
                             "repo://fs-change",
                             RepoFsChangeEvent {
                                 repo_path: repo_path_clone.clone(),
+                                paths: changed_paths,
                             },
                         );
                     }

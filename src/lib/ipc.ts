@@ -8,6 +8,7 @@
 
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { startDrag as tauriStartDrag } from "@crabnebula/tauri-plugin-drag";
 
 // ----- Health -----
 
@@ -176,10 +177,19 @@ export interface FileContent {
   data_url?: string | null;
 }
 
+export interface PathTypeInfo {
+  path: string;
+  is_dir: boolean;
+  exists: boolean;
+  name: string;
+}
+
 export const repos = {
   list: () => tauriInvoke<RepoRecord[]>("list_repos"),
   add: (path: string) =>
     tauriInvoke<RepoRecord>("add_repo", { input: { path } }),
+  inspectPaths: (paths: string[]) =>
+    tauriInvoke<PathTypeInfo[]>("inspect_paths", { paths }),
   remove: (id: string) => tauriInvoke<void>("remove_repo", { id }),
   removeAll: () => tauriInvoke<void>("remove_all_repos"),
   init: (path: string) => tauriInvoke<void>("git_init", { repoPath: path }),
@@ -284,6 +294,7 @@ export const repos = {
 
 export interface RepoFsChangeEvent {
   repo_path: string;
+  paths?: string[];
 }
 
 export async function onRepoFsChange(
@@ -915,6 +926,10 @@ export const editor = {
     tauriInvoke<void>("rename_project_path", {
       input: { repo_path: repoPath, old_path: oldPath, new_path: newPath },
     }),
+  copyPaths: (repoPath: string, sources: string[], targetDir: string, isCut: boolean) =>
+    tauriInvoke<{ affected_paths: string[] }>("copy_project_paths", {
+      input: { repo_path: repoPath, sources, target_dir: targetDir, is_cut: isCut },
+    }),
 };
 
 // ----- SFTP -----
@@ -1169,6 +1184,42 @@ export const sftp = {
       repoPath,
       repoId: repoId ?? null,
     }),
+  copyRemote: (profileId: string, srcPath: string, destPath: string) =>
+    tauriInvoke<void>("sftp_copy_remote", {
+      profileId,
+      srcPath,
+      destPath,
+    }),
+  prepareTempDownload: (profileId: string, remotePath: string) =>
+    tauriInvoke<string>("sftp_prepare_temp_download", {
+      profileId,
+      remotePath,
+    }),
 };
+
+// ----- System Clipboard Files -----
+
+export const clipboard = {
+  setFiles: (paths: string[]) =>
+    tauriInvoke<void>("clipboard_set_files", { paths }),
+  getFiles: () =>
+    tauriInvoke<string[]>("clipboard_get_files"),
+  hasFiles: () =>
+    tauriInvoke<boolean>("clipboard_has_files"),
+};
+
+// ----- Native Drag-Out -----
+
+export async function dragOutFiles(filePaths: string[]) {
+  if (!filePaths || filePaths.length === 0) return;
+  // A small 32x32 transparent PNG icon for drag preview
+  const transparentIcon =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAMklEQVRYR+3QQREAAAgDMM5/Z4zg0g06uD11k9qKq6kAAAAAAAAAAAAAAPw1cAcAAB8B1gD7/hK4AAAAAElFTkSuQmCC";
+  await tauriStartDrag({
+    item: filePaths,
+    icon: transparentIcon,
+  });
+}
+
 
 

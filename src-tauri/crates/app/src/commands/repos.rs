@@ -8,7 +8,7 @@ use gitpilot_db as db;
 use gitpilot_git_core as gc;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
 use uuid::Uuid;
 
@@ -117,13 +117,49 @@ pub async fn list_repos(state: State<'_, AppState>) -> CommandResult<Vec<db::Rep
     Ok(db::repos::list(&state.db)?)
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PathTypeInfo {
+    pub path: String,
+    pub is_dir: bool,
+    pub exists: bool,
+    pub name: String,
+}
+
+#[tauri::command]
+pub async fn inspect_paths(paths: Vec<String>) -> CommandResult<Vec<PathTypeInfo>> {
+    let result = paths
+        .into_iter()
+        .map(|p| {
+            let path = std::path::Path::new(&p);
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            PathTypeInfo {
+                is_dir: path.is_dir(),
+                exists: path.exists(),
+                name,
+                path: p,
+            }
+        })
+        .collect();
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn add_repo(
     state: State<'_, AppState>,
     input: AddRepoInput,
 ) -> CommandResult<db::RepoRecord> {
+    let path = std::path::Path::new(&input.path);
+    if !path.is_dir() {
+        return Err(CommandError::Invalid(
+            "Only folders can be added as repositories".to_string(),
+        ));
+    }
     // Support both existing git repos and regular directories
-    let name = std::path::Path::new(&input.path)
+    let name = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("repo")
@@ -1306,6 +1342,138 @@ pub async fn rename_project_path(input: RenamePathInput) -> CommandResult<()> {
     }
     std::fs::rename(&old_full, &new_full)?;
     Ok(())
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dest_child = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_all(&entry.path(), &dest_child)?;
+        } else {
+            std::fs::copy(entry.path(), &dest_child)?;
+        }
+    }
+    Ok(())
+}
+
+fn get_non_conflicting_dest(dest: &Path) -> PathBuf {
+    if !dest.exists() {
+        return dest.to_path_buf();
+    }
+    let parent = dest.parent().unwrap_or_else(|| Path::new(""));
+    let stem = dest.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let ext = dest.extension().and_then(|s| s.to_str());
+    let is_dir = dest.is_dir();
+
+    let mut counter = 1;
+    loop {
+        let new_name = match ext {
+            Some(e) if !is_dir && !e.is_empty() => format!("{} ({}).{}", stem, counter, e),
+            _ => format!("{} ({})", stem, counter),
+        };
+        let candidate = parent.join(new_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CopyPathsInput {
+    pub repo_path: String,
+    pub sources: Vec<String>,
+    pub target_dir: String,
+    pub is_cut: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CopyPathsResult {
+    pub affected_paths: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPathsResult> {
+    let repo_base = PathBuf::from(&input.repo_path);
+    let clean_target = input.target_dir.trim().replace('\\', "/");
+    let clean_target = clean_target.trim_start_matches('/');
+    let target_dir_path = if clean_target.is_empty() {
+        repo_base.clone()
+    } else {
+        repo_base.join(clean_target)
+    };
+
+    std::fs::create_dir_all(&target_dir_path)?;
+
+    let mut affected_paths = Vec::new();
+
+    for src_raw in input.sources {
+        let src_raw = src_raw.trim();
+        if src_raw.is_empty() {
+            continue;
+        }
+
+        let src_path = if Path::new(src_raw).is_absolute() {
+            PathBuf::from(src_raw)
+        } else {
+            let clean_src = src_raw.replace('\\', "/");
+            let clean_src = clean_src.trim_start_matches('/');
+            repo_base.join(clean_src)
+        };
+
+        if !src_path.exists() {
+            continue;
+        }
+
+        let file_name = match src_path.file_name() {
+            Some(n) => n,
+            None => continue,
+        };
+
+        let is_dir = src_path.is_dir();
+        let direct_dest = target_dir_path.join(file_name);
+
+        if input.is_cut {
+            if src_path == direct_dest {
+                continue;
+            }
+            let final_dest = if direct_dest.exists() {
+                get_non_conflicting_dest(&direct_dest)
+            } else {
+                direct_dest
+            };
+
+            if std::fs::rename(&src_path, &final_dest).is_err() {
+                if is_dir {
+                    copy_dir_all(&src_path, &final_dest)?;
+                    let _ = std::fs::remove_dir_all(&src_path);
+                } else {
+                    std::fs::copy(&src_path, &final_dest)?;
+                    let _ = std::fs::remove_file(&src_path);
+                }
+            }
+
+            if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
+                affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        } else {
+            let final_dest = get_non_conflicting_dest(&direct_dest);
+            if is_dir {
+                copy_dir_all(&src_path, &final_dest)?;
+            } else {
+                std::fs::copy(&src_path, &final_dest)?;
+            }
+
+            if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
+                affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+
+    Ok(CopyPathsResult { affected_paths })
 }
 
 #[tauri::command]

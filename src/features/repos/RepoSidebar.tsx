@@ -133,7 +133,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   }
 
   return (
-    <aside className="flex h-full w-full flex-col bg-card/40">
+    <aside data-drop-zone="sidebar" className="flex h-full w-full flex-col bg-card/40">
       <header className="flex items-center justify-between border-b px-4 py-3 shrink-0">
         <div className="flex items-center gap-1.5">
           <h2 className="text-sm font-semibold">{t("nav.repos")}</h2>

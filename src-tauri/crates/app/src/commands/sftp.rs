@@ -669,6 +669,67 @@ pub async fn sftp_rename_remote(
 }
 
 #[tauri::command]
+pub async fn sftp_copy_remote(
+    state: State<'_, AppState>,
+    profile_id: String,
+    src_path: String,
+    dest_path: String,
+) -> CommandResult<()> {
+    let profile = resolve_profile(&state, &profile_id)?;
+
+    tokio::task::spawn_blocking(move || {
+        let conn = sftp::SftpConnection::connect(&profile)?;
+        let src = Path::new(&src_path);
+        let dest = Path::new(&dest_path);
+
+        if let Ok(mut ch) = conn.session.channel_session() {
+            let cmd = format!("cp -r \"{}\" \"{}\"", src_path, dest_path);
+            if ch.exec(&cmd).is_ok() {
+                let _ = ch.wait_close();
+                if ch.exit_status().unwrap_or(-1) == 0 {
+                    return Ok(());
+                }
+            }
+        }
+
+        let mut src_file = conn.sftp.open(src).map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut dest_file = conn.sftp.create(dest).map_err(|e| CommandError::Io(e.to_string()))?;
+        std::io::copy(&mut src_file, &mut dest_file).map_err(|e| CommandError::Io(e.to_string()))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn sftp_prepare_temp_download(
+    state: State<'_, AppState>,
+    profile_id: String,
+    remote_path: String,
+) -> CommandResult<String> {
+    let profile = resolve_profile(&state, &profile_id)?;
+    let temp_dir = std::env::temp_dir().join("gitpilot").join("sftp_cache");
+    std::fs::create_dir_all(&temp_dir)?;
+
+    let file_name = Path::new(&remote_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+
+    let dest = temp_dir.join(file_name);
+
+    tokio::task::spawn_blocking(move || {
+        let conn = sftp::SftpConnection::connect(&profile)?;
+        let mut src_file = conn.sftp.open(Path::new(&remote_path)).map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut dest_file = std::fs::File::create(&dest)?;
+        std::io::copy(&mut src_file, &mut dest_file)?;
+        Ok(dest.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
 pub async fn sftp_create_remote_file(
     state: State<'_, AppState>,
     profile_id: String,

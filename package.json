@@ -27,6 +27,7 @@
     "release": "bumpp package.json src-tauri/crates/app/tauri.conf.json src-tauri/Cargo.toml"
   },
   "dependencies": {
+    "@crabnebula/tauri-plugin-drag": "^2.1.0",
     "@monaco-editor/react": "^4.7.0",
     "@prettier/plugin-php": "^0.25.0",
     "@tanstack/react-query": "^5.69.0",

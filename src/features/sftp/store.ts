@@ -5,6 +5,7 @@ import { notify } from "@/lib/toast";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSettingsStore } from "@/app/settings";
+import i18n from "@/lib/i18n";
 
 export interface SftpProgressInfo {
   file: string;
@@ -119,6 +120,7 @@ interface SftpState {
 }
 
 let progressUnlisten: UnlistenFn | null = null;
+let progressDismissTimeout: ReturnType<typeof setTimeout> | null = null;
 
 function closeDiffTabsForPaths(paths: string[]) {
   try {
@@ -233,6 +235,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
           : total > 0
           ? Math.round((current / total) * 100)
           : 0;
+
+      if (progressDismissTimeout) {
+        clearTimeout(progressDismissTimeout);
+        progressDismissTimeout = null;
+      }
+
       set({
         isTransferring: true,
         activeTransfer: {
@@ -244,6 +252,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
           direction,
         },
       });
+
+      // Automatically dismiss the transfer progress overlay when completed
+      if (percent >= 100 && (total <= 0 || current >= total)) {
+        progressDismissTimeout = setTimeout(() => {
+          set({ isTransferring: false, activeTransfer: null });
+          progressDismissTimeout = null;
+        }, 600);
+      }
     }).then((unlisten) => {
       progressUnlisten = unlisten;
     }).catch(() => {});
@@ -1228,7 +1244,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       try {
         await ipc.sftp.cancelTransfer();
         set({ isTransferring: false, activeTransfer: null });
-        notify.info("Đã hủy quá trình truyền tải tệp.");
+        notify.info(i18n.t("sftp.transferCancelled", "File transfer cancelled."));
       } catch (err: unknown) {
         console.error("Failed to cancel transfer", err);
       }

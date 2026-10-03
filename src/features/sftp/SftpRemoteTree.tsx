@@ -19,6 +19,8 @@ import {
   FolderMinus,
   FileCode2,
   Copy,
+  Scissors,
+  ClipboardPaste,
   Pencil,
   MoreVertical,
   Loader2,
@@ -33,6 +35,8 @@ import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import type { SftpRemoteItem } from "@/lib/ipc";
+import { useFileClipboardStore } from "@/lib/fileClipboard";
+import { useDropRoutingStore } from "@/lib/dropRouting";
 
 interface SftpRemoteTreeProps {
   localBase: string;
@@ -50,7 +54,8 @@ interface FlatRemoteRow {
 interface ContextMenuState {
   x: number;
   y: number;
-  item: SftpRemoteItem;
+  item?: SftpRemoteItem;
+  isBackground?: boolean;
 }
 
 const ROW_HEIGHT = 26; // 26px fixed row height for DOM virtualization
@@ -124,7 +129,16 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   // local Explorer's behaviour so both panes feel identical.
   const [isSearching, setIsSearching] = useState(false);
   const [selectedRemotePaths, setSelectedRemotePaths] = useState<Set<string>>(new Set());
+  const [dropTargetRemoteFolder, setDropTargetRemoteFolder] = useState<string | null>(null);
+  const activeDropTarget = useDropRoutingStore((s) => s.activeTarget);
+  const routedDropFolder =
+    activeDropTarget?.type === "sftp" && activeDropTarget.profileId === activeProfileId
+      ? activeDropTarget.remotePath
+      : null;
+  const effectiveDropFolder = dropTargetRemoteFolder ?? routedDropFolder;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  const isItemCut = useFileClipboardStore((s) => s.isItemCut);
 
   // Inline creation state (file or folder)
   const [creatingType, setCreatingType] = useState<"file" | "folder" | null>(null);
@@ -143,7 +157,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   // Virtual scrolling state
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
+  const treeRootRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isSftpTreeFocusedRef = useRef(true);
   const inFlightDirsRef = useRef<Set<string>>(new Set());
 
   // Measure viewport height dynamically
@@ -330,6 +346,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
   // Open remote file in Editor
   const handleOpenFile = async (item: SftpRemoteItem) => {
+    isSftpTreeFocusedRef.current = true;
+    scrollContainerRef.current?.focus();
+
     if (item.is_dir) {
       handleToggleFolder(item.path);
       return;
@@ -548,6 +567,417 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     navigator.clipboard.writeText(path);
     notify.success(t("common.copied", "Copied: {{text}}", { text: path }));
   };
+
+  // Copy / Cut handler
+  const handleCopy = useCallback(
+    async (isCut = false, specificPaths?: string[]) => {
+      if (!activeProfileId) return;
+      const paths =
+        specificPaths && specificPaths.length > 0
+          ? specificPaths
+          : selectedRemotePaths.size > 0
+            ? Array.from(selectedRemotePaths)
+            : [];
+      if (paths.length === 0) return;
+
+      await useFileClipboardStore.getState().copyRemote(activeProfileId, paths, isCut);
+      if (isCut) {
+        notify.info(t("editor.cutCount", "Cut {{count}} item(s)", { count: paths.length }));
+      } else {
+        notify.success(t("editor.copiedCount", "Copied {{count}} item(s)", { count: paths.length }));
+      }
+
+      // If single file, also prepare temp download for pasting into external Windows Explorer / Desktop
+      if (paths.length === 1) {
+        void ipc.sftp
+          .prepareTempDownload(activeProfileId, paths[0])
+          .then((tempPath) => {
+            void ipc.clipboard.setFiles([tempPath]);
+          })
+          .catch(() => {});
+      }
+    },
+    [activeProfileId, selectedRemotePaths, t],
+  );
+
+  // Paste handler
+  const handlePaste = useCallback(
+    async (targetRemoteDirParam?: string) => {
+      if (!activeProfileId) return;
+      let targetRemoteDir = targetRemoteDirParam ?? rootRemotePath;
+      if (targetRemoteDirParam === undefined) {
+        if (selectedRemotePaths.size === 1) {
+          const selected = Array.from(selectedRemotePaths)[0];
+          const isDir = Boolean(dirMap[selected] !== undefined);
+          if (isDir) {
+            targetRemoteDir = selected;
+          } else if (selected.includes("/")) {
+            targetRemoteDir = selected.substring(0, selected.lastIndexOf("/"));
+          }
+        }
+      }
+      const cleanTarget = targetRemoteDir.replace(/\/+$/, "");
+
+      const clip = useFileClipboardStore.getState().clipboardItem;
+
+      // 1. In-app SFTP items (same or different profile)
+      if (clip && clip.sourceType === "sftp" && clip.profileId === activeProfileId) {
+        try {
+          for (const srcPath of clip.paths) {
+            const fileName = srcPath.split("/").filter(Boolean).pop() || "item";
+            const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+            if (srcPath === destPath) continue;
+
+            if (clip.isCut) {
+              await ipc.sftp.renameRemote(activeProfileId, srcPath, destPath);
+            } else {
+              await ipc.sftp.copyRemote(activeProfileId, srcPath, destPath);
+            }
+          }
+
+          if (clip.isCut) {
+            useFileClipboardStore.getState().clear();
+            for (const p of clip.paths) {
+              const pParent = p.substring(0, p.lastIndexOf("/"));
+              if (pParent && pParent !== targetRemoteDir) {
+                void loadRemoteDirectory(pParent);
+              }
+            }
+          }
+
+          notify.success(
+            clip.isCut
+              ? t("editor.movedItems", "Moved {{count}} item(s)", { count: clip.paths.length })
+              : t("editor.pastedCount", "Pasted {{count}} item(s)", { count: clip.paths.length }),
+          );
+          await loadRemoteDirectory(targetRemoteDir);
+          return;
+        } catch (err) {
+          notify.error(notify.humanize(notify.fromError(err)));
+          return;
+        }
+      }
+
+      // 2. In-app Local items copied from ExplorerPane
+      if (clip && clip.sourceType === "local" && clip.repoPath) {
+        try {
+          notify.info(t("sftp.uploading", "Uploading to SFTP..."));
+          const cleanRepo = clip.repoPath.replace(/\\/g, "/").replace(/\/$/, "");
+          for (const relPath of clip.paths) {
+            const fileName = relPath.split("/").filter(Boolean).pop() || "file";
+            const localFullPath = `${cleanRepo}/${relPath.replace(/\\/g, "/").replace(/^\//, "")}`;
+            const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+            await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
+          }
+          notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: clip.paths.length }));
+          await loadRemoteDirectory(targetRemoteDir);
+          return;
+        } catch (err) {
+          notify.error(notify.humanize(notify.fromError(err)));
+          return;
+        } finally {
+          setTimeout(() => {
+            useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+          }, 500);
+        }
+      }
+
+      // 3. OS system clipboard files (copied from Windows Explorer / Desktop)
+      try {
+        const osFiles = await ipc.clipboard.getFiles();
+        if (osFiles && osFiles.length > 0) {
+          try {
+            notify.info(t("sftp.uploading", "Uploading to SFTP..."));
+            for (const localPath of osFiles) {
+              const fileName = localPath.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "file";
+              const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+              await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
+            }
+            notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: osFiles.length }));
+            await loadRemoteDirectory(targetRemoteDir);
+            return;
+          } finally {
+            setTimeout(() => {
+              useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+            }, 500);
+          }
+        }
+      } catch (err) {
+        console.warn("Failed to paste OS clipboard files into SFTP:", err);
+      }
+    },
+    [activeProfileId, rootRemotePath, selectedRemotePaths, dirMap, loadRemoteDirectory, t],
+  );
+
+  // Register native file drop handler for Tauri drag-drop events
+  useEffect(() => {
+    const handler = async (profileId: string, remotePath: string, droppedPaths: string[]) => {
+      if (profileId !== activeProfileId || droppedPaths.length === 0) return;
+      try {
+        notify.info(t("sftp.uploading", "Uploading to SFTP..."));
+        const cleanTarget = remotePath.replace(/\/+$/, "");
+        for (const localPath of droppedPaths) {
+          const fileName = localPath.replace(/\\/g, "/").split("/").filter(Boolean).pop() || "file";
+          const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+          await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
+        }
+        notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: droppedPaths.length }));
+        if (remotePath) {
+          setRemoteExpanded(activeProfileId, remotePath, true);
+        }
+        await loadRemoteDirectory(remotePath);
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      } finally {
+        setTimeout(() => {
+          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+        }, 500);
+      }
+    };
+
+    useDropRoutingStore.getState().setSftpDropHandler(handler);
+    return () => {
+      useDropRoutingStore.getState().setSftpDropHandler(null);
+    };
+  }, [activeProfileId, loadRemoteDirectory, t]);
+
+  // Drag and drop handlers
+  const handleDragStart = (e: React.DragEvent, item: SftpRemoteItem) => {
+    const paths = selectedRemotePaths.has(item.path)
+      ? Array.from(selectedRemotePaths)
+      : [item.path];
+
+    e.dataTransfer.setData("application/x-gitpilot-type", "sftp");
+    e.dataTransfer.setData("application/x-gitpilot-profile", activeProfileId ?? "");
+    e.dataTransfer.setData("application/x-gitpilot-paths", JSON.stringify(paths));
+    e.dataTransfer.effectAllowed = "copyMove";
+
+    useDropRoutingStore.getState().setActiveDrag({
+      sourceType: "sftp",
+      profileId: activeProfileId ?? undefined,
+      paths,
+    });
+
+    // Native drag-out: prepare temp download for external drop
+    if (activeProfileId && !item.is_dir) {
+      void ipc.sftp
+        .prepareTempDownload(activeProfileId, item.path)
+        .then((tempPath) => {
+          void ipc.dragOutFiles([tempPath]).catch(() => {});
+        })
+        .catch(() => {});
+    }
+  };
+
+  const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastHoverPathRef = useRef<string | null>(null);
+
+  const handleDragEnd = () => {
+    if (hoverExpandTimerRef.current) {
+      clearTimeout(hoverExpandTimerRef.current);
+      hoverExpandTimerRef.current = null;
+    }
+    lastHoverPathRef.current = null;
+    useDropRoutingStore.getState().setActiveDrag(null);
+    useDropRoutingStore.getState().setActiveTarget(null);
+    setDropTargetRemoteFolder(null);
+  };
+
+  const handleDragOverNode = (e: React.DragEvent, item: SftpRemoteItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const folder = item.is_dir
+      ? item.path
+      : item.path.includes("/")
+        ? item.path.substring(0, item.path.lastIndexOf("/"))
+        : rootRemotePath;
+
+    setDropTargetRemoteFolder(folder);
+    if (activeProfileId) {
+      useDropRoutingStore.getState().setActiveTarget({
+        type: "sftp",
+        profileId: activeProfileId,
+        remotePath: folder,
+      });
+    }
+
+    // Auto-expand remote folder on hover (Spring loading)
+    if (item.is_dir && !expandedFolders[item.path]) {
+      if (lastHoverPathRef.current !== item.path) {
+        if (hoverExpandTimerRef.current) clearTimeout(hoverExpandTimerRef.current);
+        lastHoverPathRef.current = item.path;
+        hoverExpandTimerRef.current = setTimeout(() => {
+          handleToggleFolder(item.path);
+        }, 650);
+      }
+    } else {
+      if (hoverExpandTimerRef.current) {
+        clearTimeout(hoverExpandTimerRef.current);
+        hoverExpandTimerRef.current = null;
+      }
+      lastHoverPathRef.current = null;
+    }
+  };
+
+  const handleDragOverContainer = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (
+      e.target === scrollContainerRef.current ||
+      (e.target as HTMLElement)?.getAttribute("data-drop-zone") === "sftp"
+    ) {
+      if (dropTargetRemoteFolder !== rootRemotePath) {
+        setDropTargetRemoteFolder(rootRemotePath);
+        if (activeProfileId) {
+          useDropRoutingStore.getState().setActiveTarget({
+            type: "sftp",
+            profileId: activeProfileId,
+            remotePath: rootRemotePath,
+          });
+        }
+      }
+    }
+  };
+
+  const handleDragLeaveContainer = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      if (hoverExpandTimerRef.current) {
+        clearTimeout(hoverExpandTimerRef.current);
+        hoverExpandTimerRef.current = null;
+      }
+      lastHoverPathRef.current = null;
+      setDropTargetRemoteFolder(null);
+    }
+  };
+
+  const handleDropOnFolder = async (targetRemoteDir: string, e?: React.DragEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    setDropTargetRemoteFolder(null);
+
+    const activeDrag = useDropRoutingStore.getState().activeDrag;
+    if (!activeDrag) {
+      // This is an external drop (from OS / Windows Explorer).
+      // Keep activeTarget alive so tauri://drag-drop receives it!
+      return;
+    }
+    useDropRoutingStore.getState().setActiveTarget(null);
+    if (!activeProfileId) return;
+
+    const cleanTarget = targetRemoteDir.replace(/\/+$/, "");
+
+    if (activeDrag.sourceType === "sftp" && activeDrag.profileId === activeProfileId) {
+      try {
+        for (const srcPath of activeDrag.paths) {
+          const fileName = srcPath.split("/").filter(Boolean).pop() || "item";
+          const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+          if (srcPath === destPath) continue;
+          await ipc.sftp.renameRemote(activeProfileId, srcPath, destPath);
+        }
+        notify.success(t("editor.movedItems", "Moved {{count}} item(s)", { count: activeDrag.paths.length }));
+        await loadRemoteDirectory(targetRemoteDir);
+        for (const p of activeDrag.paths) {
+          const pParent = p.substring(0, p.lastIndexOf("/"));
+          if (pParent && pParent !== targetRemoteDir) {
+            void loadRemoteDirectory(pParent);
+          }
+        }
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
+    } else if (activeDrag.sourceType === "local" && activeDrag.repoPath) {
+      try {
+        notify.info(t("sftp.uploading", "Uploading to SFTP..."));
+        const cleanRepo = activeDrag.repoPath.replace(/\\/g, "/").replace(/\/$/, "");
+        for (const relPath of activeDrag.paths) {
+          const fileName = relPath.split("/").filter(Boolean).pop() || "file";
+          const localFullPath = `${cleanRepo}/${relPath.replace(/\\/g, "/").replace(/^\//, "")}`;
+          const destPath = cleanTarget ? `${cleanTarget}/${fileName}` : `/${fileName}`;
+          await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
+        }
+        notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: activeDrag.paths.length }));
+        await loadRemoteDirectory(targetRemoteDir);
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      } finally {
+        setTimeout(() => {
+          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+        }, 500);
+      }
+    }
+
+    useDropRoutingStore.getState().setActiveDrag(null);
+  };
+
+  // Global keyboard shortcuts for SFTP Remote Tree (Ctrl+C, Ctrl+X, Ctrl+V)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const isCtrl = e.ctrlKey || e.metaKey;
+      if (!isCtrl) return;
+
+      const key = e.key.toLowerCase();
+      if (key !== "c" && key !== "x" && key !== "v") return;
+
+      const target = (e.target as Element | null) || document.activeElement;
+      const activeEl = document.activeElement;
+
+      // 1. Never intercept if user is typing or focusing inside Monaco Editor, Diff Viewer, Inputs, or Dialogs
+      const isEditorOrInput = (el: Element | null): boolean => {
+        if (!el) return false;
+        return !!(
+          el.closest("[data-editor-pane]") ||
+          el.closest(".monaco-editor") ||
+          el.closest(".monaco-diff-editor") ||
+          el.closest(".xterm") ||
+          el.closest("[role='dialog']") ||
+          el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLSelectElement ||
+          (el as HTMLElement).isContentEditable
+        );
+      };
+
+      if (isEditorOrInput(target) || isEditorOrInput(activeEl)) {
+        return;
+      }
+
+      // 2. If user has text selected in the document, allow normal text copy
+      if (key === "c") {
+        const selection = window.getSelection();
+        if (selection && selection.toString().length > 0) {
+          return;
+        }
+      }
+
+      // 3. Only handle if the event or focus is within this SFTP remote tree pane
+      const isInsidePane =
+        isSftpTreeFocusedRef.current ||
+        treeRootRef.current?.contains(target) ||
+        treeRootRef.current?.contains(activeEl) ||
+        scrollContainerRef.current?.contains(target) ||
+        scrollContainerRef.current?.contains(activeEl);
+      if (!isInsidePane) return;
+
+      if (key === "c") {
+        if (selectedRemotePaths.size > 0) {
+          e.preventDefault();
+          void handleCopy(false);
+        }
+      } else if (key === "x") {
+        if (selectedRemotePaths.size > 0) {
+          e.preventDefault();
+          void handleCopy(true);
+        }
+      } else if (key === "v") {
+        e.preventDefault();
+        void handlePaste();
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [handleCopy, handlePaste, selectedRemotePaths]);
 
   // Batch selections
   const toggleSelectPath = (path: string) => {
@@ -778,7 +1208,23 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs bg-background select-none">
+    <div
+      ref={treeRootRef}
+      tabIndex={-1}
+      data-pane="sftp-remote-tree"
+      onClickCapture={() => {
+        isSftpTreeFocusedRef.current = true;
+      }}
+      onFocusCapture={() => {
+        isSftpTreeFocusedRef.current = true;
+      }}
+      onBlur={(e) => {
+        if (!treeRootRef.current?.contains(e.relatedTarget as Node)) {
+          isSftpTreeFocusedRef.current = false;
+        }
+      }}
+      className="flex-1 flex flex-col min-h-0 overflow-hidden text-xs bg-background select-none outline-none"
+    >
       {/* Remote Explorer Header Toolbar */}
       <div className="flex items-center justify-between gap-1.5 p-2 border-b border-border/80 bg-muted/20 shrink-0">
         <div className="flex items-center gap-1 flex-1 min-w-0 font-mono text-xs text-muted-foreground truncate">
@@ -1015,13 +1461,27 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       {/* Virtualized Remote Tree Container */}
       <div
         ref={scrollContainerRef}
+        tabIndex={-1}
+        data-drop-zone="sftp"
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onDragOver={handleDragOverContainer}
+        onDragLeave={handleDragLeaveContainer}
+        onDrop={(e) => void handleDropOnFolder(rootRemotePath, e)}
+        onContextMenu={(e) => {
+          if (e.target === scrollContainerRef.current) {
+            e.preventDefault();
+            setContextMenu({ x: e.clientX, y: e.clientY, isBackground: true });
+          }
+        }}
         onClick={(e) => {
           if (e.target === scrollContainerRef.current) {
             setSelectedRemotePaths(new Set());
           }
         }}
-        className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin relative bg-background"
+        className={cn(
+          "flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin relative bg-background transition-colors outline-none",
+          effectiveDropFolder === rootRemotePath && "bg-primary/5 ring-1 ring-inset ring-primary/40",
+        )}
       >
         {flatVisibleRows.length === 0 ? (
           debouncedSearchQuery.trim() ? (
@@ -1158,10 +1618,34 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                 const isActive = activeTabPath
                   ? item.path.replace(/\\/g, "/") === activeTabPath.replace(/\\/g, "/")
                   : false;
+                const isItemCutState = isItemCut("sftp", item.path, activeProfileId);
+                const itemTargetFolder = item.is_dir
+                  ? item.path
+                  : item.path.includes("/")
+                    ? item.path.substring(0, item.path.lastIndexOf("/")) || rootRemotePath
+                    : rootRemotePath;
+                const isFolderTarget =
+                  effectiveDropFolder !== null &&
+                  item.is_dir &&
+                  effectiveDropFolder === item.path;
+                const isParentFolderTarget =
+                  effectiveDropFolder !== null &&
+                  !item.is_dir &&
+                  effectiveDropFolder === itemTargetFolder;
 
                 return (
                   <div
                     key={item.path}
+                    data-folder-path={itemTargetFolder}
+                    data-is-dir={item.is_dir ? "true" : "false"}
+                    data-item-path={item.path}
+                    draggable={renamingItem?.path !== item.path}
+                    onDragStart={(e) => handleDragStart(e, item)}
+                    onDragEnd={handleDragEnd}
+                    onDragOver={(e) => handleDragOverNode(e, item)}
+                    onDrop={(e) =>
+                      void handleDropOnFolder(itemTargetFolder, e)
+                    }
                     style={{
                       height: `${ROW_HEIGHT}px`,
                       paddingLeft: `${row.depth * 14 + 6}px`,
@@ -1181,7 +1665,10 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                       setContextMenu({ x: e.clientX, y: e.clientY, item });
                     }}
                     className={cn(
-                      "group flex items-center justify-between pr-2.5 transition-colors font-mono text-xs border-b border-border/15 box-border cursor-pointer",
+                      "group flex items-center justify-between pr-2.5 transition-colors font-mono text-xs border-b border-border/15 box-border cursor-pointer select-none rounded-xs",
+                      isFolderTarget && "bg-primary/10 ring-1 ring-inset ring-primary/60 text-primary font-medium",
+                      isParentFolderTarget && "bg-primary/5",
+                      isItemCutState && "opacity-40",
                       isSelected
                         ? "bg-primary/15 text-primary font-medium border-l-2 border-l-primary"
                         : isActive
@@ -1283,7 +1770,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                               : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <FileIcon name={item.name} isDir={item.is_dir} isOpen={isExpanded} />
+                          <FileIcon name={item.name} isDir={item.is_dir} isOpen={isExpanded || isFolderTarget} />
                           <span className="truncate" title={item.path}>
                             {item.name}
                           </span>
@@ -1297,6 +1784,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                       <span className="text-[10px] text-muted-foreground/60 w-14 text-right">
                         {item.is_dir ? "—" : formatBytes(item.size)}
                       </span>
+
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1316,19 +1804,90 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
             </div>
           </div>
         )}
+
+        {/* Real-time drop destination indicator banner */}
+        {effectiveDropFolder !== null && (
+          <div className="sticky bottom-1 mx-2 p-1.5 rounded-md border border-primary/40 bg-background/95 backdrop-blur-sm shadow-md text-xs flex items-center justify-between z-10 animate-in slide-in-from-bottom-2">
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <Folder className="size-3.5 text-primary shrink-0" />
+              <span className="text-[11px] text-muted-foreground truncate">
+                {t("editor.droppingTo", "Target:")}{" "}
+                <span className="font-mono font-semibold text-foreground truncate">
+                  {effectiveDropFolder}
+                </span>
+              </span>
+            </div>
+            <span className="text-[10px] text-primary font-medium px-1.5 py-0.5 rounded bg-primary/10 shrink-0">
+              {t("editor.remoteTarget", "SFTP")}
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Context Menu (Single or Multi-select) */}
+      {/* Context Menu (Single, Multi-select, or Background) */}
       {contextMenu && (
         <div
           style={{
-            top: Math.min(contextMenu.y, window.innerHeight - 260),
-            left: Math.min(contextMenu.x, window.innerWidth - 190),
+            top: Math.min(contextMenu.y, window.innerHeight - 300),
+            left: Math.min(contextMenu.x, window.innerWidth - 200),
           }}
-          className="fixed z-50 min-w-[175px] bg-popover text-popover-foreground border border-border shadow-lg rounded-md p-1 text-xs select-none animate-in fade-in zoom-in-95"
+          className="fixed z-50 min-w-[185px] bg-popover text-popover-foreground border border-border shadow-lg rounded-md p-1 text-xs select-none animate-in fade-in zoom-in-95"
           onClick={(e) => e.stopPropagation()}
         >
-          {selectedRemotePaths.size > 1 ? (
+          {contextMenu.isBackground ? (
+            <>
+              {/* Background context menu: New File, New Folder, Paste, Refresh */}
+              <button
+                onClick={() => {
+                  setCreatingType("file");
+                  setCreatingInDir(rootRemotePath);
+                  setCreatingName("");
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <FilePlus className="size-3.5 text-blue-500" />
+                <span>{t("editor.newFile", "New File...")}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setCreatingType("folder");
+                  setCreatingInDir(rootRemotePath);
+                  setCreatingName("");
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <FolderPlus className="size-3.5 text-amber-500" />
+                <span>{t("editor.newFolder", "New Folder...")}</span>
+              </button>
+              <div className="my-1 border-t border-border/40" />
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handlePaste(rootRemotePath);
+                }}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <ClipboardPaste className="size-3.5 text-muted-foreground" />
+                  <span>{t("common.paste", "Paste")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+V</span>
+              </button>
+              <div className="my-1 border-t border-border/40" />
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleRefreshAll();
+                }}
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <RefreshCw className="size-3.5 text-muted-foreground" />
+                <span>{t("common.refresh", "Refresh")}</span>
+              </button>
+            </>
+          ) : selectedRemotePaths.size > 1 ? (
             <>
               {/* Header for multi-selection */}
               <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-b border-border/40 mb-1">
@@ -1349,6 +1908,53 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                 <span>
                   {t("sftp.downloadSelected", "Download to Local")} ({selectedRemotePaths.size})
                 </span>
+              </button>
+
+              <div className="my-1 border-t border-border/40" />
+
+              {/* Copy */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(false);
+                }}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <Copy className="size-3.5 text-muted-foreground" />
+                  <span>{t("common.copy", "Copy")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+C</span>
+              </button>
+
+              {/* Cut */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(true);
+                }}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <Scissors className="size-3.5 text-muted-foreground" />
+                  <span>{t("common.cut", "Cut")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+X</span>
+              </button>
+
+              {/* Paste */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handlePaste();
+                }}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <ClipboardPaste className="size-3.5 text-muted-foreground" />
+                  <span>{t("common.paste", "Paste")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+V</span>
               </button>
 
               {/* Copy Multiple Paths */}
@@ -1407,151 +2013,199 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                 <span>{t("common.delete", "Delete")} ({selectedRemotePaths.size})</span>
               </button>
             </>
-          ) : (
-            <>
-              {/* New File / Folder inside this folder */}
-              {contextMenu.item.is_dir ? (
+          ) : contextMenu.item ? (
+            (() => {
+              const item = contextMenu.item;
+              return (
                 <>
+                  {/* New File / Folder inside this folder */}
+                  {item.is_dir ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          setCreatingType("file");
+                          setCreatingInDir(item.path);
+                          if (activeProfileId) {
+                            setRemoteExpanded(activeProfileId, item.path, true);
+                          }
+                          if (!dirMap[item.path]) {
+                            void loadRemoteDirectory(item.path);
+                          }
+                          setCreatingName("");
+                          setContextMenu(null);
+                        }}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                      >
+                        <FilePlus className="size-3.5 text-blue-500" />
+                        <span>{t("editor.newFile", "New File...")}</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          setCreatingType("folder");
+                          setCreatingInDir(item.path);
+                          if (activeProfileId) {
+                            setRemoteExpanded(activeProfileId, item.path, true);
+                          }
+                          if (!dirMap[item.path]) {
+                            void loadRemoteDirectory(item.path);
+                          }
+                          setCreatingName("");
+                          setContextMenu(null);
+                        }}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                      >
+                        <FolderPlus className="size-3.5 text-amber-500" />
+                        <span>{t("editor.newFolder", "New Folder...")}</span>
+                      </button>
+                      <div className="my-1 border-t border-border/40" />
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => {
+                          setContextMenu(null);
+                          void handleOpenFile(item);
+                        }}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                      >
+                        <FileCode2 className="size-3.5 text-primary" />
+                        <span>{t("sftp.openInEditor", "Open in Editor")}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {/* Download to Local (for both file and folder) */}
                   <button
                     onClick={() => {
-                      const item = contextMenu.item;
-                      setCreatingType("file");
-                      setCreatingInDir(item.path);
-                      if (activeProfileId) {
-                        setRemoteExpanded(activeProfileId, item.path, true);
-                      }
-                      if (!dirMap[item.path]) {
-                        void loadRemoteDirectory(item.path);
-                      }
-                      setCreatingName("");
                       setContextMenu(null);
+                      void handleDownloadItem(item);
                     }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
-                    <FilePlus className="size-3.5 text-blue-500" />
-                    <span>{t("editor.newFile", "New File...")}</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      const item = contextMenu.item;
-                      setCreatingType("folder");
-                      setCreatingInDir(item.path);
-                      if (activeProfileId) {
-                        setRemoteExpanded(activeProfileId, item.path, true);
-                      }
-                      if (!dirMap[item.path]) {
-                        void loadRemoteDirectory(item.path);
-                      }
-                      setCreatingName("");
-                      setContextMenu(null);
-                    }}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-                  >
-                    <FolderPlus className="size-3.5 text-amber-500" />
-                    <span>{t("editor.newFolder", "New Folder...")}</span>
+                    <Download className="size-3.5 text-amber-500" />
+                    <span>{t("sftp.download", "Download to Local")}</span>
                   </button>
                   <div className="my-1 border-t border-border/40" />
-                </>
-              ) : (
-                <>
+
+                  {/* Copy */}
                   <button
                     onClick={() => {
-                      const item = contextMenu.item;
                       setContextMenu(null);
-                      void handleOpenFile(item);
+                      void handleCopy(false, [item.path]);
+                    }}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Copy className="size-3.5 text-muted-foreground" />
+                      <span>{t("common.copy", "Copy")}</span>
+                    </div>
+                    <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+C</span>
+                  </button>
+
+                  {/* Cut */}
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      void handleCopy(true, [item.path]);
+                    }}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Scissors className="size-3.5 text-muted-foreground" />
+                      <span>{t("common.cut", "Cut")}</span>
+                    </div>
+                    <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+X</span>
+                  </button>
+
+                  {/* Paste */}
+                  <button
+                    onClick={() => {
+                      const destDir = item.is_dir
+                        ? item.path
+                        : item.path.includes("/")
+                          ? item.path.substring(0, item.path.lastIndexOf("/")) || rootRemotePath
+                          : rootRemotePath;
+                      setContextMenu(null);
+                      void handlePaste(destDir);
+                    }}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center gap-2">
+                      <ClipboardPaste className="size-3.5 text-muted-foreground" />
+                      <span>{t("common.paste", "Paste")}</span>
+                    </div>
+                    <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+V</span>
+                  </button>
+
+                  <div className="my-1 border-t border-border/40" />
+
+                  {/* Rename */}
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      startRenaming(item);
                     }}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
-                    <FileCode2 className="size-3.5 text-primary" />
-                    <span>{t("sftp.openInEditor", "Open in Editor")}</span>
+                    <Pencil className="size-3.5 text-muted-foreground" />
+                    <span>{t("common.rename", "Rename...")}</span>
+                  </button>
+
+                  {/* Copy Remote Path */}
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      handleCopyPath(item.path);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                  >
+                    <Copy className="size-3.5 text-muted-foreground" />
+                    <span>{t("sftp.copyPath", "Copy Remote Path")}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-border/40" />
+
+                  {/* Add to SFTP Ignore */}
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      void handleAddToSftpIgnore(item.path);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                  >
+                    <FolderMinus className="size-3.5 text-amber-500" />
+                    <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")}</span>
+                  </button>
+
+                  {/* Add to .gitignore */}
+                  {localBase && (
+                    <button
+                      onClick={() => {
+                        setContextMenu(null);
+                        void handleAddToGitignore(item.path);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                    >
+                      <FileX className="size-3.5 text-muted-foreground" />
+                      <span>{t("actions.addToGitignore", "Add to .gitignore")}</span>
+                    </button>
+                  )}
+
+                  {/* Delete */}
+                  <button
+                    onClick={() => {
+                      setContextMenu(null);
+                      void handleDeleteItem(item);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-destructive hover:bg-accent cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>{t("common.delete", "Delete")}</span>
                   </button>
                 </>
-              )}
-
-              {/* Download to Local (for both file and folder) */}
-              <button
-                onClick={() => {
-                  const item = contextMenu.item;
-                  setContextMenu(null);
-                  void handleDownloadItem(item);
-                }}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-              >
-                <Download className="size-3.5 text-amber-500" />
-                <span>{t("sftp.download", "Download to Local")}</span>
-              </button>
-              <div className="my-1 border-t border-border/40" />
-
-              {/* Rename */}
-              <button
-                onClick={() => {
-                  const item = contextMenu.item;
-                  setContextMenu(null);
-                  startRenaming(item);
-                }}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-              >
-                <Pencil className="size-3.5 text-muted-foreground" />
-                <span>{t("common.rename", "Rename...")}</span>
-              </button>
-
-              {/* Copy Remote Path */}
-              <button
-                onClick={() => {
-                  const path = contextMenu.item.path;
-                  setContextMenu(null);
-                  handleCopyPath(path);
-                }}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-              >
-                <Copy className="size-3.5 text-muted-foreground" />
-                <span>{t("sftp.copyPath", "Copy Remote Path")}</span>
-              </button>
-
-              <div className="my-1 border-t border-border/40" />
-
-              {/* Add to SFTP Ignore */}
-              <button
-                onClick={() => {
-                  const item = contextMenu.item;
-                  setContextMenu(null);
-                  void handleAddToSftpIgnore(item.path);
-                }}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-              >
-                <FolderMinus className="size-3.5 text-amber-500" />
-                <span>{t("sftp.addToIgnore", "Add to SFTP Ignore")}</span>
-              </button>
-
-              {/* Add to .gitignore */}
-              {localBase && (
-                <button
-                  onClick={() => {
-                    const item = contextMenu.item;
-                    setContextMenu(null);
-                    void handleAddToGitignore(item.path);
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
-                >
-                  <FileX className="size-3.5 text-muted-foreground" />
-                  <span>{t("actions.addToGitignore", "Add to .gitignore")}</span>
-                </button>
-              )}
-
-              {/* Delete */}
-              <button
-                onClick={() => {
-                  const item = contextMenu.item;
-                  setContextMenu(null);
-                  void handleDeleteItem(item);
-                }}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-destructive hover:bg-accent cursor-pointer transition-colors"
-              >
-                <Trash2 className="size-3.5" />
-                <span>{t("common.delete", "Delete")}</span>
-              </button>
-            </>
-          )}
+              );
+            })()
+          ) : null}
         </div>
       )}
     </div>

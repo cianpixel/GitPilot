@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  Folder,
   FilePlus,
   FolderPlus,
   RefreshCw,
@@ -16,6 +17,8 @@ import {
   Trash2,
   FolderOpen,
   Copy,
+  Scissors,
+  ClipboardPaste,
   GitCompare,
   Loader2,
   ArrowUpRight,
@@ -34,6 +37,8 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
+import { useFileClipboardStore } from "@/lib/fileClipboard";
+import { useDropRoutingStore } from "@/lib/dropRouting";
 
 interface TreeNode {
   name: string;
@@ -54,7 +59,8 @@ interface FlatRow {
 interface ContextMenuState {
   x: number;
   y: number;
-  node: TreeNode;
+  node?: TreeNode;
+  isBackground?: boolean;
 }
 
 interface Props {
@@ -90,6 +96,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   // Selection state for multi-select (Ctrl+Click / Ctrl+RightClick)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null);
+  const activeDropTarget = useDropRoutingStore((s) => s.activeTarget);
+  const routedDropFolder =
+    activeDropTarget?.type === "explorer" && activeDropTarget.repoPath === repoPath
+      ? activeDropTarget.folderPath
+      : null;
+  const effectiveDropFolder = dropTargetFolder ?? routedDropFolder;
+
+  const isItemCut = useFileClipboardStore((s) => s.isItemCut);
 
   const explorerShowCheckboxes = useSettingsStore((s) => s.explorerShowCheckboxes);
   const setExplorerShowCheckboxes = useSettingsStore((s) => s.setExplorerShowCheckboxes);
@@ -104,6 +119,8 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const isExplorerFocusedRef = useRef(true);
 
   // Virtual scrolling state
   const [scrollTop, setScrollTop] = useState(0);
@@ -227,6 +244,45 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       void loadDirectory(f);
     }
   }, [repoPath, refreshKey, loadDirectory]);
+
+  // Granular file system change listener: only reload folders that actually had file changes!
+  useEffect(() => {
+    if (!repoPath) return;
+
+    let unlisten: (() => void) | null = null;
+    ipc
+      .onRepoFsChange((event) => {
+        if (event.repo_path !== repoPath) return;
+
+        if (event.paths && event.paths.length > 0) {
+          const currentExpanded = useEditorStore.getState().expandedFolders;
+          const affectedFolders = new Set<string>();
+
+          for (const p of event.paths) {
+            // Skip internal git database changes
+            if (p.startsWith(".git/") || p === ".git") continue;
+
+            const lastSlash = p.lastIndexOf("/");
+            const folder = lastSlash >= 0 ? p.substring(0, lastSlash) : "";
+            affectedFolders.add(folder);
+          }
+
+          // Only reload affected folder if it is root or currently expanded
+          for (const f of affectedFolders) {
+            if (f === "" || currentExpanded[f]) {
+              void loadDirectory(f);
+            }
+          }
+        }
+      })
+      .then((u) => {
+        unlisten = u;
+      });
+
+    return () => {
+      unlisten?.();
+    };
+  }, [repoPath, loadDirectory]);
 
   const lastExpandedTabPathRef = useRef<string | null>(null);
 
@@ -364,6 +420,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   // Handle clicking a file -> read and open in Editor (or toggle selection with Ctrl/Meta)
   const handleFileClick = useCallback(
     async (node: TreeNode, e?: React.MouseEvent) => {
+      isExplorerFocusedRef.current = true;
+      scrollContainerRef.current?.focus();
+
       if (e?.ctrlKey || e?.metaKey) {
         setSelectedPaths((prev) => {
           const next = new Set(prev);
@@ -531,6 +590,382 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       notify.error(notify.humanize(notify.fromError(e)));
     }
   }
+
+  // Copy / Cut handler
+  const handleCopy = useCallback(
+    async (isCut = false, specificPaths?: string[]) => {
+      if (!repoPath) return;
+      const paths =
+        specificPaths && specificPaths.length > 0
+          ? specificPaths
+          : selectedPaths.size > 0
+            ? Array.from(selectedPaths)
+            : [];
+      if (paths.length === 0) return;
+
+      await useFileClipboardStore.getState().copyLocal(repoPath, paths, isCut);
+      if (isCut) {
+        notify.info(t("editor.cutCount", "Cut {{count}} item(s)", { count: paths.length }));
+      } else {
+        notify.success(t("editor.copiedCount", "Copied {{count}} item(s)", { count: paths.length }));
+      }
+    },
+    [repoPath, selectedPaths, t],
+  );
+
+  // Paste handler
+  const handlePaste = useCallback(
+    async (targetDirParam?: string) => {
+      if (!repoPath) return;
+      let targetDir = targetDirParam ?? "";
+      if (targetDirParam === undefined) {
+        if (selectedPaths.size === 1) {
+          const selected = Array.from(selectedPaths)[0];
+          const isDir = Boolean(dirMap[selected] !== undefined);
+          if (isDir) {
+            targetDir = selected;
+          } else if (selected.includes("/")) {
+            targetDir = selected.substring(0, selected.lastIndexOf("/"));
+          }
+        }
+      }
+
+      const clip = useFileClipboardStore.getState().clipboardItem;
+
+      // 1. In-app clipboard
+      if (clip) {
+        if (clip.sourceType === "local") {
+          try {
+            const res = await ipc.editor.copyPaths(repoPath, clip.paths, targetDir, clip.isCut);
+            notify.success(
+              t("editor.pastedCount", "Pasted {{count}} item(s)", { count: res.affected_paths.length }),
+            );
+            if (clip.isCut) {
+              useFileClipboardStore.getState().clear();
+              for (const p of clip.paths) {
+                const parent = p.includes("/") ? p.substring(0, p.lastIndexOf("/")) : "";
+                if (parent !== targetDir) {
+                  void loadDirectory(parent);
+                }
+              }
+            }
+            await loadDirectory(targetDir);
+            onRefresh?.();
+            return;
+          } catch (err) {
+            notify.error(notify.humanize(notify.fromError(err)));
+            return;
+          }
+        } else if (clip.sourceType === "sftp" && clip.profileId) {
+          try {
+            notify.info(t("sftp.downloading", "Downloading from SFTP..."));
+            for (const remPath of clip.paths) {
+              const fileName = remPath.split("/").filter(Boolean).pop() || "file";
+              const dest = targetDir ? `${repoPath}/${targetDir}/${fileName}` : `${repoPath}/${fileName}`;
+              await ipc.sftp.downloadFile(clip.profileId, remPath, dest);
+              if (clip.isCut) {
+                await ipc.sftp.deleteRemote(clip.profileId, remPath, false);
+              }
+            }
+            if (clip.isCut) {
+              useFileClipboardStore.getState().clear();
+            }
+            notify.success(
+              t("editor.downloadedItems", "Downloaded {{count}} item(s) from SFTP", { count: clip.paths.length }),
+            );
+            await loadDirectory(targetDir);
+            onRefresh?.();
+            return;
+          } catch (err) {
+            notify.error(notify.humanize(notify.fromError(err)));
+            return;
+          } finally {
+            setTimeout(() => {
+              useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+            }, 500);
+          }
+        }
+      }
+
+      // 2. OS system clipboard (e.g. copied from Windows Explorer outside app)
+      try {
+        const osFiles = await ipc.clipboard.getFiles();
+        if (osFiles && osFiles.length > 0) {
+          const res = await ipc.editor.copyPaths(repoPath, osFiles, targetDir, false);
+          notify.success(
+            t("editor.pastedFromOS", "Pasted {{count}} item(s) from clipboard", { count: res.affected_paths.length }),
+          );
+          await loadDirectory(targetDir);
+          onRefresh?.();
+          return;
+        }
+      } catch (err) {
+        console.warn("Failed to paste OS clipboard files:", err);
+      }
+    },
+    [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, t],
+  );
+
+  const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastHoverNodePathRef = useRef<string | null>(null);
+
+  // Register native file drop handler for Tauri drag-drop events
+  useEffect(() => {
+    const handler = async (targetRepo: string, targetFolder: string, droppedPaths: string[]) => {
+      if (targetRepo !== repoPath || droppedPaths.length === 0) return;
+      try {
+        const res = await ipc.editor.copyPaths(repoPath, droppedPaths, targetFolder, false);
+        const folderLabel = targetFolder ? `/${targetFolder}` : "/ (Root)";
+        notify.success(
+          t("editor.dropCopiedSuccess", "Added {{count}} item(s) to {{folder}}", {
+            count: res.affected_paths.length,
+            folder: folderLabel,
+          }),
+        );
+        if (targetFolder) {
+          setFolderExpanded(targetFolder, true);
+        }
+        await loadDirectory(targetFolder);
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
+    };
+
+    useDropRoutingStore.getState().setExplorerDropHandler(handler);
+    return () => {
+      useDropRoutingStore.getState().setExplorerDropHandler(null);
+    };
+  }, [repoPath, loadDirectory, t]);
+
+  // Drag and drop handlers
+  const handleDragStart = (e: React.DragEvent, node: TreeNode) => {
+    const paths = selectedPaths.has(node.path) ? Array.from(selectedPaths) : [node.path];
+
+    // DataTransfer for HTML5 in-app drag
+    e.dataTransfer.setData("application/x-gitpilot-type", "local");
+    e.dataTransfer.setData("application/x-gitpilot-repo", repoPath);
+    e.dataTransfer.setData("application/x-gitpilot-paths", JSON.stringify(paths));
+    e.dataTransfer.effectAllowed = "copyMove";
+
+    useDropRoutingStore.getState().setActiveDrag({
+      sourceType: "local",
+      repoPath,
+      paths,
+    });
+
+    // Native drag-out for Windows Explorer / Desktop
+    const cleanRepo = repoPath.replace(/\\/g, "/").replace(/\/$/, "");
+    const absPaths = paths.map((p) => {
+      const cleanP = p.replace(/\\/g, "/").replace(/^\//, "");
+      return `${cleanRepo}/${cleanP}`;
+    });
+    setTimeout(() => {
+      void ipc.dragOutFiles(absPaths).catch(() => {});
+    }, 0);
+  };
+
+  const handleDragEnd = () => {
+    if (hoverExpandTimerRef.current) {
+      clearTimeout(hoverExpandTimerRef.current);
+      hoverExpandTimerRef.current = null;
+    }
+    lastHoverNodePathRef.current = null;
+    useDropRoutingStore.getState().setActiveDrag(null);
+    useDropRoutingStore.getState().setActiveTarget(null);
+    setDropTargetFolder(null);
+  };
+
+  const handleDragOverNode = (e: React.DragEvent, node: TreeNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const folder = node.isDir
+      ? node.path
+      : node.path.includes("/")
+        ? node.path.substring(0, node.path.lastIndexOf("/"))
+        : "";
+
+    setDropTargetFolder(folder);
+    useDropRoutingStore.getState().setActiveTarget({
+      type: "explorer",
+      repoPath,
+      folderPath: folder,
+    });
+
+    // Auto-expand directory on hover (Spring loading)
+    if (node.isDir && !expandedFolders[node.path]) {
+      if (lastHoverNodePathRef.current !== node.path) {
+        if (hoverExpandTimerRef.current) clearTimeout(hoverExpandTimerRef.current);
+        lastHoverNodePathRef.current = node.path;
+        hoverExpandTimerRef.current = setTimeout(() => {
+          handleToggleFolder(node.path);
+        }, 650);
+      }
+    } else {
+      if (hoverExpandTimerRef.current) {
+        clearTimeout(hoverExpandTimerRef.current);
+        hoverExpandTimerRef.current = null;
+      }
+      lastHoverNodePathRef.current = null;
+    }
+  };
+
+  const handleDragOverContainer = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (
+      e.target === scrollContainerRef.current ||
+      (e.target as HTMLElement)?.getAttribute("data-drop-zone") === "explorer"
+    ) {
+      if (dropTargetFolder !== "") {
+        setDropTargetFolder("");
+        useDropRoutingStore.getState().setActiveTarget({
+          type: "explorer",
+          repoPath,
+          folderPath: "",
+        });
+      }
+    }
+  };
+
+  const handleDragLeaveContainer = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      if (hoverExpandTimerRef.current) {
+        clearTimeout(hoverExpandTimerRef.current);
+        hoverExpandTimerRef.current = null;
+      }
+      lastHoverNodePathRef.current = null;
+      setDropTargetFolder(null);
+    }
+  };
+
+  const handleDropOnFolder = async (targetFolder: string, e?: React.DragEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    setDropTargetFolder(null);
+
+    const activeDrag = useDropRoutingStore.getState().activeDrag;
+    if (!activeDrag) {
+      // This is an external drop (from OS / Windows Explorer).
+      // Keep activeTarget alive so tauri://drag-drop receives it!
+      return;
+    }
+    useDropRoutingStore.getState().setActiveTarget(null);
+    if (!repoPath) return;
+
+    if (activeDrag.sourceType === "local") {
+      const isCopy = e ? e.ctrlKey : false;
+      try {
+        const res = await ipc.editor.copyPaths(repoPath, activeDrag.paths, targetFolder, !isCopy);
+        notify.success(
+          isCopy
+            ? t("editor.pastedCount", "Pasted {{count}} item(s)", { count: res.affected_paths.length })
+            : t("editor.movedItems", "Moved {{count}} item(s)", { count: res.affected_paths.length }),
+        );
+        await loadDirectory(targetFolder);
+        for (const p of activeDrag.paths) {
+          const parent = p.includes("/") ? p.substring(0, p.lastIndexOf("/")) : "";
+          if (parent !== targetFolder) {
+            void loadDirectory(parent);
+          }
+        }
+        onRefresh?.();
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      }
+    } else if (activeDrag.sourceType === "sftp" && activeDrag.profileId) {
+      try {
+        notify.info(t("sftp.downloading", "Downloading from SFTP..."));
+        for (const remPath of activeDrag.paths) {
+          const fileName = remPath.split("/").filter(Boolean).pop() || "file";
+          const dest = targetFolder ? `${repoPath}/${targetFolder}/${fileName}` : `${repoPath}/${fileName}`;
+          await ipc.sftp.downloadFile(activeDrag.profileId, remPath, dest);
+        }
+        notify.success(
+          t("editor.downloadedItems", "Downloaded {{count}} item(s)", { count: activeDrag.paths.length }),
+        );
+        await loadDirectory(targetFolder);
+        onRefresh?.();
+      } catch (err) {
+        notify.error(notify.humanize(notify.fromError(err)));
+      } finally {
+        setTimeout(() => {
+          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+        }, 500);
+      }
+    }
+
+    useDropRoutingStore.getState().setActiveDrag(null);
+  };
+
+  // Keyboard shortcuts for Copy (Ctrl+C), Cut (Ctrl+X), Paste (Ctrl+V)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const isCtrl = e.ctrlKey || e.metaKey;
+      if (!isCtrl) return;
+
+      const key = e.key.toLowerCase();
+      if (key !== "c" && key !== "x" && key !== "v") return;
+
+      const target = (e.target as Element | null) || document.activeElement;
+      const activeEl = document.activeElement;
+
+      // 1. Never intercept if user is typing or focusing inside Monaco Editor, Diff Viewer, Inputs, or Dialogs
+      const isEditorOrInput = (el: Element | null): boolean => {
+        if (!el) return false;
+        return !!(
+          el.closest("[data-editor-pane]") ||
+          el.closest(".monaco-editor") ||
+          el.closest(".monaco-diff-editor") ||
+          el.closest(".xterm") ||
+          el.closest("[role='dialog']") ||
+          el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLSelectElement ||
+          (el as HTMLElement).isContentEditable
+        );
+      };
+
+      if (isEditorOrInput(target) || isEditorOrInput(activeEl)) {
+        return;
+      }
+
+      // 2. If user has text selected in the document, allow normal text copy
+      if (key === "c") {
+        const selection = window.getSelection();
+        if (selection && selection.toString().length > 0) {
+          return;
+        }
+      }
+
+      // 3. Only handle if the event or focus is within this explorer pane
+      const isInsidePane =
+        isExplorerFocusedRef.current ||
+        paneRef.current?.contains(target) ||
+        paneRef.current?.contains(activeEl) ||
+        scrollContainerRef.current?.contains(target) ||
+        scrollContainerRef.current?.contains(activeEl);
+      if (!isInsidePane) return;
+
+      if (key === "c") {
+        if (selectedPaths.size > 0) {
+          e.preventDefault();
+          void handleCopy(false);
+        }
+      } else if (key === "x") {
+        if (selectedPaths.size > 0) {
+          e.preventDefault();
+          void handleCopy(true);
+        }
+      } else if (key === "v") {
+        e.preventDefault();
+        void handlePaste();
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  }, [handleCopy, handlePaste, selectedPaths]);
 
   // Close context menu on outside click
   useEffect(() => {
@@ -748,7 +1183,23 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   const offsetY = startIndex * ROW_HEIGHT;
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-card/40 select-none">
+    <div
+      ref={paneRef}
+      tabIndex={-1}
+      data-pane="explorer"
+      onClickCapture={() => {
+        isExplorerFocusedRef.current = true;
+      }}
+      onFocusCapture={() => {
+        isExplorerFocusedRef.current = true;
+      }}
+      onBlur={(e) => {
+        if (!paneRef.current?.contains(e.relatedTarget as Node)) {
+          isExplorerFocusedRef.current = false;
+        }
+      }}
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-card/40 select-none outline-none"
+    >
       {/* Explorer Header */}
       <header className="flex h-9 shrink-0 items-center justify-between border-b px-3">
         <div className="flex items-center gap-2 min-w-0">
@@ -1019,13 +1470,27 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       {/* Tree Content (High-Performance DOM Virtualization) */}
       <div
         ref={scrollContainerRef}
+        tabIndex={-1}
+        data-drop-zone="explorer"
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onDragOver={handleDragOverContainer}
+        onDragLeave={handleDragLeaveContainer}
+        onDrop={(e) => void handleDropOnFolder("", e)}
+        onContextMenu={(e) => {
+          if (e.target === scrollContainerRef.current) {
+            e.preventDefault();
+            setContextMenu({ x: e.clientX, y: e.clientY, isBackground: true });
+          }
+        }}
         onClick={(e) => {
           if (e.target === scrollContainerRef.current) {
             setSelectedPaths(new Set());
           }
         }}
-        className="flex-1 overflow-y-auto overflow-x-hidden p-0 scrollbar-thin relative"
+        className={cn(
+          "flex-1 overflow-y-auto overflow-x-hidden p-0 scrollbar-thin relative transition-colors outline-none",
+          effectiveDropFolder === "" && "bg-primary/5 ring-1 ring-inset ring-primary/40",
+        )}
       >
         {/* Inline Create Input at Root level */}
         {creatingInDir === "" && creatingType !== null && (
@@ -1186,10 +1651,47 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 const isRenaming = renamingNode?.path === node.path;
                 const isLoading = Boolean(loadingDirs[node.path]);
                 const isSelected = selectedPaths.has(node.path);
+                const isCut = isItemCut("local", node.path, repoPath);
+                const nodeTargetFolder = node.isDir
+                  ? node.path
+                  : node.path.includes("/")
+                    ? node.path.substring(0, node.path.lastIndexOf("/"))
+                    : "";
+                const isFolderTarget =
+                  effectiveDropFolder !== null &&
+                  node.isDir &&
+                  effectiveDropFolder === node.path;
+                const isParentFolderTarget =
+                  effectiveDropFolder !== null &&
+                  !node.isDir &&
+                  effectiveDropFolder === nodeTargetFolder;
 
                 return (
-                  <div key={node.path} className="flex flex-col">
+                  <div
+                    key={node.path}
+                    data-folder-path={nodeTargetFolder}
+                    data-is-dir={node.isDir ? "true" : "false"}
+                    data-node-path={node.path}
+                    className="flex flex-col"
+                  >
                     <div
+                      data-folder-path={nodeTargetFolder}
+                      data-is-dir={node.isDir ? "true" : "false"}
+                      data-node-path={node.path}
+                      draggable={!isRenaming}
+                      onDragStart={(e) => handleDragStart(e, node)}
+                      onDragEnd={handleDragEnd}
+                      onDragOver={(e) => handleDragOverNode(e, node)}
+                      onDrop={(e) =>
+                        void handleDropOnFolder(
+                          node.isDir
+                            ? node.path
+                            : node.path.includes("/")
+                              ? node.path.substring(0, node.path.lastIndexOf("/"))
+                              : "",
+                          e,
+                        )
+                      }
                       onClick={(e) => handleFileClick(node, e)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1212,7 +1714,10 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                         height: `${ROW_HEIGHT}px`,
                       }}
                       className={cn(
-                        "group relative flex items-center gap-1.5 pr-2 text-xs select-none cursor-pointer transition-colors rounded-sm",
+                        "group relative flex items-center gap-1.5 pr-2 text-xs select-none cursor-pointer transition-colors rounded-xs",
+                        isCut && "opacity-40 line-through/none grayscale-[30%]",
+                        isFolderTarget && "bg-primary/10 ring-1 ring-inset ring-primary/60 text-primary font-medium",
+                        isParentFolderTarget && "bg-primary/5",
                         isSelected
                           ? "bg-primary/15 text-primary font-medium border-l-2 border-l-primary"
                           : isActive
@@ -1268,7 +1773,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                       <FileIcon
                         name={node.name}
                         isDir={node.isDir}
-                        isOpen={isExpanded}
+                        isOpen={isExpanded || isFolderTarget}
                       />
 
                       {/* Name or inline rename input */}
@@ -1364,6 +1869,24 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             </div>
           </div>
         )}
+
+        {/* Real-time drop destination indicator banner */}
+        {effectiveDropFolder !== null && (
+          <div className="sticky bottom-1 mx-2 p-1.5 rounded-md border border-primary/40 bg-background/95 backdrop-blur-sm shadow-md text-xs flex items-center justify-between z-10 animate-in slide-in-from-bottom-2">
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <Folder className="size-3.5 text-primary shrink-0" />
+              <span className="text-[11px] text-muted-foreground truncate">
+                {t("editor.droppingTo", "Target:")}{" "}
+                <span className="font-mono font-semibold text-foreground">
+                  {effectiveDropFolder ? `/${effectiveDropFolder}` : "/ (Root)"}
+                </span>
+              </span>
+            </div>
+            <span className="text-[10px] text-primary font-medium px-1.5 py-0.5 rounded bg-primary/10 shrink-0">
+              {effectiveDropFolder ? t("editor.subfolder", "Folder") : t("editor.rootFolder", "Root")}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Context Menu (Single or Multi-select) */}
@@ -1376,7 +1899,68 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
           }}
           className="fixed z-50 min-w-[185px] rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
-          {selectedPaths.size > 1 ? (
+          {contextMenu.isBackground ? (
+            <>
+              {/* New File at Root */}
+              <button
+                onClick={() => {
+                  setCreatingType("file");
+                  setCreatingInDir("");
+                  setCreatingName("");
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FilePlus className="size-3.5 text-blue-500" />
+                <span>{t("editor.newFile", "New File...")}</span>
+              </button>
+
+              {/* New Folder at Root */}
+              <button
+                onClick={() => {
+                  setCreatingType("folder");
+                  setCreatingInDir("");
+                  setCreatingName("");
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <FolderPlus className="size-3.5 text-amber-500" />
+                <span>{t("editor.newFolder", "New Folder...")}</span>
+              </button>
+
+              <div className="my-1 border-t" />
+
+              {/* Paste into Root */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handlePaste("");
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <ClipboardPaste className="size-3.5 text-primary" />
+                  <span>{t("editor.paste", "Paste")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+V</span>
+              </button>
+
+              <div className="my-1 border-t" />
+
+              {/* Refresh */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  onRefresh?.();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <RefreshCw className="size-3.5 text-muted-foreground" />
+                <span>{t("actions.refresh", "Refresh")}</span>
+              </button>
+            </>
+          ) : selectedPaths.size > 1 ? (
             <>
               {/* Header showing selected count */}
               <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider border-b mb-1">
@@ -1384,6 +1968,38 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   count: selectedPaths.size,
                 })}
               </div>
+
+              {/* Copy Selected Files */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(false);
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Copy className="size-3.5 text-muted-foreground" />
+                  <span>{t("editor.copy", "Copy")} ({selectedPaths.size})</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+C</span>
+              </button>
+
+              {/* Cut Selected Files */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(true);
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Scissors className="size-3.5 text-muted-foreground" />
+                  <span>{t("editor.cut", "Cut")} ({selectedPaths.size})</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+X</span>
+              </button>
+
+              <div className="my-1 border-t" />
 
               {/* Upload all selected to SFTP */}
               <button
@@ -1545,18 +2161,21 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 <span>{t("common.delete", "Delete")} ({selectedPaths.size})</span>
               </button>
             </>
-          ) : (
+          ) : contextMenu.node ? (
+            (() => {
+              const node = contextMenu.node!;
+              return (
             <>
               {/* New File / Folder inside this folder */}
-              {contextMenu.node.isDir ? (
+              {node.isDir ? (
                 <>
                   <button
                     onClick={() => {
                       setCreatingType("file");
-                      setCreatingInDir(contextMenu.node.path);
-                      setFolderExpanded(contextMenu.node.path, true);
-                      if (!dirMap[contextMenu.node.path]) {
-                        void loadDirectory(contextMenu.node.path);
+                      setCreatingInDir(node.path);
+                      setFolderExpanded(node.path, true);
+                      if (!dirMap[node.path]) {
+                        void loadDirectory(node.path);
                       }
                       setCreatingName("");
                       setContextMenu(null);
@@ -1569,10 +2188,10 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   <button
                     onClick={() => {
                       setCreatingType("folder");
-                      setCreatingInDir(contextMenu.node.path);
-                      setFolderExpanded(contextMenu.node.path, true);
-                      if (!dirMap[contextMenu.node.path]) {
-                        void loadDirectory(contextMenu.node.path);
+                      setCreatingInDir(node.path);
+                      setFolderExpanded(node.path, true);
+                      if (!dirMap[node.path]) {
+                        void loadDirectory(node.path);
                       }
                       setCreatingName("");
                       setContextMenu(null);
@@ -1589,7 +2208,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   {onViewDiff && (
                     <button
                       onClick={() => {
-                        onViewDiff(contextMenu.node.path);
+                        onViewDiff(node.path);
                         setContextMenu(null);
                       }}
                       className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
@@ -1601,11 +2220,63 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 </>
               )}
 
+              {/* Copy */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(false, [node.path]);
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Copy className="size-3.5 text-muted-foreground" />
+                  <span>{t("editor.copy", "Copy")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+C</span>
+              </button>
+
+              {/* Cut */}
+              <button
+                onClick={() => {
+                  setContextMenu(null);
+                  void handleCopy(true, [node.path]);
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Scissors className="size-3.5 text-muted-foreground" />
+                  <span>{t("editor.cut", "Cut")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+X</span>
+              </button>
+
+              {/* Paste */}
+              <button
+                onClick={() => {
+                  const target = node.isDir
+                    ? node.path
+                    : node.path.includes("/")
+                      ? node.path.substring(0, node.path.lastIndexOf("/"))
+                      : "";
+                  setContextMenu(null);
+                  void handlePaste(target);
+                }}
+                className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <ClipboardPaste className="size-3.5 text-primary" />
+                  <span>{t("editor.paste", "Paste")}</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground font-mono">Ctrl+V</span>
+              </button>
+
+              <div className="my-1 border-t" />
+
               {/* Rename */}
               <button
                 onClick={() => {
-                  setRenamingNode(contextMenu.node);
-                  setRenamingName(contextMenu.node.name);
+                  setRenamingNode(node);
+                  setRenamingName(node.name);
                   setContextMenu(null);
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
@@ -1618,7 +2289,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               <button
                 onClick={async () => {
                   try {
-                    await ipc.repos.openInFileManager(repoPath, contextMenu.node.path);
+                    await ipc.repos.openInFileManager(repoPath, node.path);
                   } catch (e) {
                     notify.error(notify.humanize(notify.fromError(e)));
                   }
@@ -1633,7 +2304,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               {/* Copy Relative Path */}
               <button
                 onClick={() => {
-                  void navigator.clipboard.writeText(contextMenu.node.path);
+                  void navigator.clipboard.writeText(node.path);
                   notify.info(t("editor.copiedPath", "Path copied to clipboard"));
                   setContextMenu(null);
                 }}
@@ -1646,7 +2317,6 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               {/* Add to .gitignore */}
               <button
                 onClick={async () => {
-                  const node = contextMenu.node;
                   setContextMenu(null);
                   if (!repoPath) return;
                   try {
@@ -1671,7 +2341,6 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               {/* Add to SFTP Ignore */}
               <button
                 onClick={async () => {
-                  const node = contextMenu.node;
                   setContextMenu(null);
                   await useSftpStore.getState().addIgnorePattern(node.path);
                 }}
@@ -1684,7 +2353,6 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               {/* SFTP Upload / Sync */}
               <button
                 onClick={async () => {
-                  const node = contextMenu.node;
                   setContextMenu(null);
                   let currentProfileId = activeProfileId;
                   if (!currentProfileId) {
@@ -1709,7 +2377,6 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               {/* Delete */}
               <button
                 onClick={() => {
-                  const node = contextMenu.node;
                   setContextMenu(null);
                   void handleDelete(node);
                 }}
@@ -1719,7 +2386,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                 <span>{t("common.delete", "Delete")}</span>
               </button>
             </>
-          )}
+              );
+            })()
+          ) : null}
         </div>
       )}
     </div>

@@ -754,7 +754,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           editor.restoreViewState(savedViewState);
         }
       }
-      editor.focus();
+      if (document.activeElement?.closest("[data-editor-pane]")) {
+        editor.focus();
+      }
     },
     [repoPath],
   );
@@ -944,7 +946,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   }, []);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background select-none">
+    <div
+      data-editor-pane="true"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background select-none"
+    >
       {/* Top Tab Bar & Toolbar */}
       <div className="flex h-9 shrink-0 items-center justify-between border-b bg-muted/30 px-1">
         {/* Open Tabs */}
@@ -961,6 +966,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                 onClick={() => {
                   flushDebouncedDraft();
                   setActiveTab(tab.path);
+                  editorRef.current?.focus();
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

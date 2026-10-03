@@ -27,12 +27,14 @@ import { ExplorerPane } from "@/features/editor/ExplorerPane";
 import { EditorPane } from "@/features/editor/EditorPane";
 import { SftpPane } from "@/features/sftp/SftpPane";
 import { useEditorStore } from "@/features/editor/store";
+import { useSftpStore } from "@/features/sftp/store";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { ShareDialog } from "@/features/repos/ShareDialog";
+import { useDropRoutingStore } from "@/lib/dropRouting";
 import { CommandPalette } from "@/app/CommandPalette";
 import { ConfirmModal } from "@/features/confirm/ConfirmModal";
 import { useShortcuts } from "@/app/useShortcuts";
@@ -70,11 +72,13 @@ export default function App() {
   const setTheme = useThemeStore((s) => s.set);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const lastActionRefreshTimeRef = useRef(0);
 
   const triggerRefresh = useCallback(() => {
     lastActionRefreshTimeRef.current = Date.now();
     setRefreshKey((k) => k + 1);
+    setExplorerRefreshKey((k) => k + 1);
   }, []);
   const [lastCommittedSha, setLastCommittedSha] = useState<string | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget>("working_tree_vs_index");
@@ -138,64 +142,307 @@ export default function App() {
     loadAccounts();
   }, [loadRepos, loadAccounts]);
 
-  // Listen for Tauri native file drop events (supports multi-folder drag-and-drop)
-  useEffect(() => {
-    const unlisten = listen<{ paths: string[] }>("tauri://drag-drop", async (event) => {
-      const { paths } = event.payload;
-      if (!paths || paths.length === 0) return;
-
-      let addedCount = 0;
-      let errorCount = 0;
-      let lastError: unknown = null;
-      let firstAddedRepoId: string | null = null;
-
-      for (const p of paths) {
-        try {
-          const repo = await ipc.repos.add(p);
-          if (!firstAddedRepoId) firstAddedRepoId = repo.id;
-          addedCount++;
-        } catch (err) {
-          errorCount++;
-          lastError = err;
-        }
-      }
-
-      if (addedCount > 0) {
-        if (addedCount === 1) {
-          notify.success(t("toast.repoAdded", "Repository added"));
-        } else {
-          notify.success(
-            t("toast.multipleReposAdded", "Added {{count}} repositories", {
-              count: addedCount,
-            }),
-          );
-        }
-        await loadRepos();
-        if (firstAddedRepoId) {
-          useRepoStore.getState().selectRepo(firstAddedRepoId);
-        }
-      }
-
-      if (errorCount > 0) {
-        if (addedCount === 0) {
-          notify.error(notify.humanize(notify.fromError(lastError)));
-        } else {
-          notify.warning(
-            t(
-              "toast.someReposFailed",
-              "{{count}} folders could not be added (already added or invalid path)",
-              { count: errorCount },
-            ),
-          );
-        }
-      }
-    });
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, [loadRepos, t]);
-
   const activeRepo = repos.find((r) => r.id === activeRepoId);
+
+  // Listen for Tauri native file drop events and drag-over for real-time drop target highlighting
+  useEffect(() => {
+    let cancelled = false;
+    const cleanups: (() => void)[] = [];
+    let isProcessingDrop = false;
+
+    const toClientCoords = (pos: { x: number; y: number }) => {
+      const scale = window.devicePixelRatio || 1;
+      return {
+        x: pos.x / scale,
+        y: pos.y / scale,
+      };
+    };
+
+    const getTargetFromCoords = (clientX: number, clientY: number) => {
+      const el = document.elementFromPoint(clientX, clientY);
+      if (!el) return null;
+
+      const rowWithFolder = el.closest("[data-folder-path]");
+      if (rowWithFolder) {
+        const folderAttr = rowWithFolder.getAttribute("data-folder-path") ?? "";
+        const isSftp = rowWithFolder.closest("[data-drop-zone='sftp']");
+        if (isSftp) {
+          const profId = useSftpStore.getState().activeProfileId;
+          if (profId) {
+            return {
+              type: "sftp" as const,
+              profileId: profId,
+              remotePath: folderAttr || "/",
+            };
+          }
+        } else {
+          const currentActiveRepo = useRepoStore
+            .getState()
+            .repos.find((r) => r.id === useRepoStore.getState().activeRepoId);
+          return {
+            type: "explorer" as const,
+            repoPath: currentActiveRepo?.path ?? "",
+            folderPath: folderAttr,
+          };
+        }
+      }
+
+      if (el.closest("[data-drop-zone='explorer']")) {
+        const currentActiveRepo = useRepoStore
+          .getState()
+          .repos.find((r) => r.id === useRepoStore.getState().activeRepoId);
+        return {
+          type: "explorer" as const,
+          repoPath: currentActiveRepo?.path ?? "",
+          folderPath: "",
+        };
+      }
+
+      if (el.closest("[data-drop-zone='sftp']")) {
+        const sftpState = useSftpStore.getState();
+        const profId = sftpState.activeProfileId;
+        if (profId) {
+          const prof = sftpState.profiles.find((p) => p.id === profId);
+          return {
+            type: "sftp" as const,
+            profileId: profId,
+            remotePath: prof?.remote_path || "/",
+          };
+        }
+      }
+
+      return null;
+    };
+
+    const handleHtml5DragOver = (e: DragEvent) => {
+      const target = getTargetFromCoords(e.clientX, e.clientY);
+      if (target) {
+        useDropRoutingStore.getState().setActiveTarget(target);
+      }
+    };
+
+    const handleHtml5DragLeave = (e: DragEvent) => {
+      if (!e.relatedTarget) {
+        useDropRoutingStore.getState().setActiveTarget(null);
+      }
+    };
+
+    window.addEventListener("dragover", handleHtml5DragOver);
+    window.addEventListener("dragleave", handleHtml5DragLeave);
+    cleanups.push(() => {
+      window.removeEventListener("dragover", handleHtml5DragOver);
+      window.removeEventListener("dragleave", handleHtml5DragLeave);
+    });
+
+    void (async () => {
+      const uEnter = await listen<{ paths?: string[]; position?: { x: number; y: number } }>(
+        "tauri://drag-enter",
+        (event) => {
+          if (event.payload?.position) {
+            const { x, y } = toClientCoords(event.payload.position);
+            const target = getTargetFromCoords(x, y);
+            useDropRoutingStore.getState().setActiveTarget(target);
+          }
+        },
+      );
+      if (cancelled) {
+        uEnter();
+        return;
+      }
+      cleanups.push(uEnter);
+
+      const uOver = await listen<{ position?: { x: number; y: number } }>(
+        "tauri://drag-over",
+        (event) => {
+          if (event.payload?.position) {
+            const { x, y } = toClientCoords(event.payload.position);
+            const target = getTargetFromCoords(x, y);
+            useDropRoutingStore.getState().setActiveTarget(target);
+          }
+        },
+      );
+      if (cancelled) {
+        uOver();
+        return;
+      }
+      cleanups.push(uOver);
+
+      const uLeave = await listen("tauri://drag-leave", () => {
+        useDropRoutingStore.getState().setActiveTarget(null);
+      });
+      if (cancelled) {
+        uLeave();
+        return;
+      }
+      cleanups.push(uLeave);
+
+      const uDrop = await listen<{ paths: string[]; position?: { x: number; y: number } }>(
+        "tauri://drag-drop",
+        async (event) => {
+          if (isProcessingDrop) return;
+          isProcessingDrop = true;
+
+          try {
+            const { paths, position } = event.payload;
+            if (!paths || paths.length === 0) return;
+
+            // 1. Inspect paths to determine which are folders and which are files
+            let folderPaths: string[] = [];
+            let filePaths: string[] = [];
+            try {
+              const pathInfos = await ipc.repos.inspectPaths(paths);
+              folderPaths = pathInfos.filter((p) => p.is_dir).map((p) => p.path);
+              filePaths = pathInfos.filter((p) => !p.is_dir).map((p) => p.path);
+            } catch (err) {
+              console.warn("inspectPaths failed, fallback to raw paths:", err);
+              folderPaths = paths;
+            }
+
+            // 2. Identify drop destination: check exact element under cursor or active target
+            let target = position
+              ? (() => {
+                  const { x, y } = toClientCoords(position);
+                  return getTargetFromCoords(x, y);
+                })()
+              : null;
+
+            if (!target) {
+              target = useDropRoutingStore.getState().getActiveOrRecentTarget(1500);
+            }
+
+            // 3. Fallback when user is in explorer or sftp view and drops onto the workspace
+            const currentActiveRepo = useRepoStore
+              .getState()
+              .repos.find((r) => r.id === useRepoStore.getState().activeRepoId);
+            const currentViewMode = useEditorStore.getState().viewMode;
+
+            if (!target && currentViewMode === "explorer" && currentActiveRepo) {
+              target = {
+                type: "explorer",
+                repoPath: currentActiveRepo.path,
+                folderPath: "",
+              };
+            } else if (!target && currentViewMode === "sftp") {
+              const sftpState = useSftpStore.getState();
+              const profId = sftpState.activeProfileId;
+              if (profId) {
+                const prof = sftpState.profiles.find((p) => p.id === profId);
+                target = {
+                  type: "sftp",
+                  profileId: profId,
+                  remotePath: prof?.remote_path || "/",
+                };
+              }
+            }
+
+            // 4. If target is Explorer -> copy files/folders to the target folder
+            if (target?.type === "explorer" && target.repoPath) {
+              const handler = useDropRoutingStore.getState().explorerDropHandler;
+              if (handler) {
+                try {
+                  // Suppress OS FS watcher echo for this internal drop
+                  lastActionRefreshTimeRef.current = Date.now();
+                  await handler(target.repoPath, target.folderPath, paths);
+                  // Refresh git status so newly dropped files appear in untracked/changes list
+                  setRefreshKey((k) => k + 1);
+                } finally {
+                  useDropRoutingStore.getState().setActiveTarget(null);
+                }
+                return;
+              }
+            }
+
+            // 5. If target is SFTP -> upload files/folders to remote server
+            if (target?.type === "sftp" && target.profileId) {
+              const handler = useDropRoutingStore.getState().sftpDropHandler;
+              if (handler) {
+                try {
+                  await handler(target.profileId, target.remotePath, paths);
+                } finally {
+                  useDropRoutingStore.getState().setActiveTarget(null);
+                }
+                return;
+              }
+            }
+
+            // 6. Otherwise: Dropped onto Repos sidebar or empty window
+            // Only folders can be added as repositories!
+            if (folderPaths.length === 0) {
+              notify.warning(
+                t(
+                  "toast.onlyFoldersCanBeRepos",
+                  "Only folders can be added as repositories. To add files to your project, drop them into Explorer.",
+                ),
+              );
+              return;
+            }
+
+            let addedCount = 0;
+            let errorCount = 0;
+            let lastError: unknown = null;
+            let firstAddedRepoId: string | null = null;
+
+            for (const p of folderPaths) {
+              try {
+                const repo = await ipc.repos.add(p);
+                if (!firstAddedRepoId) firstAddedRepoId = repo.id;
+                addedCount++;
+              } catch (err) {
+                errorCount++;
+                lastError = err;
+              }
+            }
+
+            if (addedCount > 0) {
+              if (addedCount === 1) {
+                notify.success(t("toast.repoAdded", "Repository added"));
+              } else {
+                notify.success(
+                  t("toast.multipleReposAdded", "Added {{count}} repositories", {
+                    count: addedCount,
+                  }),
+                );
+              }
+              await useRepoStore.getState().loadRepos();
+              if (firstAddedRepoId) {
+                useRepoStore.getState().selectRepo(firstAddedRepoId);
+              }
+            }
+
+            if (filePaths.length > 0) {
+              notify.info(
+                t(
+                  "toast.ignoredFilesForRepo",
+                  "Ignored {{count}} file(s) because only folders can be added as repositories",
+                  { count: filePaths.length },
+                ),
+              );
+            }
+
+            if (errorCount > 0 && addedCount === 0) {
+              notify.error(notify.humanize(notify.fromError(lastError)));
+            }
+          } finally {
+            setTimeout(() => {
+              isProcessingDrop = false;
+            }, 500);
+          }
+        },
+      );
+      if (cancelled) {
+        uDrop();
+        return;
+      }
+      cleanups.push(uDrop);
+    })();
+
+    return () => {
+      cancelled = true;
+      for (const fn of cleanups) {
+        fn();
+      }
+    };
+  }, []);
 
   // Probe repository validation directly at App level so all child panes (Toolbar, History, Diff)
   // are immediately unlocked upon repo selection, even across view mode switches or restores.
@@ -327,10 +574,16 @@ export default function App() {
   // The browser onDrop is kept for visual feedback (dragOver state).
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.types.includes("Files")) {
+    const activeTarget = useDropRoutingStore.getState().activeTarget;
+    if (activeTarget) {
+      setDragOver(false);
+      return;
+    }
+    // Only show full-window drop overlay if no repos are loaded yet
+    if (e.dataTransfer.types.includes("Files") && repos.length === 0) {
       setDragOver(true);
     }
-  }, []);
+  }, [repos.length]);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -353,9 +606,9 @@ export default function App() {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Drag & drop overlay */}
+      {/* Drag & drop overlay (only when there are no repos yet) */}
       <AnimatePresence>
-        {dragOver && (
+        {dragOver && repos.length === 0 && (
           <motion.div
             className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center bg-background/90 backdrop-blur-sm"
             initial={{ opacity: 0 }}
@@ -632,7 +885,7 @@ export default function App() {
                     ) : viewMode === "explorer" ? (
                       <ExplorerPane
                         key={activeRepoId ?? "no-repo"}
-                        refreshKey={refreshKey}
+                        refreshKey={explorerRefreshKey}
                         onRefresh={triggerRefresh}
                         onViewDiff={(p) => {
                           setFocusFile(p);

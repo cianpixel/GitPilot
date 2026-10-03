@@ -33,6 +33,7 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_drag::init())
         .setup(|app| {
             // Tauri v2: `path()` returns a `PathResolver`.
             let data_dir = app
@@ -56,6 +57,7 @@ fn main() {
             commands::accounts::touch_account,
             commands::repos::list_repos,
             commands::repos::add_repo,
+            commands::repos::inspect_paths,
             commands::repos::remove_repo,
             commands::repos::remove_all_repos,
             commands::repos::scan_status,
@@ -108,6 +110,7 @@ fn main() {
             commands::repos::save_file_content,
             commands::repos::create_file_or_dir,
             commands::repos::rename_project_path,
+            commands::repos::copy_project_paths,
             commands::repos::scan_project_tree,
             commands::repos::read_project_directory,
             commands::repos::watch_repo,
@@ -158,10 +161,15 @@ fn main() {
             commands::sftp::sftp_delete_remote,
             commands::sftp::sftp_create_remote_dir,
             commands::sftp::sftp_rename_remote,
+            commands::sftp::sftp_copy_remote,
+            commands::sftp::sftp_prepare_temp_download,
             commands::sftp::sftp_create_remote_file,
             commands::sftp::sftp_write_remote_file,
             commands::sftp::sftp_list_remote_with_profile,
             commands::sftp::sftp_detect_vscode_config,
+            commands::clipboard::clipboard_set_files,
+            commands::clipboard::clipboard_get_files,
+            commands::clipboard::clipboard_has_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
