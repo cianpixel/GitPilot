@@ -1693,10 +1693,7 @@ where
     cancel_flag.store(0, Ordering::SeqCst);
 
     let result = if is_git_cli_available() {
-        tracing::info!(
-            "[GitPilot BE] Cloning {} via Native Git CLI",
-            url
-        );
+        tracing::info!("[GitPilot BE] Cloning {} via Native Git CLI", url);
         // CLI path: pass a dummy cancel flag (unused since CLI uses
         // PID-based kill); we need to satisfy the Arc<AtomicU32> parameter
         // so both engine functions share the same call signature.
@@ -1796,8 +1793,7 @@ where
                     let (stage, curr, total) = parse_git_clone_progress_line(&line);
                     if let (Some(c), Some(t)) = (curr, total) {
                         if t > 0 {
-                            let percent =
-                                ((c as f64 / t as f64) * 100.0).min(100.0) as u8;
+                            let percent = ((c as f64 / t as f64) * 100.0).min(100.0) as u8;
                             if let Ok(mut guard) = cb.lock() {
                                 if let Some(ref mut f) = *guard {
                                     f(CloneProgress {
@@ -1837,9 +1833,7 @@ where
                 if dest.exists() {
                     let _ = std::fs::remove_dir_all(dest);
                 }
-                Err(GitError::Invalid(format!(
-                    "git clone failed: {stderr_msg}"
-                )))
+                Err(GitError::Invalid(format!("git clone failed: {stderr_msg}")))
             }
             Err(e) => {
                 if dest.exists() {
@@ -1887,9 +1881,7 @@ fn parse_git_clone_progress_line(line: &str) -> (String, Option<u64>, Option<u64
             if let Some(close) = line[open + slash..].find(')') {
                 let curr_str = line[open + 1..open + slash].trim();
                 let tot_str = line[open + slash + 1..open + slash + close].trim();
-                if let (Ok(c), Ok(t)) =
-                    (curr_str.parse::<u64>(), tot_str.parse::<u64>())
-                {
+                if let (Ok(c), Ok(t)) = (curr_str.parse::<u64>(), tot_str.parse::<u64>()) {
                     return (stage.to_string(), Some(c), Some(t));
                 }
             }
@@ -1925,7 +1917,9 @@ where
         RemoteCallbacks::new()
     };
     callbacks.transfer_progress(move |stats| {
-        let mut ctx = progress_for_transfer.lock().expect("progress mutex poisoned");
+        let mut ctx = progress_for_transfer
+            .lock()
+            .expect("progress mutex poisoned");
 
         if ctx.cancelled.load(Ordering::SeqCst) != 0 {
             tracing::info!(

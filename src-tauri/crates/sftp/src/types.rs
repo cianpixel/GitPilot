@@ -22,16 +22,12 @@ pub enum SyncStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum CompareMode {
+    #[default]
     SizeMtime,
     SizeOnly,
     Checksum,
-}
-
-impl Default for CompareMode {
-    fn default() -> Self {
-        Self::SizeMtime
-    }
 }
 
 impl From<&str> for CompareMode {

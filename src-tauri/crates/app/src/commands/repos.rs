@@ -549,38 +549,32 @@ pub async fn clone_with_progress(
     // for the clone to finish).
     let creds_for_task = creds.clone();
     let result = tokio::task::spawn_blocking(move || {
-        gc::ops::clone_with_progress(
-            &url,
-            &dest,
-            &creds_for_task,
-            handle.cancel_flag,
-            move |p| {
-                // If the CLI path picked a PID, mirror it into the
-                // registry so `cancel_clone(token)` can find it.
-                // We do this lazily — the libgit2 path will never
-                // touch the PID.
-                let maybe_pid = gc::ops::active_clone_pid();
-                if let Some(pid) = maybe_pid {
-                    if let Ok(mut slot) = pid_for_registry.lock() {
-                        *slot = Some(pid);
-                    }
+        gc::ops::clone_with_progress(&url, &dest, &creds_for_task, handle.cancel_flag, move |p| {
+            // If the CLI path picked a PID, mirror it into the
+            // registry so `cancel_clone(token)` can find it.
+            // We do this lazily — the libgit2 path will never
+            // touch the PID.
+            let maybe_pid = gc::ops::active_clone_pid();
+            if let Some(pid) = maybe_pid {
+                if let Ok(mut slot) = pid_for_registry.lock() {
+                    *slot = Some(pid);
                 }
-                let _ = app_handle.emit(
-                    "repo://clone-progress",
-                    CloneProgressPayload {
-                        token,
-                        received_objects: p.received_objects,
-                        total_objects: p.total_objects,
-                        received_bytes: p.received_bytes,
-                        indexed_objects: p.indexed_objects,
-                        total_deltas: p.total_deltas,
-                        indexed_deltas: p.indexed_deltas,
-                        stage: p.stage,
-                        percent: p.percent,
-                    },
-                );
-            },
-        )
+            }
+            let _ = app_handle.emit(
+                "repo://clone-progress",
+                CloneProgressPayload {
+                    token,
+                    received_objects: p.received_objects,
+                    total_objects: p.total_objects,
+                    received_bytes: p.received_bytes,
+                    indexed_objects: p.indexed_objects,
+                    total_deltas: p.total_deltas,
+                    indexed_deltas: p.indexed_deltas,
+                    stage: p.stage,
+                    percent: p.percent,
+                },
+            );
+        })
     })
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))?;
@@ -660,10 +654,7 @@ pub async fn cancel_clone(state: State<'_, AppState>, token: Option<u32>) -> Com
         let _ = gc::ops::cancel_active_clone();
     }
 
-    tracing::info!(
-        "[GitPilot BE] 🛑 cancel_clone: flagging token={:?}",
-        token
-    );
+    tracing::info!("[GitPilot BE] 🛑 cancel_clone: flagging token={:?}", token);
     Ok(true)
 }
 

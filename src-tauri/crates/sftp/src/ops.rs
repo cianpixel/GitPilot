@@ -108,6 +108,7 @@ struct RemoteEntry {
     mtime: Option<DateTime<Utc>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_remote_tree(
     sftp: &ssh2::Sftp,
     base_path: &Path,
@@ -130,7 +131,10 @@ fn collect_remote_tree(
     } else {
         format!(
             "{}/{}",
-            base_path.to_string_lossy().replace('\\', "/").trim_end_matches('/'),
+            base_path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .trim_end_matches('/'),
             current_rel.trim_start_matches('/')
         )
     };
@@ -324,9 +328,7 @@ fn batch_hash_remote_files(
                     if trimmed.len() > 66 {
                         let hash = &trimmed[0..64];
                         if hash.chars().all(|c| c.is_ascii_hexdigit()) {
-                            let path = trimmed[64..]
-                                .trim_start_matches(|c| c == ' ' || c == '*')
-                                .trim();
+                            let path = trimmed[64..].trim_start_matches([' ', '*']).trim();
                             results.insert(path.to_string(), hash.to_lowercase());
                         }
                     }
@@ -367,6 +369,7 @@ fn parse_fallback_mode(fallback: Option<&str>, legacy_mtime: Option<bool>) -> &'
 
 /// Compare local directory with remote directory.
 /// Returns a list of FileCompareResult for files that differ or are unique.
+#[allow(clippy::too_many_arguments)]
 pub fn compare_workspace(
     profile: &SftpProfileRecord,
     local_base: &Path,
@@ -493,7 +496,9 @@ pub fn compare_workspace(
                 let local_entry = local_map.get(rel);
                 let remote_entry = remote_map.get(rel);
                 match (local_entry, remote_entry) {
-                    (Some(&(false, local_sz, _)), Some(rem)) if !rem.is_dir && local_sz == rem.size => {
+                    (Some(&(false, local_sz, _)), Some(rem))
+                        if !rem.is_dir && local_sz == rem.size =>
+                    {
                         let is_ext = is_extension_ignored(rel, &ignored_ext_list);
                         let is_sz = local_sz > max_hash_bytes;
                         if !is_ext && !is_sz {
@@ -548,10 +553,10 @@ pub fn compare_workspace(
                 let is_ext = is_extension_ignored(&rel, &ignored_ext_list);
                 let is_sz = local_sz > max_hash_bytes || rem.size > max_hash_bytes;
 
-                if mode == CompareMode::Checksum {
-                    if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
-                        continue;
-                    }
+                if mode == CompareMode::Checksum
+                    && ((is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip"))
+                {
+                    continue;
                 }
 
                 let size_differs = local_sz != rem.size;
@@ -603,10 +608,8 @@ pub fn compare_workspace(
                             let remote_file_path =
                                 format!("{}/{}", rem_prefix.trim_end_matches('/'), rel);
                             let local_hash = hash_local_file(&local_file_path);
-                            let remote_hash = remote_hashes
-                                .get(&remote_file_path)
-                                .cloned()
-                                .or_else(|| {
+                            let remote_hash =
+                                remote_hashes.get(&remote_file_path).cloned().or_else(|| {
                                     hash_remote_file(
                                         &conn.session,
                                         &conn.sftp,
@@ -704,6 +707,7 @@ pub fn compare_workspace(
     Ok(results)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compare_single_file(
     profile: &SftpProfileRecord,
     local_base: &Path,
@@ -776,7 +780,8 @@ pub fn compare_single_file(
 
     if mode == CompareMode::Checksum && !is_dir {
         let is_ext = is_extension_ignored(&clean_rel, &ignored_ext_list);
-        let is_sz = local_size.unwrap_or(0) > max_hash_bytes || remote_size.unwrap_or(0) > max_hash_bytes;
+        let is_sz =
+            local_size.unwrap_or(0) > max_hash_bytes || remote_size.unwrap_or(0) > max_hash_bytes;
         if (is_ext && ext_fallback == "skip") || (is_sz && size_fallback == "skip") {
             return Ok(None);
         }
@@ -981,7 +986,11 @@ pub fn upload_file_with_progress_cancel(
                         mtime: Some(secs),
                     };
                     if let Err(e) = sftp.setstat(remote_target, stat) {
-                        tracing::debug!("Failed to preserve mtime on remote {}: {}", remote_path, e);
+                        tracing::debug!(
+                            "Failed to preserve mtime on remote {}: {}",
+                            remote_path,
+                            e
+                        );
                     }
                 }
             }
@@ -1018,6 +1027,7 @@ pub fn upload_file_with_sftp(
     upload_file_with_progress(sftp, local_path, remote_path, created_dirs, |_, _| {})
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn upload_batch_cancel(
     profile: &SftpProfileRecord,
     local_root: &Path,
@@ -1276,10 +1286,7 @@ pub fn download_file_with_progress_cancel(
     })?;
 
     let remote_stat = remote_file.stat().ok();
-    let total_size = remote_stat
-        .as_ref()
-        .and_then(|st| st.size)
-        .unwrap_or(0);
+    let total_size = remote_stat.as_ref().and_then(|st| st.size).unwrap_or(0);
 
     let raw_file = std::fs::File::create(local_path).map_err(SftpError::Io)?;
     let mut local_file = BufWriter::with_capacity(64 * 1024, raw_file);
@@ -1373,6 +1380,7 @@ fn collect_remote_file_paths(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn download_batch_cancel(
     profile: &SftpProfileRecord,
     local_root: &Path,

@@ -252,6 +252,7 @@ pub async fn sftp_list_remote(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_compare_workspace(
     state: State<'_, AppState>,
     profile_id: String,
@@ -287,6 +288,7 @@ pub async fn sftp_compare_workspace(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_compare_single_file(
     state: State<'_, AppState>,
     profile_id: String,
@@ -444,6 +446,7 @@ pub struct SftpProgressPayload {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_upload_batch(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -553,6 +556,7 @@ pub async fn sftp_download_file(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn sftp_download_batch(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -692,9 +696,16 @@ pub async fn sftp_copy_remote(
             }
         }
 
-        let mut src_file = conn.sftp.open(src).map_err(|e| CommandError::Io(e.to_string()))?;
-        let mut dest_file = conn.sftp.create(dest).map_err(|e| CommandError::Io(e.to_string()))?;
-        std::io::copy(&mut src_file, &mut dest_file).map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut src_file = conn
+            .sftp
+            .open(src)
+            .map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut dest_file = conn
+            .sftp
+            .create(dest)
+            .map_err(|e| CommandError::Io(e.to_string()))?;
+        std::io::copy(&mut src_file, &mut dest_file)
+            .map_err(|e| CommandError::Io(e.to_string()))?;
         Ok(())
     })
     .await
@@ -720,7 +731,10 @@ pub async fn sftp_prepare_temp_download(
 
     tokio::task::spawn_blocking(move || {
         let conn = sftp::SftpConnection::connect(&profile)?;
-        let mut src_file = conn.sftp.open(Path::new(&remote_path)).map_err(|e| CommandError::Io(e.to_string()))?;
+        let mut src_file = conn
+            .sftp
+            .open(Path::new(&remote_path))
+            .map_err(|e| CommandError::Io(e.to_string()))?;
         let mut dest_file = std::fs::File::create(&dest)?;
         std::io::copy(&mut src_file, &mut dest_file)?;
         Ok(dest.to_string_lossy().to_string())

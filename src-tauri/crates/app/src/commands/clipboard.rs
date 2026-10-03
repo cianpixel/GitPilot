@@ -4,7 +4,8 @@ use clipboard_rs::{Clipboard, ClipboardContext};
 #[tauri::command]
 pub fn clipboard_set_files(paths: Vec<String>) -> CommandResult<()> {
     let ctx = ClipboardContext::new().map_err(|e| CommandError::Internal(e.to_string()))?;
-    ctx.set_files(paths).map_err(|e| CommandError::Internal(e.to_string()))?;
+    ctx.set_files(paths)
+        .map_err(|e| CommandError::Internal(e.to_string()))?;
     Ok(())
 }
 
