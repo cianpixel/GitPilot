@@ -36,6 +36,8 @@ import { AnimatePresence } from "framer-motion";
 import { useSettingsStore } from "@/app/settings";
 import { computeCommitGraph } from "./gitGraph";
 import { GitGraphCell } from "./GitGraphCell";
+import { buildCompactTree, collectFolderPaths, type CompactTreeNode } from "./treeUtils";
+import { TreePaginationFooter } from "./TreePaginationFooter";
 
 interface Props {
   activeRepoId: string | null;
@@ -1198,98 +1200,8 @@ interface FileGroupListProps {
   t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
 }
 
-interface CompactFileTreeNode {
-  id: string;
-  name: string;
-  path: string;
-  isFolder: boolean;
-  file?: ipc.FileDiff;
-  children: CompactFileTreeNode[];
-  allPaths: string[];
-}
-
-function buildCompactFileTree(files: ipc.FileDiff[]): CompactFileTreeNode[] {
-  interface RawNode {
-    name: string;
-    path: string;
-    isFolder: boolean;
-    file?: ipc.FileDiff;
-    childrenMap: Map<string, RawNode>;
-  }
-
-  const rootMap = new Map<string, RawNode>();
-
-  for (const file of files) {
-    const parts = file.path.split(/[/\\]/);
-    let currentMap = rootMap;
-    let currentPath = "";
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const isFile = i === parts.length - 1;
-      currentPath = currentPath ? `${currentPath}/${part}` : part;
-
-      let node = currentMap.get(part);
-      if (!node) {
-        node = {
-          name: part,
-          path: currentPath,
-          isFolder: !isFile,
-          file: isFile ? file : undefined,
-          childrenMap: new Map(),
-        };
-        currentMap.set(part, node);
-      }
-      if (!isFile) {
-        currentMap = node.childrenMap;
-      }
-    }
-  }
-
-  function convertAndCompact(rawNodes: RawNode[]): CompactFileTreeNode[] {
-    const result: CompactFileTreeNode[] = [];
-
-    for (const rawNode of rawNodes) {
-      let current = rawNode;
-      let compactedName = current.name;
-
-      while (current.isFolder && current.childrenMap.size === 1) {
-        const singleChild = Array.from(current.childrenMap.values())[0];
-        if (!singleChild.isFolder) break;
-        compactedName = `${compactedName}/${singleChild.name}`;
-        current = singleChild;
-      }
-
-      const children = convertAndCompact(Array.from(current.childrenMap.values()));
-      const allPaths: string[] = [];
-      if (current.file) {
-        allPaths.push(current.file.path);
-      }
-      for (const child of children) {
-        allPaths.push(...child.allPaths);
-      }
-
-      result.push({
-        id: current.path,
-        name: compactedName,
-        path: current.path,
-        isFolder: current.isFolder,
-        file: current.file,
-        children,
-        allPaths,
-      });
-    }
-
-    result.sort((a, b) => {
-      if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-
-    return result;
-  }
-
-  return convertAndCompact(Array.from(rootMap.values()));
-}
+type CompactFileTreeNode = CompactTreeNode<ipc.FileDiff>;
+const buildCompactFileTree = buildCompactTree<ipc.FileDiff>;
 
 function HistoryTreeRow({
   node,
@@ -1388,7 +1300,6 @@ function HistoryTreeRow({
 
   const isCollapsed = Boolean(collapsedFolders[node.path]);
   const childrenToDisplay = node.children.slice(0, childLimit);
-  const hasMoreChildren = node.children.length > childLimit;
 
   return (
     <div className="flex flex-col">
@@ -1443,57 +1354,15 @@ function HistoryTreeRow({
             />
           ))}
 
-          {node.children.length > 50 && (
-            <div
-              style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
-              className="flex items-center gap-1.5 py-1 pr-2 text-xs select-none"
-            >
-              {hasMoreChildren && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setChildLimit((c) => c + 100);
-                  }}
-                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-muted/70 hover:bg-accent text-primary text-[11px] font-medium border border-border/50 hover:border-primary/40 transition-colors cursor-pointer"
-                >
-                  <span>
-                    +{Math.min(100, node.children.length - childrenToDisplay.length).toLocaleString()} more
-                  </span>
-                  <span className="text-[10px] text-muted-foreground font-mono">
-                    ({childrenToDisplay.length.toLocaleString()}/{node.children.length.toLocaleString()})
-                  </span>
-                </button>
-              )}
-
-              {hasMoreChildren && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setChildLimit(node.children.length);
-                  }}
-                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
-                >
-                  {t("editor.loadAllCount", "Load all ({{count}})", { count: node.children.length })}
-                </button>
-              )}
-
-              {(childrenToDisplay.length > 50 || !hasMoreChildren) && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setChildLimit(50);
-                  }}
-                  className="px-1.5 py-0.5 rounded hover:bg-muted text-[10px] text-muted-foreground hover:text-foreground underline transition-colors cursor-pointer"
-                  title={t("editor.collapseCount", "Collapse to default")}
-                >
-                  {t("editor.collapse", "Collapse")}
-                </button>
-              )}
-            </div>
-          )}
+          <TreePaginationFooter
+            totalCount={node.children.length}
+            displayedCount={childrenToDisplay.length}
+            depth={depth}
+            onLoadMore={() => setChildLimit((c) => c + 100)}
+            onLoadAll={() => setChildLimit(node.children.length)}
+            onCollapse={() => setChildLimit(50)}
+            t={t}
+          />
         </div>
       )}
     </div>
@@ -1692,19 +1561,7 @@ function FileGroupList({
               </button>
               <span className="text-muted-foreground/40">•</span>
               <button
-                onClick={() => {
-                  const allFolderPaths: Record<string, boolean> = {};
-                  const collect = (nodes: CompactFileTreeNode[]) => {
-                    for (const n of nodes) {
-                      if (n.isFolder) {
-                        allFolderPaths[n.path] = true;
-                        collect(n.children);
-                      }
-                    }
-                  };
-                  collect(treeNodes);
-                  setCollapsedFolders(allFolderPaths);
-                }}
+                onClick={() => setCollapsedFolders(collectFolderPaths(treeNodes))}
                 className="text-muted-foreground hover:text-foreground underline cursor-pointer"
               >
                 {t("common.collapseAll", "Collapse all")}

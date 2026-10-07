@@ -39,7 +39,7 @@ import { CommandPalette } from "@/app/CommandPalette";
 import { ConfirmModal } from "@/features/confirm/ConfirmModal";
 import { useShortcuts } from "@/app/useShortcuts";
 import { useSettingsStore } from "@/app/settings";
-import { useThemeStore } from "@/app/theme";
+import { useThemeStore, useIsDark } from "@/app/theme";
 import { usePaletteStore } from "@/app/palette";
 import { useCommandBridge } from "@/app/useCommandBridge";
 import i18n from "@/lib/i18n";
@@ -64,11 +64,7 @@ export default function App() {
   const settingsOpen = useSettingsStore((s) => s.open);
   const setSettingsOpen = useSettingsStore((s) => s.setOpen);
   const themeMode = useThemeStore((s) => s.mode);
-  const isDark =
-    themeMode === "dark" ||
-    (themeMode === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const isDark = useIsDark();
   const setTheme = useThemeStore((s) => s.set);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const [refreshKey, setRefreshKey] = useState(0);
