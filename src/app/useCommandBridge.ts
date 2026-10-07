@@ -8,6 +8,7 @@ import { useEditorStore } from "@/features/editor/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
+import { formatPushProgressDetail } from "@/lib/utils";
 import { t as tr } from "i18next";
 
 /**
@@ -257,9 +258,7 @@ export function useCommandBridge() {
                     if (evt.repo_path !== activeRepo.path) return;
                     updateLoading(
                       `${tr("cmd.pushing", "Pushing…")} ${evt.percentage}%`,
-                      evt.total > 0
-                        ? `${evt.current}/${evt.total} objects`
-                        : undefined,
+                      formatPushProgressDetail(evt),
                     );
                   }),
               );

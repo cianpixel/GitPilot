@@ -27,6 +27,20 @@ export function formatBytes(bytes?: number | null, fallback = "0 B"): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+export function formatPushProgressDetail(evt: {
+  stage?: string;
+  percentage: number;
+  current: number;
+  total: number;
+  bytes: number;
+}): string {
+  const stageName = evt.stage || "Writing objects";
+  const pctStr = `${evt.percentage}%`;
+  const countStr = evt.total > 0 ? ` (${evt.current}/${evt.total})` : "";
+  const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
+  return `${stageName}: ${pctStr}${countStr}${sizeStr ? ` • ${sizeStr}` : ""}`;
+}
+
 export {
   areContentsEqual,
   cleanPath,

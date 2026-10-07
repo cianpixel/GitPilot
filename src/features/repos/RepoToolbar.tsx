@@ -27,7 +27,7 @@ import { ShareDialog } from "@/features/repos/ShareDialog";
 import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
 import { notify } from "@/lib/toast";
 import { t as tr } from "i18next";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatPushProgressDetail } from "@/lib/utils";
 
 interface Props {
   refreshKey: number;
@@ -175,14 +175,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
             if (evt.repo_path !== repoPath) return;
-            const stageName = evt.stage || "Writing objects";
-            const pctStr = `${evt.percentage}%`;
-            const countStr = evt.total > 0 ? ` (${evt.current}/${evt.total})` : "";
-            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
-            const detailStr = `${stageName}: ${pctStr}${countStr}${sizeStr ? ` • ${sizeStr}` : ""}`;
             updateLoading(
               tr("toolbar.pushing", { defaultValue: "Pushing…" }),
-              detailStr,
+              formatPushProgressDetail(evt),
             );
           }),
       );
