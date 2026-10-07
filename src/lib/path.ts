@@ -264,6 +264,7 @@ export function getImageMimeType(pathOrExt?: string | null): string {
  * toImageDataUrl("iVBOR...", "photo.png") // => "data:image/png;base64,iVBOR..."
  */
 export function toImageDataUrl(base64Content: string, pathOrExt?: string | null): string {
+  if (!base64Content || base64Content.startsWith("data:")) return base64Content;
   const mime = getImageMimeType(pathOrExt);
   return `data:${mime};base64,${base64Content}`;
 }
@@ -280,5 +281,20 @@ export function normalizeLineEndings(text?: string | null): string {
  */
 export function areContentsEqual(a?: string | null, b?: string | null): boolean {
   return normalizeLineEndings(a) === normalizeLineEndings(b);
+}
+
+/**
+ * Detects whether a string uses CRLF or LF line endings.
+ */
+export function detectLineEnding(text?: string | null): "CRLF" | "LF" | null {
+  if (!text) return null;
+  return text.includes("\r\n") ? "CRLF" : text.includes("\n") ? "LF" : null;
+}
+
+/**
+ * Checks whether two non-empty text contents differ only in line endings (CRLF vs LF).
+ */
+export function isLineEndingsDiffOnly(a?: string | null, b?: string | null): boolean {
+  return Boolean(a && b && a !== b && areContentsEqual(a, b));
 }
 

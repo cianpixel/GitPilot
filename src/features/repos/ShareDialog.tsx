@@ -111,28 +111,18 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
     );
   }, [remoteRepos, filter]);
 
-  async function handleSelectExisting(repo: ipc.RemoteRepoView) {
-    if (!selectedAccountId) return;
+  async function setOrAddOriginRemote(repoPath: string, remoteUrl: string) {
+    const remotes = await ipc.git.remotes(repoPath).catch(() => []);
+    if (!remotes.some((r) => r.name === "origin")) {
+      await ipc.git.addRemote(repoPath, "origin", remoteUrl).catch(() => {});
+    } else {
+      await ipc.git.setRemoteUrl(repoPath, "origin", remoteUrl, null).catch(() => {});
+    }
+  }
 
-    // Close modal immediately so user returns to workspace while push progresses
-    onClose();
-
+  async function pushOrigin(branchName: string, successMessage?: string) {
     useRepoStore.getState().setIsPushing(true);
     try {
-      const remoteUrl = repo.html_url.endsWith(".git")
-        ? repo.html_url
-        : `${repo.html_url}.git`;
-
-      const remotes = await ipc.git.remotes(effectiveRepoPath).catch(() => []);
-      if (!remotes.some((r) => r.name === "origin")) {
-        await ipc.git.addRemote(effectiveRepoPath, "origin", remoteUrl).catch(() => {});
-      } else {
-        await ipc.git.setRemoteUrl(effectiveRepoPath, "origin", remoteUrl, null).catch(() => {});
-      }
-
-      const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
-      const branchName = branchInfo?.name || "main";
-
       await notify.promise(
         ipc.remote.push({
           repo_path: effectiveRepoPath,
@@ -143,17 +133,41 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         }),
         {
           loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
-          success: t("share.pushed", `Pushed to ${repo.full_name}`),
+          success: successMessage ?? t("toolbar.pushed", { defaultValue: "Pushed to origin" }),
           error: (err) =>
             `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
         },
+        (updateLoading) =>
+          ipc.onPushProgress((evt) => {
+            if (evt.repo_path !== effectiveRepoPath) return;
+            updateLoading(
+              `${t("toolbar.pushing", { defaultValue: "Pushing…" })} ${evt.percentage}%`,
+              formatPushProgressDetail(evt),
+            );
+          }),
       );
       onPushed?.();
-    } catch (e) {
-      notify.error(e);
+    } catch {
+      /* error toasted by promise */
     } finally {
       useRepoStore.getState().setIsPushing(false);
+      setBusy(false);
     }
+  }
+
+  async function handleSelectExisting(repo: ipc.RemoteRepoView) {
+    if (!selectedAccountId) return;
+    onClose();
+
+    const remoteUrl = repo.html_url.endsWith(".git")
+      ? repo.html_url
+      : `${repo.html_url}.git`;
+
+    await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
+    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+    const branchName = branchInfo?.name || "main";
+
+    await pushOrigin(branchName, t("share.pushed", `Pushed to ${repo.full_name}`));
   }
 
   async function handleCreateAndPush() {
@@ -187,89 +201,26 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
     onClose();
 
     // Phase 2: Add remote & push via push progress toast
-    useRepoStore.getState().setIsPushing(true);
-    try {
-      const remoteUrl =
-        account?.provider === "gitlab"
-          ? `https://gitlab.com/${account.username}/${repoName}.git`
-          : `https://github.com/${account?.username || ""}/${repoName}.git`;
+    const remoteUrl =
+      account?.provider === "gitlab"
+        ? `https://gitlab.com/${account.username}/${repoName}.git`
+        : `https://github.com/${account?.username || ""}/${repoName}.git`;
 
-      const remotes = await ipc.git.remotes(effectiveRepoPath).catch(() => []);
-      if (!remotes.some((r) => r.name === "origin")) {
-        await ipc.git.addRemote(effectiveRepoPath, "origin", remoteUrl).catch(() => {});
-      } else {
-        await ipc.git.setRemoteUrl(effectiveRepoPath, "origin", remoteUrl, null).catch(() => {});
-      }
+    await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
+    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+    const branchName = branchInfo?.name || "main";
 
-      const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
-      const branchName = branchInfo?.name || "main";
-
-      await notify.promise(
-        ipc.remote.push({
-          repo_path: effectiveRepoPath,
-          remote: "origin",
-          branch: branchName,
-          force: false,
-          account_id: selectedAccountId,
-        }),
-        {
-          loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
-          success: t("toolbar.pushed", { defaultValue: "Pushed to origin", remote: "origin" }).replace("{{remote}}", "origin"),
-          error: (err) => `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
-        },
-        (updateLoading) =>
-          ipc.onPushProgress((evt) => {
-            if (evt.repo_path !== effectiveRepoPath) return;
-            updateLoading(
-              t("toolbar.pushing", { defaultValue: "Pushing…" }),
-              formatPushProgressDetail(evt),
-            );
-          }),
-      );
-      onPushed?.();
-    } catch {
-      /* error toasted by promise */
-    } finally {
-      useRepoStore.getState().setIsPushing(false);
-      setBusy(false);
-    }
+    await pushOrigin(branchName);
   }
 
   async function handlePushExisting() {
     if (!selectedAccountId) return;
+    onClose();
+
     const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
     const branchName = branchInfo?.name || "main";
 
-    // Close modal immediately so user returns to workspace while push progresses
-    onClose();
-
-    try {
-      await notify.promise(
-        ipc.remote.push({
-          repo_path: effectiveRepoPath,
-          remote: "origin",
-          branch: branchName,
-          force: false,
-          account_id: selectedAccountId,
-        }),
-        {
-          loading: t("toolbar.pushing", "Pushing…"),
-          success: t("toolbar.pushed", "Pushed to origin"),
-          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.getErrorMessage(err)}`,
-        },
-        (updateLoading) =>
-          ipc.onPushProgress((evt) => {
-            if (evt.repo_path !== effectiveRepoPath) return;
-            updateLoading(
-              `${t("toolbar.pushing", "Pushing…")} ${evt.percentage}%`,
-              formatPushProgressDetail(evt),
-            );
-          }),
-      );
-      onPushed?.();
-    } catch {
-      /* error toasted */
-    }
+    await pushOrigin(branchName);
   }
 
   const account = accounts.find((a) => a.id === selectedAccountId);

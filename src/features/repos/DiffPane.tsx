@@ -25,7 +25,7 @@ import {
   FileCode2,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
-import { cn, pathsEqual, isImagePath, areContentsEqual } from "@/lib/utils";
+import { cn, pathsEqual, isImagePath, detectLineEnding, isLineEndingsDiffOnly } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useThemeStore, useIsDark } from "@/app/theme";
@@ -298,15 +298,8 @@ export function DiffPane({
     };
   }, [repoPath, activeFileDiff, target, refreshKey, commitContext]);
 
-  const originalLineEnding = useMemo(() => {
-    if (!originalContent) return null;
-    return originalContent.includes("\r\n") ? "CRLF" : originalContent.includes("\n") ? "LF" : null;
-  }, [originalContent]);
-
-  const modifiedLineEnding = useMemo(() => {
-    if (!modifiedContent) return null;
-    return modifiedContent.includes("\r\n") ? "CRLF" : modifiedContent.includes("\n") ? "LF" : null;
-  }, [modifiedContent]);
+  const originalLineEnding = useMemo(() => detectLineEnding(originalContent), [originalContent]);
+  const modifiedLineEnding = useMemo(() => detectLineEnding(modifiedContent), [modifiedContent]);
 
   // Stage / Unstage actions
   async function stage(file: ipc.FileDiff) {
@@ -477,21 +470,32 @@ export function DiffPane({
     contentRef.current = { original: originalContent, modified: modifiedContent, lang: fileLang };
   }, [originalContent, modifiedContent, fileLang]);
 
-  // Callback ref to instantiate Monaco DiffEditor as soon as the container node is attached to the DOM
+  const optionsRef = useRef({ isSideBySide, ignoreWhitespace, wordWrap });
+  useEffect(() => {
+    optionsRef.current = { isSideBySide, ignoreWhitespace, wordWrap };
+  }, [isSideBySide, ignoreWhitespace, wordWrap]);
+
+  const updateModelsRef = useRef(updateModels);
+  useEffect(() => {
+    updateModelsRef.current = updateModels;
+  }, [updateModels]);
+
+  // Stable callback ref to instantiate Monaco DiffEditor once when container node is attached to the DOM
   const setEditorContainer = useCallback(
     (node: HTMLDivElement | null) => {
       if (node) {
         if (diffEditorRef.current) return;
 
         const currentTheme = useThemeStore.getState().isDark ? "gitpilot-dark" : "vs";
+        const currentOpts = optionsRef.current;
 
         const editor = monaco.editor.createDiffEditor(node, {
           readOnly: true,
           originalEditable: false,
-          renderSideBySide: isSideBySide,
-          ignoreTrimWhitespace: ignoreWhitespace,
-          wordWrap: wordWrap ? "on" : "off",
-          diffWordWrap: wordWrap ? "on" : "off",
+          renderSideBySide: currentOpts.isSideBySide,
+          ignoreTrimWhitespace: currentOpts.ignoreWhitespace,
+          wordWrap: currentOpts.wordWrap ? "on" : "off",
+          diffWordWrap: currentOpts.wordWrap ? "on" : "off",
           enableSplitViewResizing: true,
           diffAlgorithm: "advanced",
           renderOverviewRuler: true,
@@ -524,7 +528,7 @@ export function DiffPane({
         monaco.editor.setTheme(currentTheme);
 
         // Immediately attach current models
-        updateModels(contentRef.current.original, contentRef.current.modified, contentRef.current.lang);
+        updateModelsRef.current(contentRef.current.original, contentRef.current.modified, contentRef.current.lang);
       } else {
         if (diffEditorRef.current) {
           diffEditorRef.current.setModel(null);
@@ -541,7 +545,7 @@ export function DiffPane({
         }
       }
     },
-    [updateModels, isSideBySide, ignoreWhitespace, wordWrap],
+    [],
   );
 
   // Update Options & Theme dynamically
@@ -657,11 +661,7 @@ export function DiffPane({
     );
   }
 
-  const isLineEndingsOnly =
-    originalContent !== "" &&
-    modifiedContent !== "" &&
-    areContentsEqual(originalContent, modifiedContent) &&
-    originalContent !== modifiedContent;
+  const isLineEndingsOnly = isLineEndingsDiffOnly(originalContent, modifiedContent);
 
   const statusBadge = getStatusBadge(activeFileDiff.status);
   const StatusIcon = statusBadge.icon;
