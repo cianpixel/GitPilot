@@ -20,7 +20,7 @@ import {
   WrapText,
   FileCode,
 } from "lucide-react";
-import { monaco } from "@/lib/monaco";
+import { monaco, scheduleAutoJumpToFirstDiff } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
 import { useIsDark } from "@/app/theme";
 import { useSettingsStore } from "@/app/settings";
@@ -327,44 +327,7 @@ export function SftpDiffViewer({
     });
 
     // Auto-jump to first diff
-    const jumpToFirstDiff = () => {
-      const editor = diffEditorRef.current;
-      if (!editor) return false;
-      const lineChanges = editor.getLineChanges();
-      if (!lineChanges || lineChanges.length === 0) return false;
-      const firstChange = lineChanges[0];
-      const startLine = firstChange.modifiedStartLineNumber || firstChange.originalStartLineNumber || 1;
-      const modEditor = editor.getModifiedEditor();
-      modEditor.revealLineInCenter(startLine);
-      return true;
-    };
-
-    let didJump = jumpToFirstDiff();
-    if (!didJump) {
-      const disposable = diffEditorRef.current.onDidUpdateDiff(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      });
-      const t1 = setTimeout(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      }, 100);
-      const t2 = setTimeout(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      }, 300);
-      return () => {
-        disposable.dispose();
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
-    }
+    return scheduleAutoJumpToFirstDiff(diffEditorRef.current);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Initial options applied on creation; dynamic toggles managed below
   }, [cleanRel, localContent, remoteContent, loading, error, isImageFile, isBinaryFile]);
 

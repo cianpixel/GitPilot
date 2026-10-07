@@ -733,7 +733,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     return () => {
       useDropRoutingStore.getState().setSftpDropHandler(null);
     };
-  }, [activeProfileId, loadRemoteDirectory, t]);
+  }, [activeProfileId, loadRemoteDirectory, setRemoteExpanded, t]);
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, item: SftpRemoteItem) => {

@@ -216,6 +216,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const markDirtyRef = useRef(markDirty);
   markDirtyRef.current = markDirty;
 
+  const isSftpRef = useRef(isSftp);
+  isSftpRef.current = isSftp;
+
   // Flush any pending debounced draft content into Zustand
   const flushDebouncedDraft = useCallback(() => {
     if (debounceTimerRef.current) {
@@ -825,7 +828,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           if (!curPath) return;
 
           const state = useEditorStore.getState();
-          const currentTab = (isSftp ? state.remoteOpenTabs : state.openTabs).find(
+          const currentTab = (isSftpRef.current ? state.remoteOpenTabs : state.openTabs).find(
             (t) => pathsEqual(t.path, curPath),
           );
           const currentModel = editor.getModel();

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -90,7 +90,7 @@ export function ReleaseDialog({
   const [newTagPushRemote, setNewTagPushRemote] = useState<boolean>(true);
 
   // Sync tags and auto-detect latest tag on open / refresh
-  const loadTags = async () => {
+  const loadTags = useCallback(async () => {
     if (!repoPath) return;
     setLoadingTags(true);
     try {
@@ -141,7 +141,7 @@ export function ReleaseDialog({
     } finally {
       setLoadingTags(false);
     }
-  };
+  }, [repoPath, accountId]);
 
   useEffect(() => {
     if (!open || !repoPath) return;
@@ -149,7 +149,7 @@ export function ReleaseDialog({
     setCustomTag("");
     setMessage("");
     void loadTags();
-  }, [open, repoPath]);
+  }, [open, repoPath, loadTags]);
 
   const parsed = parseSemver(latestTag);
   const prefix = parsed?.prefix ?? "v";
