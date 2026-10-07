@@ -6,7 +6,7 @@ import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { notify } from "@/lib/toast";
-import { cn, formatBytes, getFileName } from "@/lib/utils";
+import { cn, formatPushProgressDetail, getFileName } from "@/lib/utils";
 
 interface Props {
   open: boolean;
@@ -220,14 +220,9 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
             if (evt.repo_path !== effectiveRepoPath) return;
-            const stageName = evt.stage || "Writing objects";
-            const pctStr = `${evt.percentage}%`;
-            const countStr = evt.total > 0 ? ` (${evt.current}/${evt.total})` : "";
-            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
-            const detailStr = `${stageName}: ${pctStr}${countStr}${sizeStr ? ` • ${sizeStr}` : ""}`;
             updateLoading(
               t("toolbar.pushing", { defaultValue: "Pushing…" }),
-              detailStr,
+              formatPushProgressDetail(evt),
             );
           }),
       );
@@ -265,15 +260,9 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
             if (evt.repo_path !== effectiveRepoPath) return;
-            const pctStr = `${evt.percentage}%`;
-            const sizeStr = evt.bytes > 0 ? formatBytes(evt.bytes) : "";
-            const detailStr =
-              evt.total > 0
-                ? `${evt.current}/${evt.total} objects${sizeStr ? ` (${sizeStr})` : ""}`
-                : sizeStr;
             updateLoading(
-              `${t("toolbar.pushing", "Pushing…")} ${pctStr}`,
-              detailStr || undefined,
+              `${t("toolbar.pushing", "Pushing…")} ${evt.percentage}%`,
+              formatPushProgressDetail(evt),
             );
           }),
       );

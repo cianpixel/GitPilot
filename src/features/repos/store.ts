@@ -19,6 +19,36 @@ interface RepoState {
   restoreReposOrder: (savedOrderStr: string) => void;
 }
 
+const sortByAddedAtDesc = (a: ipc.RepoRecord, b: ipc.RepoRecord) =>
+  new Date(b.added_at).getTime() - new Date(a.added_at).getTime();
+
+function parseRepoOrderIds(raw: string | null): string[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRepoOrderIds(ids: string[]) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(ids));
+  } catch {
+    /* ignore */
+  }
+}
+
+function sortReposByIdOrder(repos: ipc.RepoRecord[], orderIds: string[]): ipc.RepoRecord[] {
+  const orderMap = new Map(orderIds.map((id, index) => [id, index]));
+  return repos.sort((a, b) => {
+    const idxA = orderMap.get(a.id) ?? 9999;
+    const idxB = orderMap.get(b.id) ?? 9999;
+    return idxA - idxB;
+  });
+}
+
 export const useRepoStore = create<RepoState>((set, get) => ({
   repos: [],
   activeRepoId: null,
@@ -26,41 +56,20 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   setIsPushing: (pushing) => set({ isPushing: pushing }),
   async loadRepos() {
     const repos = await ipc.repos.list();
-    const savedOrderStr = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
-    if (savedOrderStr) {
-      try {
-        let orderIds: string[] = JSON.parse(savedOrderStr);
-        // Find any repo in `repos` whose ID is NOT in `orderIds` (e.g. newly added repos)
-        const existingIdSet = new Set(orderIds);
-        const unindexed = repos.filter((r) => !existingIdSet.has(r.id));
-        if (unindexed.length > 0) {
-          // Sort new repos by added_at descending (newest first)
-          unindexed.sort(
-            (a, b) =>
-              new Date(b.added_at).getTime() - new Date(a.added_at).getTime(),
-          );
-          // Prepend newly added repos to the top of the order
-          orderIds = [...unindexed.map((r) => r.id), ...orderIds];
-          localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(orderIds));
-        }
-
-        const orderMap = new Map(orderIds.map((id, index) => [id, index]));
-        repos.sort((a, b) => {
-          const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
-          const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
-          return idxA - idxB;
-        });
-      } catch {
-        /* ignore */
+    const orderIds = parseRepoOrderIds(localStorage.getItem(STORAGE_KEYS.REPOS_ORDER));
+    if (orderIds) {
+      const existingIdSet = new Set(orderIds);
+      const unindexed = repos.filter((r) => !existingIdSet.has(r.id));
+      let currentOrder = orderIds;
+      if (unindexed.length > 0) {
+        unindexed.sort(sortByAddedAtDesc);
+        currentOrder = [...unindexed.map((r) => r.id), ...orderIds];
+        saveRepoOrderIds(currentOrder);
       }
+      sortReposByIdOrder(repos, currentOrder);
     } else {
-      // Default order: newest added first
-      repos.sort(
-        (a, b) =>
-          new Date(b.added_at).getTime() - new Date(a.added_at).getTime(),
-      );
-      const ids = repos.map((r) => r.id);
-      localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(ids));
+      repos.sort(sortByAddedAtDesc);
+      saveRepoOrderIds(repos.map((r) => r.id));
     }
 
     const currentActiveId = get().activeRepoId;
@@ -115,15 +124,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
   async removeRepo(id) {
     await ipc.repos.remove(id);
-    const savedOrderStr = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
-    if (savedOrderStr) {
-      try {
-        const orderIds: string[] = JSON.parse(savedOrderStr);
-        const nextOrder = orderIds.filter((orderId) => orderId !== id);
-        localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(nextOrder));
-      } catch {
-        /* ignore */
-      }
+    const orderIds = parseRepoOrderIds(localStorage.getItem(STORAGE_KEYS.REPOS_ORDER));
+    if (orderIds) {
+      saveRepoOrderIds(orderIds.filter((orderId) => orderId !== id));
     }
     const next = get().repos.filter((r) => r.id !== id);
     set({
@@ -144,8 +147,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     set({ activeRepoId: id });
   },
   reorderRepos(newOrder) {
-    const ids = newOrder.map((r) => r.id);
-    localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(ids));
+    saveRepoOrderIds(newOrder.map((r) => r.id));
     set({ repos: newOrder });
   },
   getReposOrder() {
@@ -156,17 +158,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const current = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
     if (current === savedOrderStr) return;
     localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, savedOrderStr);
-    try {
-      const orderIds: string[] = JSON.parse(savedOrderStr);
-      const orderMap = new Map(orderIds.map((id, index) => [id, index]));
-      const sorted = [...get().repos].sort((a, b) => {
-        const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
-        const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
-        return idxA - idxB;
-      });
+    const orderIds = parseRepoOrderIds(savedOrderStr);
+    if (orderIds) {
+      const sorted = sortReposByIdOrder([...get().repos], orderIds);
       set({ repos: sorted });
-    } catch {
-      /* ignore */
     }
   },
 }));
