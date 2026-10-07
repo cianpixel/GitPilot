@@ -25,7 +25,7 @@ import {
   FileCode2,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
-import { cn } from "@/lib/utils";
+import { cn, pathsEqual } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useThemeStore } from "@/app/theme";
@@ -199,12 +199,7 @@ export function DiffPane({
         if (cancelled) return;
         // If focusPath is specified, verify if it exists in current diff list
         if (focusPath && d.length > 0) {
-          const focus = focusPath.replace(/\\/g, "/");
-          const found = d.some((f) => {
-            const newP = f.path.replace(/\\/g, "/");
-            const oldP = (f.old_path ?? "").replace(/\\/g, "/");
-            return newP === focus || oldP === focus;
-          });
+          const found = d.some((f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath));
           // If not found in current target, try alternate target as smart fallback!
           if (!found) {
             const alternateTarget: ipc.DiffTarget =
@@ -216,11 +211,9 @@ export function DiffPane({
             try {
               const altDiff = await ipc.repos.diff(repoPath, alternateTarget);
               if (cancelled) return;
-              const foundInAlt = altDiff.some((f) => {
-                const newP = f.path.replace(/\\/g, "/");
-                const oldP = (f.old_path ?? "").replace(/\\/g, "/");
-                return newP === focus || oldP === focus;
-              });
+              const foundInAlt = altDiff.some(
+                (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
+              );
               if (foundInAlt) {
                 setDiffList(altDiff);
                 onTargetChange?.(alternateTarget);
@@ -244,13 +237,10 @@ export function DiffPane({
   const activeFileDiff: ipc.FileDiff | null = useMemo(() => {
     if (!diffList || diffList.length === 0) return null;
     if (focusPath) {
-      const focus = focusPath.replace(/\\/g, "/");
       return (
-        diffList.find((f) => {
-          const newPath = f.path.replace(/\\/g, "/");
-          const oldPath = (f.old_path ?? "").replace(/\\/g, "/");
-          return newPath === focus || oldPath === focus;
-        }) ?? null
+        diffList.find(
+          (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
+        ) ?? null
       );
     }
     return diffList[0];
@@ -259,11 +249,9 @@ export function DiffPane({
   // File navigation index
   const currentIndex = useMemo(() => {
     if (!diffList || !activeFileDiff) return -1;
-    return diffList.findIndex((f) => {
-      const activeP = (activeFileDiff.old_path ?? activeFileDiff.path).replace(/\\/g, "/");
-      const itemP = (f.old_path ?? f.path).replace(/\\/g, "/");
-      return activeP === itemP;
-    });
+    return diffList.findIndex((f) =>
+      pathsEqual(f.old_path ?? f.path, activeFileDiff.old_path ?? activeFileDiff.path),
+    );
   }, [diffList, activeFileDiff]);
 
   const hasPrevFile = currentIndex > 0;

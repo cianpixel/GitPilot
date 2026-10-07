@@ -1,0 +1,177 @@
+/**
+ * Centralized file and folder path utilities for GitPilot.
+ *
+ * Normalizes differences between Windows (backslashes `\`, drive letters, case-insensitivity)
+ * and Unix/SFTP (forward slashes `/`), eliminating repetitive regex-based string replacements.
+ */
+
+/**
+ * Standardizes a file or directory path:
+ * - Trims surrounding whitespace.
+ * - Converts all backslashes `\` to forward slashes `/`.
+ * - Strips redundant trailing slashes (preserves root `/`).
+ * - Preserves character casing.
+ *
+ * @example
+ * cleanPath("C:\\Users\\TiMi\\Repo\\") // => "C:/Users/TiMi/Repo"
+ * cleanPath("/var/www/html/")          // => "/var/www/html"
+ * cleanPath("/")                       // => "/"
+ * cleanPath("")                        // => ""
+ */
+export function cleanPath(p?: string | null): string {
+  if (!p) return "";
+  const trimmed = p.trim().replace(/\\/g, "/");
+  if (trimmed === "/" || !trimmed) return trimmed;
+  return trimmed.replace(/\/+$/, "");
+}
+
+/**
+ * Standardizes a relative path within a workspace or directory:
+ * - Converts backslashes `\` to forward slashes `/`.
+ * - Strips leading slashes (`^/+`) and trailing slashes (`/+$`).
+ * - Preserves character casing.
+ *
+ * @example
+ * cleanRelPath("\\src\\features\\index.ts") // => "src/features/index.ts"
+ * cleanRelPath("/assets/images/")           // => "assets/images"
+ */
+export function cleanRelPath(p?: string | null): string {
+  if (!p) return "";
+  return p
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+}
+
+/**
+ * Safely joins a base directory with one or more relative path segments using forward slashes.
+ *
+ * @example
+ * joinPath("C:/repo", "src/foo.ts")    // => "C:/repo/src/foo.ts"
+ * joinPath("C:\\repo\\", "\\src\\")    // => "C:/repo/src"
+ */
+export function joinPath(
+  base?: string | null,
+  ...segments: (string | null | undefined)[]
+): string {
+  const cleanBase = cleanPath(base);
+  const cleanSegments = segments.map((s) => cleanRelPath(s)).filter(Boolean);
+
+  if (!cleanBase) {
+    return cleanSegments.join("/");
+  }
+  if (cleanSegments.length === 0) {
+    return cleanBase;
+  }
+  if (cleanBase === "/") {
+    return `/${cleanSegments.join("/")}`;
+  }
+  return `${cleanBase}/${cleanSegments.join("/")}`;
+}
+
+/**
+ * Normalizes file paths for reliable cross-platform comparison:
+ * - Standardizes slashes and removes trailing slashes.
+ * - Lowercases for case-insensitive matching on Windows.
+ *
+ * @example
+ * normalizePath("C:\\Users\\TiMi\\Repo\\") // => "c:/users/timi/repo"
+ */
+export function normalizePath(p?: string | null): string {
+  return cleanPath(p).toLowerCase();
+}
+
+/**
+ * Normalizes relative paths for reliable cross-platform comparison:
+ * - Standardizes slashes and removes leading/trailing slashes.
+ * - Lowercases for case-insensitive matching.
+ *
+ * @example
+ * normalizeRelPath("\\src\\features\\index.ts") // => "src/features/index.ts"
+ */
+export function normalizeRelPath(p?: string | null): string {
+  return cleanRelPath(p).toLowerCase();
+}
+
+/**
+ * Checks if two paths are equivalent under cross-platform comparison rules.
+ *
+ * @example
+ * pathsEqual("C:\\Repo", "c:/repo/") // => true
+ */
+export function pathsEqual(a?: string | null, b?: string | null): boolean {
+  return normalizePath(a) === normalizePath(b);
+}
+
+/**
+ * Strips a base prefix from a path and returns the clean relative path.
+ * Ensures the prefix is matched as a complete directory segment.
+ *
+ * @example
+ * stripPrefix("/var/www/html/index.php", "/var/www/html") // => "index.php"
+ * stripPrefix("/var/www_backup", "/var/www")             // => "var/www_backup" (no match)
+ */
+export function stripPrefix(fullPath?: string | null, prefix?: string | null): string {
+  const cleanFull = cleanPath(fullPath);
+  const cleanPref = cleanPath(prefix);
+  if (!cleanFull) return "";
+  if (!cleanPref) return cleanRelPath(cleanFull);
+
+  const fullLower = cleanFull.toLowerCase();
+  const prefLower = cleanPref.toLowerCase();
+
+  if (prefLower === "/") {
+    return cleanRelPath(cleanFull);
+  }
+
+  if (fullLower === prefLower) {
+    return "";
+  }
+
+  if (fullLower.startsWith(prefLower + "/")) {
+    return cleanRelPath(cleanFull.slice(cleanPref.length + 1));
+  }
+
+  return cleanRelPath(cleanFull);
+}
+
+/**
+ * Extracts the trailing file or directory name from a path.
+ *
+ * @example
+ * getFileName("C:/repo/src/App.tsx") // => "App.tsx"
+ * getFileName("/var/www/html/")      // => "html"
+ */
+export function getFileName(p?: string | null): string {
+  if (!p) return "";
+  const clean = cleanPath(p);
+  const parts = clean.split("/").filter(Boolean);
+  return parts.pop() || clean;
+}
+
+/**
+ * Extracts the parent directory path from a path.
+ *
+ * @example
+ * getDirName("C:/repo/src/App.tsx") // => "C:/repo/src"
+ * getDirName("/var/www/html")       // => "/var/www"
+ * getDirName("/var")                // => "/"
+ */
+export function getDirName(p?: string | null): string {
+  if (!p) return "";
+  const clean = cleanPath(p);
+  const lastSlash = clean.lastIndexOf("/");
+  if (lastSlash === -1) return "";
+  if (lastSlash === 0) return "/";
+  return clean.slice(0, lastSlash);
+}
+
+/**
+ * Checks if a path is a Unix/remote absolute path (starts with `/` or `\`, not a drive letter like `C:`).
+ */
+export function isRemotePath(p?: string | null): boolean {
+  if (!p) return false;
+  const trimmed = p.trim();
+  return trimmed.startsWith("/") || trimmed.startsWith("\\");
+}

@@ -6,7 +6,7 @@ import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { notify } from "@/lib/toast";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, cleanPath } from "@/lib/utils";
 
 interface Props {
   open: boolean;
@@ -68,7 +68,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
   const repoDefaultName = useMemo(() => {
     if (activeRepo?.name) return activeRepo.name;
     if (!effectiveRepoPath) return "";
-    const parts = effectiveRepoPath.replace(/\\/g, "/").split("/").filter(Boolean);
+    const parts = cleanPath(effectiveRepoPath).split("/").filter(Boolean);
     return parts[parts.length - 1] || "";
   }, [activeRepo?.name, effectiveRepoPath]);
 

@@ -22,7 +22,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
-import { cn, normalizePath } from "@/lib/utils";
+import { cn, normalizePath, cleanPath, pathsEqual } from "@/lib/utils";
 import { useSettingsStore } from "@/app/settings";
 
 interface Props {
@@ -186,7 +186,7 @@ export function AddRepoDialog({
   // Helpers for path construction
   const buildTargetPath = (parent: string, repoName: string) => {
     if (!parent) return repoName;
-    const cleanParent = parent.replace(/[\\/]+$/, "");
+    const cleanParent = cleanPath(parent);
     const sep = parent.includes("/") ? "/" : "\\";
     return `${cleanParent}${sep}${repoName}`;
   };
@@ -198,7 +198,7 @@ export function AddRepoDialog({
     } else if (!accountDest) {
       setAccountDest(repo.name);
     } else {
-      const clean = accountDest.replace(/[\\/]+$/, "");
+      const clean = cleanPath(accountDest);
       const lastSlash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
       if (lastSlash > -1) {
         const parent = clean.substring(0, lastSlash);
@@ -348,10 +348,8 @@ export function AddRepoDialog({
       notify.warning(t("empty.cloneHint", "URL and destination are required"));
       return;
     }
-    const cleanDest = dest.trim().replace(/\\/g, "/");
-    const existing = repos.find(
-      (r) => normalizePath(r.path) === normalizePath(cleanDest),
-    );
+    const cleanDest = cleanPath(dest);
+    const existing = repos.find((r) => pathsEqual(r.path, cleanDest));
     if (existing) {
       notify.warning(
         t(
@@ -407,9 +405,7 @@ export function AddRepoDialog({
       );
       return;
     }
-    const existing = repos.find(
-      (r) => normalizePath(r.path) === normalizePath(finalDest),
-    );
+    const existing = repos.find((r) => pathsEqual(r.path, finalDest));
     if (existing) {
       notify.warning(
         t(

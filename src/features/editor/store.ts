@@ -1,5 +1,13 @@
 import { create } from "zustand";
 import { monaco } from "@/lib/monaco";
+import {
+  cleanPath,
+  cleanRelPath,
+  getFileName,
+  isRemotePath,
+  normalizePath,
+  pathsEqual,
+} from "@/lib/path";
 
 export interface EditorTab {
   path: string; // relative path e.g. "src/App.tsx" or remote path e.g. "/var/www/index.php"
@@ -80,18 +88,11 @@ interface EditorState {
   resetAll: () => void;
 }
 
-function getFileName(path: string): string {
-  const parts = path.split(/[/\\]/);
-  return parts[parts.length - 1] || path;
-}
-
-export function isRemotePath(path: string): boolean {
-  return path.startsWith("/") || path.startsWith("\\");
-}
+export { isRemotePath };
 
 function normalizeRepoKey(path: string | null | undefined): string {
   if (!path) return "";
-  return path.replace(/\\/g, "/").toLowerCase();
+  return normalizePath(path);
 }
 
 export function detectLanguage(path: string): string {
@@ -261,7 +262,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     isRemote,
   ) => {
     const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
     const lang = detectLanguage(path);
     const isImg = isImage || isImagePath(path);
     const isRemoteTarget =
@@ -270,9 +270,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         : state.viewMode === "sftp" || path.startsWith("/") || path.startsWith("\\");
 
     if (isRemoteTarget) {
-      const existing = state.remoteOpenTabs.find(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const existing = state.remoteOpenTabs.find((t) => pathsEqual(t.path, path));
       let nextRemoteTabs: EditorTab[];
       if (existing) {
         const updates: Partial<EditorTab> = {};
@@ -288,7 +286,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         updates.isImage = isImg;
         updates.isRemote = true;
         nextRemoteTabs = state.remoteOpenTabs.map((t) =>
-          t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+          pathsEqual(t.path, path) ? { ...t, ...updates } : t,
         );
       } else {
         const newTab: EditorTab = {
@@ -313,9 +311,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         viewMode: "sftp",
       });
     } else {
-      const existing = state.openTabs.find(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const existing = state.openTabs.find((t) => pathsEqual(t.path, path));
       let nextTabs: EditorTab[];
       if (existing) {
         const updates: Partial<EditorTab> = {};
@@ -331,7 +327,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         updates.isImage = isImg;
         updates.isRemote = false;
         nextTabs = state.openTabs.map((t) =>
-          t.path.replace(/\\/g, "/") === cleanPath ? { ...t, ...updates } : t,
+          pathsEqual(t.path, path) ? { ...t, ...updates } : t,
         );
       } else {
         const newTab: EditorTab = {
@@ -376,7 +372,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openDiffTab: (relativePath: string) => {
     const state = get();
-    const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const cleanRel = cleanRelPath(relativePath);
     const diffPath = `diff:${cleanRel}`;
     const fileName = cleanRel.split("/").pop() || cleanRel;
     const isRemoteTarget = state.viewMode === "sftp";
@@ -429,27 +425,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   closeTab: (path, isRemote) => {
     const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
     const isRemoteTarget =
       isRemote !== undefined
         ? isRemote
         : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
 
     if (isRemoteTarget) {
-      const tabIndex = state.remoteOpenTabs.findIndex(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const tabIndex = state.remoteOpenTabs.findIndex((t) => pathsEqual(t.path, path));
       if (tabIndex === -1) return;
 
-      const remaining = state.remoteOpenTabs.filter(
-        (t) => t.path.replace(/\\/g, "/") !== cleanPath,
-      );
+      const remaining = state.remoteOpenTabs.filter((t) => !pathsEqual(t.path, path));
       let nextActive = state.activeRemoteTabPath;
 
       if (
         state.activeRemoteTabPath &&
-        state.activeRemoteTabPath.replace(/\\/g, "/") === cleanPath
+        pathsEqual(state.activeRemoteTabPath, path)
       ) {
         if (remaining.length === 0) {
           nextActive = null;
@@ -465,19 +456,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeRemoteTabPath: nextActive,
       });
     } else {
-      const tabIndex = state.openTabs.findIndex(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const tabIndex = state.openTabs.findIndex((t) => pathsEqual(t.path, path));
       if (tabIndex === -1) return;
 
-      const remaining = state.openTabs.filter(
-        (t) => t.path.replace(/\\/g, "/") !== cleanPath,
-      );
+      const remaining = state.openTabs.filter((t) => !pathsEqual(t.path, path));
       let nextActive = state.activeTabPath;
 
       if (
         state.activeTabPath &&
-        state.activeTabPath.replace(/\\/g, "/") === cleanPath
+        pathsEqual(state.activeTabPath, path)
       ) {
         if (remaining.length === 0) {
           nextActive = null;
@@ -504,26 +491,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   closeOtherTabs: (path, isRemote) => {
     const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
     const isRemoteTarget =
       isRemote !== undefined
         ? isRemote
         : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
 
     if (isRemoteTarget) {
-      const keepTab = state.remoteOpenTabs.find(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const keepTab = state.remoteOpenTabs.find((t) => pathsEqual(t.path, path));
       if (!keepTab) return;
       set({
         remoteOpenTabs: [keepTab],
         activeRemoteTabPath: path,
       });
     } else {
-      const keepTab = state.openTabs.find(
-        (t) => t.path.replace(/\\/g, "/") === cleanPath,
-      );
+      const keepTab = state.openTabs.find((t) => pathsEqual(t.path, path));
       if (!keepTab) return;
       const nextTabs = [keepTab];
 
@@ -567,12 +549,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveTab: (path, isRemote) => {
     const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
     const isRemoteTarget =
       isRemote !== undefined
         ? isRemote
         : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath);
+          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
 
     if (isRemoteTarget) {
       set({ activeRemoteTabPath: path });
@@ -592,15 +573,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   updateDraft: (path, content) => {
     set((state) => {
-      const cleanPath = path.replace(/\\/g, "/");
       let remoteOpenTabs = state.remoteOpenTabs;
       let openTabs = state.openTabs;
       let inRemote = false;
 
-      if (state.remoteOpenTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath)) {
+      if (state.remoteOpenTabs.some((t) => pathsEqual(t.path, path))) {
         inRemote = true;
         remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-          if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          if (pathsEqual(tab.path, path)) {
             const isDirty = content !== (tab.originalContent ?? "");
             return { ...tab, draftContent: content, isDirty };
           }
@@ -608,9 +588,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         });
       }
 
-      if (state.openTabs.some((t) => t.path.replace(/\\/g, "/") === cleanPath)) {
+      if (state.openTabs.some((t) => pathsEqual(t.path, path))) {
         openTabs = state.openTabs.map((tab) => {
-          if (tab.path.replace(/\\/g, "/") === cleanPath) {
+          if (pathsEqual(tab.path, path)) {
             const isDirty = content !== (tab.originalContent ?? "");
             return { ...tab, draftContent: content, isDirty };
           }
@@ -634,10 +614,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   markDirty: (path, isDirty = true) => {
     set((state) => {
-      const cleanPath = path.replace(/\\/g, "/");
       let remoteChanged = false;
       const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           if (tab.isDirty !== isDirty) {
             remoteChanged = true;
             return { ...tab, isDirty };
@@ -648,7 +627,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           if (tab.isDirty !== isDirty) {
             localChanged = true;
             return { ...tab, isDirty };
@@ -679,10 +658,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   markTabsClean: (paths) => {
     set((state) => {
-      const cleanPaths = new Set(paths.map((p) => p.replace(/\\/g, "/")));
+      const cleanPaths = new Set(paths.map(cleanPath));
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
-        if (cleanPaths.has(tab.path.replace(/\\/g, "/"))) {
+        if (cleanPaths.has(cleanPath(tab.path))) {
           localChanged = true;
           return {
             ...tab,
@@ -711,10 +690,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   markSaved: (path, savedContent) => {
     set((state) => {
-      const cleanPath = path.replace(/\\/g, "/");
       let remoteChanged = false;
       const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           remoteChanged = true;
           return {
             ...tab,
@@ -728,7 +706,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           localChanged = true;
           return {
             ...tab,
@@ -760,10 +738,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setTabContent: (path, content, isBinary = false, isImage = false, dataUrl, size) => {
     set((state) => {
-      const cleanPath = path.replace(/\\/g, "/");
       let remoteChanged = false;
       const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           remoteChanged = true;
           const updates: Partial<EditorTab> = {
             originalContent: content,
@@ -780,7 +757,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
-        if (tab.path.replace(/\\/g, "/") === cleanPath) {
+        if (pathsEqual(tab.path, path)) {
           localChanged = true;
           const updates: Partial<EditorTab> = {
             originalContent: content,
@@ -815,11 +792,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   reloadTabWithContent: (path, newContent) => {
     const state = get();
-    const cleanPath = path.replace(/\\/g, "/");
 
     let remoteChanged = false;
     const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-      if (tab.path.replace(/\\/g, "/") === cleanPath) {
+      if (pathsEqual(tab.path, path)) {
         remoteChanged = true;
         return {
           ...tab,
@@ -833,7 +809,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     let localChanged = false;
     const openTabs = state.openTabs.map((tab) => {
-      if (tab.path.replace(/\\/g, "/") === cleanPath) {
+      if (pathsEqual(tab.path, path)) {
         localChanged = true;
         return {
           ...tab,
@@ -864,11 +840,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     // Sync active Monaco model value if loaded
     try {
       const isRemote = path.startsWith("/") || path.startsWith("\\");
-      const cleanRepo = (state.currentRepoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
-      const cleanRel = cleanPath.replace(/^\/+/, "");
+      const cleanRepo = cleanRelPath(state.currentRepoPath);
+      const cleanRel = cleanRelPath(path);
       const fileUriString = isRemote
         ? `remote:///${cleanRel}`
-        : `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanRel}`;
+        : `file:///${cleanRepo ? `${cleanRepo}/` : ""}${cleanRel}`;
       const uri = monaco.Uri.parse(fileUriString);
       const model = monaco.editor.getModel(uri);
       if (model && !model.isDisposed()) {
@@ -883,16 +859,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   renameTabPath: (oldPath, newPath) => {
     set((state) => {
-      const cleanOld = oldPath.replace(/\\/g, "/");
-      const cleanNew = newPath.replace(/\\/g, "/");
+      const cleanOld = cleanPath(oldPath);
+      const cleanNew = cleanPath(newPath);
       const isPrefix = (p: string) => {
-        const c = p.replace(/\\/g, "/");
+        const c = cleanPath(p);
         return c === cleanOld || c.startsWith(cleanOld + "/");
       };
 
       let remoteChanged = false;
       const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        const c = tab.path.replace(/\\/g, "/");
+        const c = cleanPath(tab.path);
         if (isPrefix(c)) {
           remoteChanged = true;
           const replacedPath =
@@ -909,14 +885,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       const activeRemoteTabPath =
         state.activeRemoteTabPath && isPrefix(state.activeRemoteTabPath)
-          ? state.activeRemoteTabPath.replace(/\\/g, "/") === cleanOld
+          ? pathsEqual(state.activeRemoteTabPath, cleanOld)
             ? cleanNew
-            : `${cleanNew}${state.activeRemoteTabPath.replace(/\\/g, "/").slice(cleanOld.length)}`
+            : `${cleanNew}${cleanPath(state.activeRemoteTabPath).slice(cleanOld.length)}`
           : state.activeRemoteTabPath;
 
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
-        const c = tab.path.replace(/\\/g, "/");
+        const c = cleanPath(tab.path);
         if (isPrefix(c)) {
           localChanged = true;
           const replacedPath =
@@ -933,9 +909,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
       const activeTabPath =
         state.activeTabPath && isPrefix(state.activeTabPath)
-          ? state.activeTabPath.replace(/\\/g, "/") === cleanOld
+          ? pathsEqual(state.activeTabPath, cleanOld)
             ? cleanNew
-            : `${cleanNew}${state.activeTabPath.replace(/\\/g, "/").slice(cleanOld.length)}`
+            : `${cleanNew}${cleanPath(state.activeTabPath).slice(cleanOld.length)}`
           : state.activeTabPath;
 
       const curKey = normalizeRepoKey(state.currentRepoPath);

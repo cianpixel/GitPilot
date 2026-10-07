@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { SftpProfile, SftpRemoteItem } from "@/lib/ipc";
 import { sftp } from "@/lib/ipc";
-import { cn } from "@/lib/utils";
+import { cn, cleanPath } from "@/lib/utils";
 
 interface SftpFolderBrowserModalProps {
   isOpen: boolean;
@@ -41,10 +41,9 @@ export function SftpFolderBrowserModal({
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const normalizePath = (p: string) => {
-    let clean = p.trim().replace(/\\/g, "/");
-    if (!clean.startsWith("/")) clean = "/" + clean;
-    if (clean.length > 1 && clean.endsWith("/")) clean = clean.slice(0, -1);
-    return clean || "/";
+    const clean = cleanPath(p);
+    if (!clean) return "/";
+    return clean.startsWith("/") ? clean : `/${clean}`;
   };
 
   const loadDirectory = useCallback(

@@ -27,6 +27,7 @@ import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
+import { cleanPath, cleanRelPath, stripPrefix, pathsEqual } from "@/lib/path";
 
 interface Props {
   repoPath: string;
@@ -275,8 +276,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
       if (!repoPath) return;
       await ipc.editor.saveFile(repoPath, curPath, content);
-      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
-      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRepo = cleanPath(repoPath);
+      const cleanRel = cleanRelPath(curPath);
       lastKnownDiskContentRef.current.set(`${cleanRepo}:::${cleanRel}`, content);
       markSaved(curPath, content);
       notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
@@ -305,13 +306,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       if (repoPath && activeProfileId) {
         try {
           const profile = profiles.find((p) => p.id === activeProfileId);
-          const cleanRoot = (profile?.remote_path || "").replace(/\/+$/, "");
-          let relativePath = curPath;
-          if (cleanRoot && relativePath.startsWith(cleanRoot)) {
-            relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
-          } else {
-            relativePath = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
-          }
+          const cleanRoot = cleanPath(profile?.remote_path);
+          const relativePath = stripPrefix(curPath, cleanRoot);
           await uploadSingle(repoPath, relativePath);
           // Reload remote tab content from SFTP server
           const res = await ipc.sftp.readRemoteFile(activeProfileId, curPath);
@@ -348,7 +344,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       await handleSave();
     }
     try {
-      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(curPath);
       await uploadSingle(repoPath, cleanRel);
     } catch (e) {
       notify.error(notify.humanize(notify.fromError(e)));
@@ -384,13 +380,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       try {
         if (repoPath) {
           const profile = profiles.find((p) => p.id === activeProfileId);
-          const cleanRoot = (profile?.remote_path || "").replace(/\/+$/, "");
-          let relativePath = curPath;
-          if (cleanRoot && relativePath.startsWith(cleanRoot)) {
-            relativePath = relativePath.slice(cleanRoot.length).replace(/^\/+/, "");
-          } else {
-            relativePath = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
-          }
+          const cleanRoot = cleanPath(profile?.remote_path);
+          const relativePath = stripPrefix(curPath, cleanRoot);
           await downloadSingle(repoPath, relativePath);
         }
 
@@ -430,11 +421,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       if (!ok) return;
     }
     try {
-      const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(curPath);
       await downloadSingle(repoPath, cleanRel);
       // Reload disk content into Monaco editor
       const res = await ipc.repos.readFileContent(repoPath, cleanRel);
-      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const cleanRepo = cleanPath(repoPath);
       const modelKey = `${cleanRepo}:::${cleanRel}`;
       lastKnownDiskContentRef.current.set(modelKey, res.content);
       setTabContent(
@@ -510,13 +501,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       try {
         const res = await ipc.repos.readFileContent(curRepo, curPath);
         const state = useEditorStore.getState();
-        const isSameRepo =
-          (state.currentRepoPath || "").replace(/\\/g, "/").toLowerCase() ===
-          curRepo.replace(/\\/g, "/").toLowerCase();
+        const isSameRepo = pathsEqual(state.currentRepoPath, curRepo);
 
         if (isSameRepo && state.activeTabPath === curPath) {
-          const cleanRepo = (curRepo || "").replace(/\\/g, "/").replace(/\/+$/, "");
-          const cleanRel = curPath.replace(/\\/g, "/").replace(/^\/+/, "");
+          const cleanRepo = cleanPath(curRepo);
+          const cleanRel = cleanRelPath(curPath);
           const modelKey = `${cleanRepo}:::${cleanRel}`;
           const isInitialLoad = !loadedPathsRef.current.has(modelKey);
 
@@ -706,16 +695,17 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       }
 
       const isRemote = tab.path.startsWith("/") || tab.path.startsWith("\\");
-      const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
-      const cleanPath = tab.path.replace(/\\/g, "/").replace(/^\/+/, "");
-      const modelKey = isRemote ? `remote:::${tab.path}` : `${cleanRepo}:::${cleanPath}`;
+      const cleanRepo = cleanPath(repoPath);
+      const cleanPathRel = cleanRelPath(tab.path);
+      const modelKey = isRemote ? `remote:::${tab.path}` : `${cleanRepo}:::${cleanPathRel}`;
 
       let model = modelsRef.current.get(modelKey);
 
       if (!model || model.isDisposed()) {
+        const cleanRepoRel = cleanRelPath(cleanRepo);
         const fileUriString = isRemote
           ? `remote:///${cleanPath}`
-          : `file:///${cleanRepo ? `${cleanRepo.replace(/^\/+/, "")}/` : ""}${cleanPath}`;
+          : `file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPath}`;
         const uri = monaco.Uri.parse(fileUriString);
         const existingUriModel = monaco.editor.getModel(uri);
         if (existingUriModel && !existingUriModel.isDisposed()) {
@@ -847,10 +837,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           const curPath = activeTabPathRef.current;
           if (!curPath) return;
 
-          const cleanPath = curPath.replace(/\\/g, "/");
           const state = useEditorStore.getState();
           const currentTab = (isSftp ? state.remoteOpenTabs : state.openTabs).find(
-            (t) => t.path.replace(/\\/g, "/") === cleanPath,
+            (t) => pathsEqual(t.path, curPath),
           );
           const currentModel = editor.getModel();
           const currentVal = currentModel && !currentModel.isDisposed() ? currentModel.getValue() : undefined;
@@ -906,7 +895,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   // Clean up closed tab models and view states for the current repo or remote
   useEffect(() => {
-    const cleanRepo = (repoPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const cleanRepo = cleanPath(repoPath);
     if (isSftp) {
       const openRemoteKeys = new Set(
         openTabs.map((t) => `remote:::${t.path}`),
@@ -923,7 +912,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     } else {
       const openKeys = new Set(
         openTabs.map(
-          (t) => `${cleanRepo}:::${t.path.replace(/\\/g, "/").replace(/^\/+/, "")}`,
+          (t) => `${cleanRepo}:::${cleanRelPath(t.path)}`,
         ),
       );
       modelsRef.current.forEach((model, key) => {
@@ -1098,7 +1087,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             >
               {isTransferring &&
               activeTransfer?.direction === "upload" &&
-              activeTransfer?.file === activeTab.path.replace(/\\/g, "/").replace(/^\/+/, "") ? (
+              activeTransfer?.file === cleanRelPath(activeTab.path) ? (
                 <Loader2 className="size-3.5 animate-spin text-primary" />
               ) : (
                 <UploadCloud className="size-3.5" />
@@ -1115,7 +1104,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             >
               {isTransferring &&
               activeTransfer?.direction === "download" &&
-              activeTransfer?.file === activeTab.path.replace(/\\/g, "/").replace(/^\/+/, "") ? (
+              activeTransfer?.file === cleanRelPath(activeTab.path) ? (
                 <Loader2 className="size-3.5 animate-spin text-primary" />
               ) : (
                 <DownloadCloud className="size-3.5" />

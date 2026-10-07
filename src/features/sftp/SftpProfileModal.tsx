@@ -16,6 +16,7 @@ import { confirmAction } from "@/lib/confirm";
 import { useSftpStore } from "./store";
 import { SftpFolderBrowserModal } from "./SftpFolderBrowserModal";
 import { SftpServerModal } from "./SftpServerModal";
+import { cleanPath, cleanRelPath } from "@/lib/utils";
 
 interface SftpProfileModalProps {
   repoId: string | null;
@@ -87,16 +88,18 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
     const now = new Date().toISOString();
     const cleanIgnore = ignorePatterns
       .split(/[\r\n,]+/)
-      .map((p) => p.trim().replace(/\\/g, "/").replace(/^[/\\]+|[/\\]+$/g, ""))
+      .map((p) => cleanRelPath(p))
       .filter(Boolean)
       .join("\n");
+
+    const normalizedRemotePath = cleanPath(remotePath) || "/";
 
     return {
       id: editingProfile ? editingProfile.id : crypto.randomUUID(),
       server_id: selectedServer.id,
       repo_id: targetRepoId,
-      name: name.trim() || `${selectedServer.name} (${remotePath.trim() || "/"})`,
-      remote_path: remotePath.trim() || "/",
+      name: name.trim() || `${selectedServer.name} (${normalizedRemotePath})`,
+      remote_path: normalizedRemotePath,
       ignore_patterns: cleanIgnore,
       created_at: editingProfile ? editingProfile.created_at : now,
       updated_at: now,

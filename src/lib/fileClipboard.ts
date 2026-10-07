@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
+import { joinPath } from "@/lib/path";
 
 export interface FileClipboardItem {
   sourceType: "local" | "sftp";
@@ -33,11 +34,7 @@ export const useFileClipboardStore = create<FileClipboardStore>((set, get) => ({
 
     // Sync with OS system clipboard (CF_HDROP) so Windows Explorer / external apps can paste
     try {
-      const cleanRepo = repoPath.replace(/\\/g, "/").replace(/\/$/, "");
-      const absPaths = paths.map((p) => {
-        const cleanP = p.replace(/\\/g, "/").replace(/^\//, "");
-        return `${cleanRepo}/${cleanP}`;
-      });
+      const absPaths = paths.map((p) => joinPath(repoPath, p));
       await ipc.clipboard.setFiles(absPaths);
     } catch (e) {
       console.warn("Failed to set OS clipboard files:", e);

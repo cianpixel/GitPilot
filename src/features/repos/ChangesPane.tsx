@@ -39,7 +39,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityPicker } from "@/features/identities/GitIdentityPicker";
 import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDialog";
-import { cn } from "@/lib/utils";
+import { cn, pathsEqual, joinPath } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
@@ -668,10 +668,7 @@ export function ChangesPane({
       const editorStore = useEditorStore.getState();
       const openTabs = editorStore.openTabs;
       for (const p of paths) {
-        const cleanP = p.replace(/\\/g, "/");
-        const matchingTab = openTabs.find(
-          (tab) => tab.path.replace(/\\/g, "/") === cleanP,
-        );
+        const matchingTab = openTabs.find((tab) => pathsEqual(tab.path, p));
         if (matchingTab) {
           try {
             const res = await ipc.repos.readFileContent(repo.path, p);
@@ -720,10 +717,7 @@ export function ChangesPane({
       const editorStore = useEditorStore.getState();
       const openTabs = editorStore.openTabs;
       for (const p of paths) {
-        const cleanP = p.replace(/\\/g, "/");
-        const matchingTab = openTabs.find(
-          (tab) => tab.path.replace(/\\/g, "/") === cleanP,
-        );
+        const matchingTab = openTabs.find((tab) => pathsEqual(tab.path, p));
         if (matchingTab) {
           editorStore.closeTab(matchingTab.path);
         }
@@ -2723,7 +2717,7 @@ function ContextMenu({
             type="button"
             onClick={() =>
               copyToClipboard(
-                repoPath ? `${repoPath.replace(/[/\\]$/, "")}/${filePath}` : filePath,
+                joinPath(repoPath, filePath),
                 t("changes.copyAbsolutePath", "Absolute path"),
               )
             }

@@ -25,10 +25,15 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/**
- * Normalizes file paths for reliable cross-platform comparison (case-insensitive on Windows,
- * standardizes forward slashes, strips trailing slashes).
- */
-export function normalizePath(p: string): string {
-  return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-}
+export {
+  cleanPath,
+  cleanRelPath,
+  getDirName,
+  getFileName,
+  isRemotePath,
+  joinPath,
+  normalizePath,
+  normalizeRelPath,
+  pathsEqual,
+  stripPrefix,
+} from "./path";
