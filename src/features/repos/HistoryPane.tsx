@@ -271,6 +271,32 @@ export function HistoryPane({
 
   const isBottom = placement === "bottom";
 
+  const commitDetailPanel = selectedOid ? (
+    <CommitDetailPanel
+      key="detail"
+      detail={detail}
+      loading={detailLoading}
+      repoPath={repo.path}
+      shortId={(detail?.short_id ?? selectedOid).slice(0, 7)}
+      refreshKey={refreshKey}
+      onSelectCommitFile={onSelectCommitFile}
+      selectedCommitFilePath={selectedCommitFilePath}
+      onClose={() => {
+        setSelectedOid(null);
+        setDetail(null);
+      }}
+      onMutated={() => {
+        onMutated?.();
+        if (selectedOid) {
+          ipc.history
+            .show(repo.path, selectedOid)
+            .then(setDetail)
+            .catch(() => {});
+        }
+      }}
+    />
+  ) : null;
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       {/* Top Header Toolbar */}
@@ -437,11 +463,9 @@ export function HistoryPane({
                   className="flex-1 overflow-y-auto scrollbar-thin"
                 >
                   {filtered.length === 0 ? (
-                    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
-                      <GitCommit className="size-6 opacity-50" />
-                      {loading ? t("common.loading", "Loading…") : t("history.empty", "No commits yet")}
-                    </div>
+                    <CommitListEmpty loading={loading} t={t} />
                   ) : (
+
                     <div style={{ height: `${totalBottomHeight}px`, position: "relative" }}>
                       <ul
                         style={{
@@ -519,31 +543,7 @@ export function HistoryPane({
 
               {/* Right Column: Commit Detail */}
               <div className="w-[420px] max-w-[50%] h-full shrink-0 border-l border-border/60 flex flex-col bg-background/50 overflow-y-auto">
-                {selectedOid ? (
-                  <CommitDetailPanel
-                    key="detail"
-                    detail={detail}
-                    loading={detailLoading}
-                    repoPath={repo.path}
-                    shortId={(detail?.short_id ?? selectedOid).slice(0, 7)}
-                    refreshKey={refreshKey}
-                    onSelectCommitFile={onSelectCommitFile}
-                    selectedCommitFilePath={selectedCommitFilePath}
-                    onClose={() => {
-                      setSelectedOid(null);
-                      setDetail(null);
-                    }}
-                    onMutated={() => {
-                      onMutated?.();
-                      if (selectedOid) {
-                        ipc.history
-                          .show(repo.path, selectedOid)
-                          .then(setDetail)
-                          .catch(() => {});
-                      }
-                    }}
-                  />
-                ) : (
+                {commitDetailPanel ?? (
                   <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
                     <HistoryIcon className="size-8 opacity-40" />
                     <span>
@@ -560,31 +560,7 @@ export function HistoryPane({
             /* Right Column Mode: Stacked List with Collapsible Detail */
             <>
               <AnimatePresence initial={false}>
-                {selectedOid && (
-                  <CommitDetailPanel
-                    key="detail"
-                    detail={detail}
-                    loading={detailLoading}
-                    repoPath={repo.path}
-                    shortId={(detail?.short_id ?? selectedOid).slice(0, 7)}
-                    refreshKey={refreshKey}
-                    onSelectCommitFile={onSelectCommitFile}
-                    selectedCommitFilePath={selectedCommitFilePath}
-                    onClose={() => {
-                      setSelectedOid(null);
-                      setDetail(null);
-                    }}
-                    onMutated={() => {
-                      onMutated?.();
-                      if (selectedOid) {
-                        ipc.history
-                          .show(repo.path, selectedOid)
-                          .then(setDetail)
-                          .catch(() => {});
-                      }
-                    }}
-                  />
-                )}
+                {commitDetailPanel}
               </AnimatePresence>
 
               <div
@@ -593,10 +569,7 @@ export function HistoryPane({
                 className="flex-1 overflow-y-auto scrollbar-thin"
               >
                 {filtered.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
-                    <GitCommit className="size-6 opacity-50" />
-                    {loading ? t("common.loading", "Loading…") : t("history.empty", "No commits yet")}
-                  </div>
+                  <CommitListEmpty loading={loading} t={t} />
                 ) : (
                   <div style={{ height: `${totalRightHeight}px`, position: "relative" }}>
                     <ul
@@ -701,6 +674,22 @@ function RefBadge({ name }: { name: string }) {
     </span>
   );
 }
+
+function CommitListEmpty({
+  loading,
+  t,
+}: {
+  loading: boolean;
+  t: (key: string, fallback: string) => string;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-muted-foreground">
+      <GitCommit className="size-6 opacity-50" />
+      {loading ? t("common.loading", "Loading…") : t("history.empty", "No commits yet")}
+    </div>
+  );
+}
+
 
 // ----- Detail panel -----
 
@@ -1191,6 +1180,78 @@ function CommitDetailPanel({
 
 type FileStatus = "added" | "deleted" | "modified" | "renamed";
 
+const FILE_STATUS_CONFIG: Record<FileStatus, { label: string; className: string }> = {
+  modified: { label: "M", className: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
+  added: { label: "A", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" },
+  deleted: { label: "D", className: "bg-red-500/15 text-red-600 dark:text-red-400" },
+  renamed: { label: "R", className: "bg-sky-500/15 text-sky-600 dark:text-sky-400" },
+};
+
+function FileStatusBadge({ status }: { status: FileStatus }) {
+  const config = FILE_STATUS_CONFIG[status];
+  if (!config) return null;
+  return (
+    <span
+      className={cn(
+        "flex size-4 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold",
+        config.className,
+      )}
+    >
+      {config.label}
+    </span>
+  );
+}
+
+function FileHoverActions({
+  path,
+  copiedPath,
+  busy,
+  onCopyPath,
+  onCheckout,
+  t,
+}: {
+  path: string;
+  copiedPath: string | null;
+  busy: string | null;
+  onCopyPath: (p: string) => void;
+  onCheckout: (p: string) => void;
+  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+}) {
+  return (
+    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onCopyPath(path);
+        }}
+        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+        title={t("history.copyPath", "Copy relative file path")}
+      >
+        {copiedPath === path ? (
+          <Check className="size-3 text-emerald-500" />
+        ) : (
+          <Copy className="size-3" />
+        )}
+      </button>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onCheckout(path);
+        }}
+        disabled={busy !== null}
+        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+        title={t("history.detail.revertToWorking", "Restore file to working tree")}
+      >
+        {busy === `file-${path}` ? (
+          <RefreshCw className="size-3 animate-spin" />
+        ) : (
+          <RotateCcw className="size-3" />
+        )}
+      </button>
+    </div>
+  );
+}
+
 interface FileGroupListProps {
   files: ipc.FileDiff[];
   onCheckout: (path: string) => void;
@@ -1214,7 +1275,6 @@ function HistoryTreeRow({
   copiedPath,
   onCopyPath,
   busy,
-  getStatusBadge,
   t,
 }: {
   node: CompactFileTreeNode;
@@ -1227,10 +1287,10 @@ function HistoryTreeRow({
   copiedPath: string | null;
   onCopyPath: (p: string) => void;
   busy: string | null;
-  getStatusBadge: (status: FileStatus) => React.ReactNode;
   t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
 }) {
   const [childLimit, setChildLimit] = useState<number>(50);
+
 
   if (!node.isFolder && node.file) {
     const isSelected = selectedPath === node.file.path;
@@ -1246,7 +1306,7 @@ function HistoryTreeRow({
         )}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
-          {getStatusBadge(node.file.status as FileStatus)}
+          <FileStatusBadge status={node.file.status as FileStatus} />
           <span
             className={cn(
               "font-medium truncate",
@@ -1262,38 +1322,14 @@ function HistoryTreeRow({
           )}
         </div>
 
-        {/* Hover actions */}
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onCopyPath(node.file!.path);
-            }}
-            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-            title={t("history.copyPath", "Copy relative file path")}
-          >
-            {copiedPath === node.file.path ? (
-              <Check className="size-3 text-emerald-500" />
-            ) : (
-              <Copy className="size-3" />
-            )}
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onCheckout(node.file!.path);
-            }}
-            disabled={busy !== null}
-            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-            title={t("history.detail.revertToWorking", "Restore file to working tree")}
-          >
-            {busy === `file-${node.file.path}` ? (
-              <RefreshCw className="size-3 animate-spin" />
-            ) : (
-              <RotateCcw className="size-3" />
-            )}
-          </button>
-        </div>
+        <FileHoverActions
+          path={node.file!.path}
+          copiedPath={copiedPath}
+          busy={busy}
+          onCopyPath={onCopyPath}
+          onCheckout={onCheckout}
+          t={t}
+        />
       </li>
     );
   }
@@ -1349,10 +1385,10 @@ function HistoryTreeRow({
               copiedPath={copiedPath}
               onCopyPath={onCopyPath}
               busy={busy}
-              getStatusBadge={getStatusBadge}
               t={t}
             />
           ))}
+
 
           <TreePaginationFooter
             totalCount={node.children.length}
@@ -1455,38 +1491,8 @@ function FileGroupList({
       .catch(() => notify.error("Copy failed"));
   }
 
-  const getStatusBadge = (status: FileStatus) => {
-    switch (status) {
-      case "modified":
-        return (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-amber-500/15 font-mono text-[10px] font-bold text-amber-600 dark:text-amber-400">
-            M
-          </span>
-        );
-      case "added":
-        return (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-            A
-          </span>
-        );
-      case "deleted":
-        return (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-red-500/15 font-mono text-[10px] font-bold text-red-600 dark:text-red-400">
-            D
-          </span>
-        );
-      case "renamed":
-        return (
-          <span className="flex size-4 shrink-0 items-center justify-center rounded bg-sky-500/15 font-mono text-[10px] font-bold text-sky-600 dark:text-sky-400">
-            R
-          </span>
-        );
-      default:
-        return null;
-    }
-  };
-
   return (
+
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-background">
       {/* Header bar: Changed files summary & stats & view mode switcher */}
       <div className="flex items-center justify-between border-b border-border/50 bg-muted/20 px-3 py-1.5 text-xs text-muted-foreground shrink-0">
@@ -1621,7 +1627,6 @@ function FileGroupList({
                 copiedPath={copiedPath}
                 onCopyPath={copyPath}
                 busy={busy}
-                getStatusBadge={getStatusBadge}
                 t={t}
               />
             ))}
@@ -1670,7 +1675,7 @@ function FileGroupList({
                     )}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1 font-mono text-[11px]">
-                      {getStatusBadge(f.status as FileStatus)}
+                      <FileStatusBadge status={f.status as FileStatus} />
 
                       <div className="truncate flex items-baseline gap-1.5 min-w-0">
                         <span
@@ -1694,44 +1699,18 @@ function FileGroupList({
                       </div>
                     </div>
 
-                    {/* Hover actions */}
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          copyPath(f.path);
-                        }}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                        title={t("history.copyPath", "Copy relative file path")}
-                      >
-                        {copiedPath === f.path ? (
-                          <Check className="size-3 text-emerald-500" />
-                        ) : (
-                          <Copy className="size-3" />
-                        )}
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCheckout(f.path);
-                        }}
-                        disabled={busy !== null}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-                        title={t(
-                          "history.detail.revertToWorking",
-                          "Restore file to working tree",
-                        )}
-                      >
-                        {busy === `file-${f.path}` ? (
-                          <RefreshCw className="size-3 animate-spin" />
-                        ) : (
-                          <RotateCcw className="size-3" />
-                        )}
-                      </button>
-                    </div>
+                    <FileHoverActions
+                      path={f.path}
+                      copiedPath={copiedPath}
+                      busy={busy}
+                      onCopyPath={copyPath}
+                      onCheckout={onCheckout}
+                      t={t}
+                    />
                   </li>
                 );
               })}
+
             </ul>
           </div>
         )}

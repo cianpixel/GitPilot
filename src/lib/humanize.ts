@@ -9,7 +9,8 @@
  * repo" and produced a confusing toast. Each branch now requires a
  * specific phrase that only the intended error class contains.
  */
-import { t as tr } from "i18next";
+import { t } from "i18next";
+
 
 /**
  * Match errors that mean "this folder is not a git repository at all".
@@ -33,7 +34,7 @@ export const humanizeNotRepo = (raw: string): string => {
     // empty-repo errors from non-repository commands (e.g. `log`).
     (lower.includes("class=reference") && lower.includes("unbornbranch"))
   ) {
-    return tr(
+    return t(
       "err.notGitRepo",
       "This folder is not a Git repository. Click \"Initialize Git Repository\" in the Changes pane to start tracking changes.",
     );
@@ -64,7 +65,7 @@ export const humanizeRemote = (raw: string): string => {
     lower.includes("ai_engine")
   ) {
     if (lower.includes("404")) {
-      return tr(
+      return t(
         "err.ai404",
         "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
       );
@@ -75,7 +76,7 @@ export const humanizeRemote = (raw: string): string => {
       lower.includes("unauthorized") ||
       lower.includes("api key")
     ) {
-      return tr(
+      return t(
         "err.aiAuth",
         "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
       );
@@ -84,19 +85,19 @@ export const humanizeRemote = (raw: string): string => {
   }
 
   if (lower.includes("401") || lower.includes("unauthorized")) {
-    return tr(
+    return t(
       "err.401",
       "GitHub rejected the token (401). The personal access token may be expired, revoked, or missing the 'repo' scope. Re-add it from Settings → Accounts.",
     );
   }
   if (lower.includes("403") || lower.includes("forbidden")) {
-    return tr(
+    return t(
       "err.403",
       "Access forbidden (403). Rate-limited, SSO-restricted, or the token lacks required scopes.",
     );
   }
   if (lower.includes("404")) {
-    return tr(
+    return t(
       "err.404",
       "Remote not found (404). Check the remote URL and that the account has access to the repository.",
     );
@@ -107,13 +108,13 @@ export const humanizeRemote = (raw: string): string => {
     lower.includes("not present locally") ||
     lower.includes("push rejected")
   ) {
-    return tr(
+    return t(
       "err.notFastForward",
       "Push rejected (Non-fast-forward): Remote repository contains commits that are not present locally. Pull/Fetch first, or use Force Push to overwrite.",
     );
   }
   if (lower.includes("resolve host") || lower.includes("network")) {
-    return tr(
+    return t(
       "err.net",
       "Network error — cannot reach the remote host. Check your internet connection.",
     );
@@ -125,8 +126,9 @@ export const humanizeRemote = (raw: string): string => {
 export const humanizeDb = (raw: string): string => {
   const lower = raw.toLowerCase();
   if (lower.includes("unique constraint") && lower.includes("repos.path")) {
-    return tr("err.repoAlreadyExists", "This repository is already in your list.");
+    return t("err.repoAlreadyExists", "This repository is already in your list.");
   }
+
   return raw;
 };
 
