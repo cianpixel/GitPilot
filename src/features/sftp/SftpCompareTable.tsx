@@ -871,7 +871,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                 await ipc.repos.ignorePath(localBase, path);
                 notify.success(t("actions.ignoreSuccess", "Added {{pattern}} to .gitignore", { pattern: path }));
               } catch (e) {
-                notify.error(notify.humanize(notify.fromError(e)));
+                notify.error(e);
               }
             }}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"

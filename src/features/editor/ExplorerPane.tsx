@@ -192,7 +192,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       } catch (e) {
         if (currentRepoPathRef.current === repoPath) {
           console.error(`[ExplorerPane] Failed to load dir "${dirPath}":`, e);
-          notify.error(notify.humanize(notify.fromError(e)));
+          notify.error(e);
         }
       } finally {
         inFlightDirsRef.current.delete(dirPath);
@@ -500,7 +500,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         openFile(targetPath, "");
       }
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setCreatingType(null);
       setCreatingName("");
@@ -536,7 +536,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       await loadDirectory(parentDir);
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setRenamingNode(null);
       setRenamingName("");
@@ -588,7 +588,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       await loadDirectory(parentDir);
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }
 
@@ -654,15 +654,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             onRefresh?.();
             return;
           } catch (err) {
-            notify.error(notify.humanize(notify.fromError(err)));
+            notify.error(err);
             return;
           }
         } else if (clip.sourceType === "sftp" && clip.profileId) {
           try {
             notify.info(t("sftp.downloading", "Downloading from SFTP..."));
             for (const remPath of clip.paths) {
-              const fileName = remPath.split("/").filter(Boolean).pop() || "file";
-              const dest = targetDir ? `${repoPath}/${targetDir}/${fileName}` : `${repoPath}/${fileName}`;
+              const fileName = getFileName(remPath) || "file";
+              const dest = targetDir ? joinPath(repoPath, targetDir, fileName) : joinPath(repoPath, fileName);
               await ipc.sftp.downloadFile(clip.profileId, remPath, dest);
               if (clip.isCut) {
                 await ipc.sftp.deleteRemote(clip.profileId, remPath, false);
@@ -678,7 +678,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             onRefresh?.();
             return;
           } catch (err) {
-            notify.error(notify.humanize(notify.fromError(err)));
+            notify.error(err);
             return;
           } finally {
             setTimeout(() => {
@@ -728,7 +728,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         }
         await loadDirectory(targetFolder);
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     };
 
@@ -868,14 +868,14 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         }
         onRefresh?.();
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     } else if (activeDrag.sourceType === "sftp" && activeDrag.profileId) {
       try {
         notify.info(t("sftp.downloading", "Downloading from SFTP..."));
         for (const remPath of activeDrag.paths) {
-          const fileName = remPath.split("/").filter(Boolean).pop() || "file";
-          const dest = targetFolder ? `${repoPath}/${targetFolder}/${fileName}` : `${repoPath}/${fileName}`;
+          const fileName = getFileName(remPath) || "file";
+          const dest = targetFolder ? joinPath(repoPath, targetFolder, fileName) : joinPath(repoPath, fileName);
           await ipc.sftp.downloadFile(activeDrag.profileId, remPath, dest);
         }
         notify.success(
@@ -884,7 +884,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         await loadDirectory(targetFolder);
         onRefresh?.();
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         setTimeout(() => {
           useSftpStore.setState({ isTransferring: false, activeTransfer: null });
@@ -1167,7 +1167,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       onRefresh?.();
     } catch (e) {
       console.error("Failed to delete selected files:", e);
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   };
 
@@ -2081,7 +2081,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                     );
                     onRefresh?.();
                   } catch (e) {
-                    notify.error(notify.humanize(notify.fromError(e)));
+                    notify.error(e);
                   }
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
@@ -2148,7 +2148,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                     }
                   } catch (e) {
                     console.error("Failed to delete selected files:", e);
-                    notify.error(notify.humanize(notify.fromError(e)));
+                    notify.error(e);
                   }
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-destructive hover:bg-accent cursor-pointer"
@@ -2287,7 +2287,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   try {
                     await ipc.repos.openInFileManager(repoPath, node.path);
                   } catch (e) {
-                    notify.error(notify.humanize(notify.fromError(e)));
+                    notify.error(e);
                   }
                   setContextMenu(null);
                 }}
@@ -2325,7 +2325,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                     );
                     onRefresh?.();
                   } catch (e) {
-                    notify.error(notify.humanize(notify.fromError(e)));
+                    notify.error(e);
                   }
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"

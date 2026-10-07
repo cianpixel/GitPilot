@@ -250,7 +250,7 @@ export function SftpDiffViewer({
       onFileSaved?.(cleanRel);
       await loadDiffData();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setActionBusy(false);
     }
@@ -265,7 +265,7 @@ export function SftpDiffViewer({
       onFileSaved?.(cleanRel);
       await loadDiffData();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setActionBusy(false);
     }

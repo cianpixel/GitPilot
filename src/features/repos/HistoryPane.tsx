@@ -143,7 +143,7 @@ export function HistoryPane({
       setLog(l.commits);
       notify.success(t("toast.refreshed", "Refreshed"));
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setLoading(false);
     }
@@ -160,7 +160,7 @@ export function HistoryPane({
     ipc.repos
       .commitLog(repo.path, 300, null, allRefs)
       .then((l) => !cancelled && setLog(l.commits))
-      .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
+      .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
@@ -213,7 +213,7 @@ export function HistoryPane({
     ipc.history
       .show(repo.path, selectedOid)
       .then((d) => !cancelled && setDetail(d))
-      .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
+      .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setDetailLoading(false));
     return () => {
       cancelled = true;
@@ -820,7 +820,7 @@ function CommitDetailPanel({
       );
       onMutated();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(null);
     }
@@ -859,7 +859,7 @@ function CommitDetailPanel({
       }
       onMutated();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(null);
     }
@@ -894,7 +894,7 @@ function CommitDetailPanel({
       }
       onMutated();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(null);
     }
@@ -931,7 +931,7 @@ function CommitDetailPanel({
         t("history.detail.success.fileRestored", "Restored {{path}}", { path }),
       );
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(null);
     }

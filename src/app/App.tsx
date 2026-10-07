@@ -443,7 +443,7 @@ export default function App() {
             }
 
             if (errorCount > 0 && addedCount === 0) {
-              notify.error(notify.humanize(notify.fromError(lastError)));
+              notify.error(lastError);
             }
           } finally {
             setTimeout(() => {

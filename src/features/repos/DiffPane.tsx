@@ -226,7 +226,7 @@ export function DiffPane({
         }
         setDiffList(d);
       })
-      .catch((e) => !cancelled && notify.error(notify.humanize(notify.fromError(e))))
+      .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setLoadingDiffList(false));
     return () => {
       cancelled = true;
@@ -363,7 +363,7 @@ export function DiffPane({
       })
       .catch((e) => {
         if (!cancelled) {
-          notify.error(notify.humanize(notify.fromError(e)));
+          notify.error(e);
         }
       })
       .finally(() => {
@@ -396,7 +396,7 @@ export function DiffPane({
       onTargetChange?.("index_vs_head");
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPath(null);
     }
@@ -412,7 +412,7 @@ export function DiffPane({
       onTargetChange?.("working_tree_vs_index");
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPath(null);
     }

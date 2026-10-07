@@ -26,7 +26,6 @@ import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { ShareDialog } from "@/features/repos/ShareDialog";
 import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
 import { notify } from "@/lib/toast";
-import { humanize as humanizeError } from "@/lib/humanize";
 import { t as tr } from "i18next";
 import { cn, formatBytes } from "@/lib/utils";
 
@@ -93,15 +92,13 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     return null;
   }, [currentAccount, setSwitcherOpen]);
 
-  // Error messages are translated in one place — see @/lib/humanize.
-  const humanizeRemoteError = humanizeError;
 
   useEffect(() => {
     if (!hasRepo || !isRepoReady) return;
     ipc.branches
       .list(repoPath)
       .then(setBranchList)
-      .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+      .catch((e) => notify.error(e));
   }, [hasRepo, repoPath, refreshKey, isRepoReady]);
 
   useEffect(() => {
@@ -117,7 +114,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     ipc.stash
       .list(repoPath)
       .then(setStashList)
-      .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+      .catch((e) => notify.error(e));
   }, [hasRepo, repoPath, stashMenuOpen, refreshKey, isRepoReady]);
 
   // Close menus on outside click
@@ -173,8 +170,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         {
           loading: tr("toolbar.pushing", { defaultValue: "Pushing…" }),
           success: tr("toolbar.pushed", { defaultValue: "Pushed to {{remote}}", remote }).replace("{{remote}}", remote),
-          error: (err) =>
-            `${tr("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${humanizeRemoteError(notify.fromError(err))}`,
+          error: tr("toolbar.pushFailed", { defaultValue: "Push failed" }),
         },
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
@@ -247,8 +243,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         {
           loading: tr("toolbar.fetching", "Fetching…"),
           success: tr("toolbar.fetched", "Fetched remote changes"),
-          error: (err) =>
-            `${tr("toolbar.fetchFailed", "Fetch failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+          error: tr("toolbar.fetchFailed", "Fetch failed"),
         }
       );
       onRefresh?.();
@@ -282,8 +277,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         {
           loading: tr("toolbar.pulling", "Pulling…"),
           success: tr("toolbar.pulled", "Pulled"),
-          error: (err) =>
-            `${tr("toolbar.pullFailed", "Pull failed")}: ${humanizeRemoteError(notify.fromError(err))}`,
+          error: tr("toolbar.pullFailed", "Pull failed"),
         }
       );
       onRefresh?.();
@@ -730,7 +724,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                             setStashList((l) => l.filter((e) => e.index !== entry.index));
                             onRefresh?.();
                           })
-                          .catch((e) => notify.error(humanizeRemoteError(notify.fromError(e))));
+                          .catch((e) => notify.error(e));
                       }}
                       title={tr("toolbar.stashDrop", "Delete")}
                     >

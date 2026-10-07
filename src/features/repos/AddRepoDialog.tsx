@@ -22,7 +22,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
-import { cn, normalizePath, cleanPath, pathsEqual } from "@/lib/utils";
+import { cn, normalizePath, cleanPath, pathsEqual, getFileName } from "@/lib/utils";
 import { useSettingsStore } from "@/app/settings";
 
 interface Props {
@@ -148,7 +148,7 @@ export function AddRepoDialog({
         cachedReposRef.current[accountId] = list;
         setRemoteRepos(list);
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         setLoadingRepos(false);
       }
@@ -322,7 +322,7 @@ export function AddRepoDialog({
         onClose();
         setDest("");
       } catch (e) {
-        notify.error(notify.humanize(notify.fromError(e)));
+        notify.error(e);
       } finally {
         setBusy(false);
       }
@@ -337,7 +337,7 @@ export function AddRepoDialog({
       onClose();
       setDest("");
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -364,8 +364,8 @@ export function AddRepoDialog({
     }
 
     const rawName =
-      cleanDest.split("/").filter(Boolean).pop() ||
-      url.trim().replace(/\.git$/i, "").split("/").filter(Boolean).pop() ||
+      getFileName(cleanDest) ||
+      getFileName(url.trim().replace(/\.git$/i, "")) ||
       "";
 
     await runCloneWithProgress({

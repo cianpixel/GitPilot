@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
-import { cn } from "@/lib/utils";
+import { cn, getFileName } from "@/lib/utils";
 
 interface ReleaseDialogProps {
   open: boolean;
@@ -352,7 +352,7 @@ export function ReleaseDialog({
       onReleased?.();
       onClose();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -375,7 +375,7 @@ export function ReleaseDialog({
       notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: tagName, remote: remoteName }));
       await loadTags();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -389,7 +389,7 @@ export function ReleaseDialog({
       notify.success(t("toast.refreshed", "Deleted local tag {{tag}}", { tag: tagName }));
       await loadTags();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -411,7 +411,7 @@ export function ReleaseDialog({
       notify.success(t("release.remoteTagDeleted", "Deleted remote tag {{tag}}", { tag: tagName }));
       await loadTags();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -434,7 +434,7 @@ export function ReleaseDialog({
       notify.success(t("release.tagDeletedEverywhere", "Deleted tag {{tag}} everywhere", { tag: tagName }));
       await loadTags();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -466,7 +466,7 @@ export function ReleaseDialog({
       setShowCreateForm(false);
       await loadTags();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -888,7 +888,7 @@ export function ReleaseDialog({
           {/* Footer */}
           <div className="flex items-center justify-between border-t px-5 py-3 bg-muted/20 shrink-0">
             <span className="text-[11px] text-muted-foreground">
-              Repo: <span className="font-mono text-foreground">{repoPath.split(/[/\\]/).pop()}</span>
+              Repo: <span className="font-mono text-foreground">{getFileName(repoPath)}</span>
             </span>
             <div className="flex items-center gap-2">
               <button

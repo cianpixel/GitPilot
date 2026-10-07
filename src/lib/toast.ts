@@ -17,6 +17,9 @@ export const notify = {
   warning: (msg: string, opts?: { description?: string }) =>
     toast.warning(msg, opts),
 
+  /** Humanize and format any thrown error or message into a clean string */
+  getErrorMessage: (e: unknown): string => humanizeErr(notify.fromError(e)),
+
   /**
    * Promise wrapper that surfaces the actual error message on failure.
    *
@@ -66,10 +69,11 @@ export const notify = {
       })
       .catch((err) => {
         if (typeof unlisten === "function") unlisten();
-        const reason = notify.fromError(err);
-        const title =
+        const reason = notify.getErrorMessage(err);
+        const errVal =
           typeof msgs.error === "function" ? msgs.error(err) : msgs.error;
-        toast.error(`${title}: ${reason}`, {
+        const title = errVal.includes(reason) ? errVal : `${errVal}: ${reason}`;
+        toast.error(title, {
           id,
           description: reason,
         });

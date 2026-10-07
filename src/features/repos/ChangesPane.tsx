@@ -414,7 +414,7 @@ export function ChangesPane({
         notify.success(t("toast.refreshed", "Refreshed"));
       }
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setLoading(false);
     }
@@ -467,7 +467,7 @@ export function ChangesPane({
         });
       } catch (e) {
         if (statusReqIdRef.current === reqId) {
-          notify.error(notify.humanize(notify.fromError(e)));
+          notify.error(e);
           setIsGitRepo(false);
           onGitRepoStatusChange?.(false);
           if (isRepoSwitch) {
@@ -577,7 +577,7 @@ export function ChangesPane({
     } catch (e) {
       console.error("[GitPilot FE] ❌ Stage Error:", e);
       console.groupEnd();
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPaths(new Set());
     }
@@ -632,7 +632,7 @@ export function ChangesPane({
     } catch (e) {
       console.error("[GitPilot FE] ❌ Unstage Error:", e);
       console.groupEnd();
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPaths(new Set());
     }
@@ -679,7 +679,7 @@ export function ChangesPane({
 
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPaths(new Set());
     }
@@ -724,7 +724,7 @@ export function ChangesPane({
       }
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusyPaths(new Set());
     }
@@ -742,7 +742,7 @@ export function ChangesPane({
       await refresh({ silent: true });
       onRefresh?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   };
 
@@ -751,7 +751,7 @@ export function ChangesPane({
     try {
       await ipc.repos.openInFileManager(repo.path, relPath);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   };
 
@@ -760,7 +760,7 @@ export function ChangesPane({
     try {
       await ipc.repos.openInEditor(repo.path, relPath);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   };
 
@@ -806,7 +806,7 @@ export function ChangesPane({
 
       diff = `# Changed Files Overview:\n${fileListOverview}\n\n# Code Changes Diff:\n${hunksText}`;
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
       return;
     }
     if (!diff.trim()) {
@@ -871,7 +871,7 @@ export function ChangesPane({
         correlation_id: corrId,
       })
       .catch(async (e) => {
-        notify.error(notify.humanize(notify.fromError(e)));
+        notify.error(e);
         finalizeAi();
       });
 
@@ -941,7 +941,7 @@ export function ChangesPane({
         try {
           await ipc.repos.stage(repo.path, toStage);
         } catch (e) {
-          notify.error(notify.humanize(notify.fromError(e)));
+          notify.error(e);
           setCommitting(false);
           return;
         }
@@ -994,7 +994,7 @@ export function ChangesPane({
     } catch (e) {
       console.error("[GitPilot FE] ❌ Commit Error:", e);
       console.groupEnd();
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setCommitting(false);
     }
@@ -2346,9 +2346,8 @@ function Row({
 }) {
   const { t } = useTranslation();
   const Icon = STATUS_ICON[entry.status];
-  const parts = entry.path.split(/[/\\]/);
-  const fileName = parts.pop() || entry.path;
-  const dirPath = parts.join("/");
+  const fileName = getFileName(entry.path);
+  const dirPath = getDirName(entry.path);
 
   const isDeleted = entry.change_type === "deleted";
   const badge = getStatusBadge(entry);

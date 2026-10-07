@@ -97,7 +97,7 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
       reset();
       onClose();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -123,7 +123,7 @@ export function AddAccountDialog({ open, onClose, account }: Props) {
       notify.success(t("accounts.removed", "Account removed"));
       onClose();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }

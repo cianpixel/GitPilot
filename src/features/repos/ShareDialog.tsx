@@ -6,7 +6,7 @@ import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { notify } from "@/lib/toast";
-import { cn, formatBytes, cleanPath } from "@/lib/utils";
+import { cn, formatBytes, getFileName } from "@/lib/utils";
 
 interface Props {
   open: boolean;
@@ -57,7 +57,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         setCachedRepos((prev) => ({ ...prev, [selectedAccountId]: repos }));
       })
       .catch((e) => {
-        notify.error(notify.humanize(notify.fromError(e)));
+        notify.error(e);
       })
       .finally(() => {
         setLoadingRepos(false);
@@ -68,8 +68,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
   const repoDefaultName = useMemo(() => {
     if (activeRepo?.name) return activeRepo.name;
     if (!effectiveRepoPath) return "";
-    const parts = cleanPath(effectiveRepoPath).split("/").filter(Boolean);
-    return parts[parts.length - 1] || "";
+    return getFileName(effectiveRepoPath);
   }, [activeRepo?.name, effectiveRepoPath]);
 
   // Reset state on open, clear cache on close
@@ -146,12 +145,12 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
           loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
           success: t("share.pushed", `Pushed to ${repo.full_name}`),
           error: (err) =>
-            `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.humanize(notify.fromError(err))}`,
+            `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
         },
       );
       onPushed?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       useRepoStore.getState().setIsPushing(false);
     }
@@ -176,7 +175,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         {
           loading: t("share.creatingRepo", `Creating repository '${repoName}' on ${providerLabel}...`),
           success: t("share.createdRepoSuccess", `Repository '${repoName}' created on ${providerLabel}`),
-          error: (err) => `${t("share.createRepoFailed", "Failed to create repository")}: ${notify.humanize(notify.fromError(err))}`,
+          error: (err) => `${t("share.createRepoFailed", "Failed to create repository")}: ${notify.getErrorMessage(err)}`,
         },
       );
     } catch {
@@ -216,7 +215,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         {
           loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
           success: t("toolbar.pushed", { defaultValue: "Pushed to origin", remote: "origin" }).replace("{{remote}}", "origin"),
-          error: (err) => `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.humanize(notify.fromError(err))}`,
+          error: (err) => `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
         },
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
@@ -261,7 +260,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         {
           loading: t("toolbar.pushing", "Pushing…"),
           success: t("toolbar.pushed", "Pushed to origin"),
-          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.humanize(notify.fromError(err))}`,
+          error: (err) => `${t("toolbar.pushFailed", "Push failed")}: ${notify.getErrorMessage(err)}`,
         },
         (updateLoading) =>
           ipc.onPushProgress((evt) => {
