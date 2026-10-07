@@ -147,6 +147,16 @@ pub async fn inspect_paths(paths: Vec<String>) -> CommandResult<Vec<PathTypeInfo
     Ok(result)
 }
 
+fn normalize_path_for_compare(p: &str) -> String {
+    let trimmed = p.trim().replace('\\', "/");
+    let without_trailing = trimmed.trim_end_matches('/');
+    if cfg!(target_os = "windows") {
+        without_trailing.to_lowercase()
+    } else {
+        without_trailing.to_string()
+    }
+}
+
 #[tauri::command]
 pub async fn add_repo(
     state: State<'_, AppState>,
@@ -158,6 +168,19 @@ pub async fn add_repo(
             "Only folders can be added as repositories".to_string(),
         ));
     }
+
+    let norm_input = normalize_path_for_compare(&input.path);
+    let existing_repos = db::repos::list(&state.db)?;
+    if let Some(existing) = existing_repos
+        .into_iter()
+        .find(|r| normalize_path_for_compare(&r.path) == norm_input)
+    {
+        return Err(CommandError::Invalid(format!(
+            "Repository '{}' is already in GitPilot",
+            existing.name
+        )));
+    }
+
     // Support both existing git repos and regular directories
     let name = path
         .file_name()

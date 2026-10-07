@@ -248,6 +248,9 @@ export default {
     setAsPreferred: "Set this account as preferred for this repository",
     cloneSuccess: "Repository '{{name}}' cloned successfully",
     cloneAction: "Clone repository",
+    alreadyExists: "Repository '{{name}}' is already in your list",
+    allAlreadyExist: "All selected repositories are already in your list",
+    someSkipped: "Skipped {{count}} repository(ies) that were already added",
   },
   palette: {
     title: "Command palette",
@@ -306,6 +309,7 @@ export default {
     ai404: "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
     aiAuth: "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
     notFastForward: "Push rejected (Non-fast-forward): Remote repository contains commits that are not present locally. Pull/Fetch first, or use Force Push to overwrite.",
+    repoAlreadyExists: "This repository is already in your list.",
   },
   repos: {
     searchPlaceholder: "Search repositories...",
@@ -449,6 +453,7 @@ export default {
   },
   toast: {
     repoAdded: "Repository added",
+    repoAlreadyAdded: "Repository '{{name}}' is already in your list",
     multipleReposAdded: "Added {{count}} repositories",
     someReposFailed: "{{count}} folders could not be added (already added or invalid path)",
     onlyFoldersCanBeRepos: "Only folders can be added as repositories. To add files to your project, drop them into Explorer.",

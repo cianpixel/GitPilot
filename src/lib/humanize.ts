@@ -121,5 +121,15 @@ export const humanizeRemote = (raw: string): string => {
   return raw;
 };
 
-/** Convenience: chain both, since call sites often want the union. */
-export const humanize = (raw: string): string => humanizeRemote(humanizeNotRepo(raw));
+/** Match database constraint errors and map them to friendly explanations. */
+export const humanizeDb = (raw: string): string => {
+  const lower = raw.toLowerCase();
+  if (lower.includes("unique constraint") && lower.includes("repos.path")) {
+    return tr("err.repoAlreadyExists", "This repository is already in your list.");
+  }
+  return raw;
+};
+
+/** Convenience: chain all, since call sites often want the union. */
+export const humanize = (raw: string): string =>
+  humanizeDb(humanizeRemote(humanizeNotRepo(raw)));

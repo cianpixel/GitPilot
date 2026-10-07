@@ -22,7 +22,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
-import { cn } from "@/lib/utils";
+import { cn, normalizePath } from "@/lib/utils";
 import { useSettingsStore } from "@/app/settings";
 
 interface Props {
@@ -43,6 +43,8 @@ export function AddRepoDialog({
   const { t } = useTranslation();
   const addRepo = useRepoStore((s) => s.addRepo);
   const addRepos = useRepoStore((s) => s.addRepos);
+  const selectRepo = useRepoStore((s) => s.selectRepo);
+  const repos = useRepoStore((s) => s.repos);
   const { accounts, globalCurrent, load: loadAccounts } = useAccountStore();
 
   const [tab, setTab] = useState<"local" | "clone" | "account">(
@@ -248,23 +250,89 @@ export function AddRepoDialog({
       notify.warning(t("empty.destHint", "Pick a folder first"));
       return;
     }
-    setBusy(true);
-    try {
-      const paths = raw
-        .split(/[;\n]/)
-        .map((p) => p.trim())
-        .filter(Boolean);
-      if (paths.length > 1) {
-        const added = await addRepos(paths);
+
+    const paths = raw
+      .split(/[;\n]/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    // Pre-check against already added repositories
+    const existingMap = new Map(repos.map((r) => [normalizePath(r.path), r]));
+
+    if (paths.length === 1) {
+      const existing = existingMap.get(normalizePath(paths[0]!));
+      if (existing) {
+        notify.warning(
+          t(
+            "addRepo.alreadyExists",
+            "Repository '{{name}}' is already in your list",
+            { name: existing.name },
+          ),
+        );
+        selectRepo(existing.id);
+        onClose();
+        setDest("");
+        return;
+      }
+    } else if (paths.length > 1) {
+      const newPaths: string[] = [];
+      const alreadyPresent: typeof repos = [];
+      for (const p of paths) {
+        const found = existingMap.get(normalizePath(p));
+        if (found) {
+          alreadyPresent.push(found);
+        } else {
+          newPaths.push(p);
+        }
+      }
+
+      if (newPaths.length === 0) {
+        notify.warning(
+          t(
+            "addRepo.allAlreadyExist",
+            "All selected repositories are already in your list",
+          ),
+        );
+        if (alreadyPresent[0]) {
+          selectRepo(alreadyPresent[0].id);
+        }
+        onClose();
+        setDest("");
+        return;
+      }
+
+      setBusy(true);
+      try {
+        const added = await addRepos(newPaths);
         if (added.length > 0) {
           notify.success(
             t("toast.multipleReposAdded", `Added ${added.length} repositories`),
           );
         }
-      } else if (paths.length === 1) {
-        await addRepo(paths[0]!);
-        notify.success(t("toast.repoAdded", "Repository added"));
+        if (alreadyPresent.length > 0) {
+          notify.info(
+            t(
+              "addRepo.someSkipped",
+              "Skipped {{count}} repository(ies) that were already added",
+              { count: alreadyPresent.length },
+            ),
+          );
+        }
+        onAdded?.();
+        onClose();
+        setDest("");
+      } catch (e) {
+        notify.error(notify.humanize(notify.fromError(e)));
+      } finally {
+        setBusy(false);
       }
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await addRepo(paths[0]!);
+      notify.success(t("toast.repoAdded", "Repository added"));
       onAdded?.();
       onClose();
       setDest("");
@@ -280,12 +348,37 @@ export function AddRepoDialog({
       notify.warning(t("empty.cloneHint", "URL and destination are required"));
       return;
     }
+    const cleanDest = dest.trim().replace(/\\/g, "/");
+    const existing = repos.find(
+      (r) => normalizePath(r.path) === normalizePath(cleanDest),
+    );
+    if (existing) {
+      notify.warning(
+        t(
+          "addRepo.alreadyExists",
+          "Repository '{{name}}' is already in your list",
+          { name: existing.name },
+        ),
+      );
+      selectRepo(existing.id);
+      onClose();
+      return;
+    }
+
+    const rawName =
+      cleanDest.split("/").filter(Boolean).pop() ||
+      url.trim().replace(/\.git$/i, "").split("/").filter(Boolean).pop() ||
+      "";
+
     await runCloneWithProgress({
       url: url.trim(),
       dest: dest.trim(),
       accountId: cloneUrlAccountId || undefined,
-      successToastKey: "toast.repoCloned",
-      successToastFallback: "Repository cloned",
+      successToastKey: rawName ? "addRepo.cloneSuccess" : "toast.repoCloned",
+      successToastFallback: rawName
+        ? `Repository '${rawName}' cloned successfully`
+        : "Repository cloned",
+      successToastParams: rawName ? { name: rawName } : undefined,
       onSuccess: async (finalDest) => {
         const record = await addRepo(finalDest);
         if (cloneUrlAccountId && record?.id) {
@@ -314,6 +407,21 @@ export function AddRepoDialog({
       );
       return;
     }
+    const existing = repos.find(
+      (r) => normalizePath(r.path) === normalizePath(finalDest),
+    );
+    if (existing) {
+      notify.warning(
+        t(
+          "addRepo.alreadyExists",
+          "Repository '{{name}}' is already in your list",
+          { name: existing.name },
+        ),
+      );
+      selectRepo(existing.id);
+      onClose();
+      return;
+    }
 
     const cloneUrl = selectedRepo.html_url.endsWith(".git")
       ? selectedRepo.html_url
@@ -325,6 +433,7 @@ export function AddRepoDialog({
       accountId: selectedAccountId ?? undefined,
       successToastKey: "addRepo.cloneSuccess",
       successToastFallback: `Repository '${selectedRepo.name}' cloned successfully`,
+      successToastParams: { name: selectedRepo.name },
       onSuccess: async (d) => {
         const record = await addRepo(d);
         if (setAsPreferred && selectedAccountId && record?.id) {
@@ -354,6 +463,7 @@ export function AddRepoDialog({
     accountId?: string;
     successToastKey: string;
     successToastFallback: string;
+    successToastParams?: Record<string, unknown>;
     onSuccess: (dest: string) => Promise<void> | void;
   }) {
     setBusy(true);
@@ -410,7 +520,9 @@ export function AddRepoDialog({
       // After the command returns, the clone has finished (success
       // or error). The Rust side removes its cancel flag for us.
       await args.onSuccess(args.dest);
-      notify.success(t(args.successToastKey, args.successToastFallback));
+      notify.success(
+        t(args.successToastKey, args.successToastFallback, args.successToastParams),
+      );
       onAdded?.();
       onClose();
     } catch (e: unknown) {

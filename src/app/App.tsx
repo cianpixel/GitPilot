@@ -45,7 +45,7 @@ import { useCommandBridge } from "@/app/useCommandBridge";
 import i18n from "@/lib/i18n";
 import type { DiffTarget } from "@/lib/ipc";
 import * as ipc from "@/lib/ipc";
-import { cn } from "@/lib/utils";
+import { cn, normalizePath } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
 export default function App() {
@@ -377,16 +377,30 @@ export default function App() {
               return;
             }
 
+            const currentRepos = useRepoStore.getState().repos;
+            const existingMap = new Map(
+              currentRepos.map((r) => [normalizePath(r.path), r]),
+            );
+
             let addedCount = 0;
             let errorCount = 0;
             let lastError: unknown = null;
             let firstAddedRepoId: string | null = null;
+            let alreadyExistingRepo: ipc.RepoRecord | null = null;
+            let skippedCount = 0;
 
             for (const p of folderPaths) {
+              const existing = existingMap.get(normalizePath(p));
+              if (existing) {
+                alreadyExistingRepo = existing;
+                skippedCount++;
+                continue;
+              }
               try {
                 const repo = await ipc.repos.add(p);
                 if (!firstAddedRepoId) firstAddedRepoId = repo.id;
                 addedCount++;
+                existingMap.set(normalizePath(p), repo);
               } catch (err) {
                 errorCount++;
                 lastError = err;
@@ -407,6 +421,15 @@ export default function App() {
               if (firstAddedRepoId) {
                 useRepoStore.getState().selectRepo(firstAddedRepoId);
               }
+            } else if (skippedCount > 0 && alreadyExistingRepo) {
+              notify.info(
+                t(
+                  "toast.repoAlreadyAdded",
+                  "Repository '{{name}}' is already in your list",
+                  { name: alreadyExistingRepo.name },
+                ),
+              );
+              useRepoStore.getState().selectRepo(alreadyExistingRepo.id);
             }
 
             if (filePaths.length > 0) {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import {
   FolderGit2,
@@ -45,6 +45,11 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const [manageFor, setManageFor] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
+  const listContainerRef = useRef<HTMLUListElement | null>(null);
+  const hasScrolledInitialRef = useRef(false);
+  const prevRepoCountRef = useRef(0);
+  const prevActiveRepoIdRef = useRef<string | null>(null);
+
   const manageRepo = manageFor
     ? repos.find((r) => r.id === manageFor) ?? null
     : null;
@@ -58,6 +63,59 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
         r.path.toLowerCase().includes(q),
     );
   }, [repos, searchQuery]);
+
+  // Auto-scroll to active repository when:
+  // 1. Initial load
+  // 2. A repo was ADDED (repos.length > prevCount)
+  // 3. The user switched to a different active repo
+  // 4. The active repo itself was DELETED and the app auto-picked a new one (e.g. first repo)
+  // But if an inactive repo was deleted, keep current scroll position (do NOT scroll).
+  useEffect(() => {
+    const prevCount = prevRepoCountRef.current;
+    const prevActiveId = prevActiveRepoIdRef.current;
+    prevRepoCountRef.current = repos.length;
+    prevActiveRepoIdRef.current = activeRepoId;
+
+    if (!activeRepoId || repos.length === 0) return;
+
+    const isInitial = !hasScrolledInitialRef.current;
+    const isAdded = prevCount > 0 && repos.length > prevCount;
+    const isDeleted = prevCount > 0 && repos.length < prevCount;
+    const isSwitched = activeRepoId !== prevActiveId;
+
+    // If an inactive repo was deleted (active repo did not change), keep current scroll position
+    if (isDeleted && !isSwitched) {
+      return;
+    }
+
+    if (!isInitial && !isAdded && !isSwitched) {
+      return;
+    }
+
+    if (isInitial) {
+      hasScrolledInitialRef.current = true;
+    }
+
+    if (searchQuery && !filteredRepos.some((r) => r.id === activeRepoId)) {
+      setSearchQuery("");
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      const container = listContainerRef.current;
+      const targetEl =
+        container?.querySelector<HTMLElement>(`[data-repo-id="${activeRepoId}"]`) ??
+        document.getElementById(`repo-item-${activeRepoId}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({
+          block: "nearest",
+          behavior: isInitial ? "auto" : "smooth",
+        });
+      }
+    }, 60);
+
+    return () => clearTimeout(timer);
+  }, [activeRepoId, filteredRepos, searchQuery, repos.length]);
 
   // Close row menu on outside click.
   useEffect(() => {
@@ -204,6 +262,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
       )}
 
       <Reorder.Group
+        ref={listContainerRef}
         axis="y"
         values={searchQuery ? filteredRepos : repos}
         onReorder={(newOrder) => {
@@ -211,7 +270,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
             reorderRepos(newOrder);
           }
         }}
-        className="flex-1 overflow-y-auto p-2 scrollbar-thin space-y-1"
+        className="flex-1 overflow-y-auto p-2 scroll-py-2 scrollbar-thin space-y-1"
       >
         <AnimatePresence initial={false}>
           {repos.length === 0 ? (
@@ -260,6 +319,8 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
             filteredRepos.map((r) => (
               <Reorder.Item
                 key={r.id}
+                id={`repo-item-${r.id}`}
+                data-repo-id={r.id}
                 value={r}
                 dragListener={!searchQuery}
                 onClick={() => selectRepo(r.id)}
@@ -367,6 +428,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         onAdded={() => {
+          setSearchQuery("");
           onAddRepo?.();
         }}
       />

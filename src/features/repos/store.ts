@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
 import { STORAGE_KEYS } from "@/lib/storageKeys";
+import { normalizePath } from "@/lib/utils";
 
 interface RepoState {
   repos: ipc.RepoRecord[];
@@ -28,7 +29,21 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const savedOrderStr = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
     if (savedOrderStr) {
       try {
-        const orderIds: string[] = JSON.parse(savedOrderStr);
+        let orderIds: string[] = JSON.parse(savedOrderStr);
+        // Find any repo in `repos` whose ID is NOT in `orderIds` (e.g. newly added repos)
+        const existingIdSet = new Set(orderIds);
+        const unindexed = repos.filter((r) => !existingIdSet.has(r.id));
+        if (unindexed.length > 0) {
+          // Sort new repos by added_at descending (newest first)
+          unindexed.sort(
+            (a, b) =>
+              new Date(b.added_at).getTime() - new Date(a.added_at).getTime(),
+          );
+          // Prepend newly added repos to the top of the order
+          orderIds = [...unindexed.map((r) => r.id), ...orderIds];
+          localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(orderIds));
+        }
+
         const orderMap = new Map(orderIds.map((id, index) => [id, index]));
         repos.sort((a, b) => {
           const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
@@ -38,6 +53,14 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       } catch {
         /* ignore */
       }
+    } else {
+      // Default order: newest added first
+      repos.sort(
+        (a, b) =>
+          new Date(b.added_at).getTime() - new Date(a.added_at).getTime(),
+      );
+      const ids = repos.map((r) => r.id);
+      localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(ids));
     }
 
     const currentActiveId = get().activeRepoId;
@@ -55,6 +78,12 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     });
   },
   async addRepo(path) {
+    const norm = normalizePath(path);
+    const existing = get().repos.find((r) => normalizePath(r.path) === norm);
+    if (existing) {
+      set({ activeRepoId: existing.id });
+      return existing;
+    }
     const repo = await ipc.repos.add(path);
     await get().loadRepos();
     set({ activeRepoId: repo.id });
@@ -64,22 +93,38 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
     if (cleanPaths.length === 0) return [];
     const added: ipc.RepoRecord[] = [];
+    const existingNorms = new Set(get().repos.map((r) => normalizePath(r.path)));
     for (const p of cleanPaths) {
+      const norm = normalizePath(p);
+      if (existingNorms.has(norm)) {
+        continue;
+      }
       try {
         const repo = await ipc.repos.add(p);
         added.push(repo);
+        existingNorms.add(norm);
       } catch (err) {
         console.error(`Failed to add repo at ${p}:`, err);
       }
     }
-    await get().loadRepos();
     if (added.length > 0) {
+      await get().loadRepos();
       set({ activeRepoId: added[0].id });
     }
     return added;
   },
   async removeRepo(id) {
     await ipc.repos.remove(id);
+    const savedOrderStr = localStorage.getItem(STORAGE_KEYS.REPOS_ORDER);
+    if (savedOrderStr) {
+      try {
+        const orderIds: string[] = JSON.parse(savedOrderStr);
+        const nextOrder = orderIds.filter((orderId) => orderId !== id);
+        localStorage.setItem(STORAGE_KEYS.REPOS_ORDER, JSON.stringify(nextOrder));
+      } catch {
+        /* ignore */
+      }
+    }
     const next = get().repos.filter((r) => r.id !== id);
     set({
       repos: next,

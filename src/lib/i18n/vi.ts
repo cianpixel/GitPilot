@@ -255,6 +255,9 @@ export default {
     setAsPreferred: "Đặt tài khoản này làm tài khoản ưu tiên cho repository",
     cloneSuccess: "Đã clone repository '{{name}}' thành công",
     cloneAction: "Clone repository",
+    alreadyExists: "Repository '{{name}}' đã có trong danh sách",
+    allAlreadyExist: "Tất cả các repository đã chọn đều đã có trong danh sách",
+    someSkipped: "Đã bỏ qua {{count}} repository đã có sẵn trong danh sách",
   },
   palette: {
     title: "Hộp lệnh",
@@ -313,6 +316,7 @@ export default {
     ai404: "Không tìm thấy model hoặc endpoint AI (404). Vui lòng kiểm tra tên model và nhà cung cấp trong Cài đặt → AI.",
     aiAuth: "API key AI không hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra lại API key trong Cài đặt → AI.",
     notFastForward: "Push bị từ chối (Non-fast-forward): Remote chứa các commit chưa có ở máy bạn. Vui lòng Pull trước hoặc dùng Force Push nếu muốn ghi đè lên remote.",
+    repoAlreadyExists: "Repository này đã tồn tại trong danh sách.",
   },
   repos: {
     searchPlaceholder: "Tìm kiếm repository...",
@@ -456,6 +460,7 @@ export default {
   },
   toast: {
     repoAdded: "Đã thêm repository",
+    repoAlreadyAdded: "Repository '{{name}}' đã có trong danh sách",
     multipleReposAdded: "Đã thêm {{count}} repository",
     someReposFailed: "Không thể thêm {{count}} thư mục (đã được thêm từ trước hoặc đường dẫn không hợp lệ)",
     onlyFoldersCanBeRepos: "Chỉ thư mục mới có thể thêm làm repository. Để thêm tệp vào dự án, hãy kéo thả vào Explorer.",
