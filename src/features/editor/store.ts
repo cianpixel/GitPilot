@@ -4,6 +4,7 @@ import {
   cleanPath,
   cleanRelPath,
   getFileName,
+  isImagePath,
   isRemotePath,
   normalizePath,
   pathsEqual,
@@ -128,20 +129,7 @@ export function detectLanguage(path: string): string {
   return "plaintext";
 }
 
-export function isImagePath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return (
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".webp") ||
-    lower.endsWith(".svg") ||
-    lower.endsWith(".ico") ||
-    lower.endsWith(".bmp") ||
-    lower.endsWith(".avif")
-  );
-}
+export { isImagePath };
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   viewMode: "changes",

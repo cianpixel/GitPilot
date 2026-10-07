@@ -37,7 +37,7 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
-import { cleanPath, cleanRelPath, joinPath, pathsEqual } from "@/lib/path";
+import { cleanPath, cleanRelPath, joinPath, pathsEqual, getFileName } from "@/lib/path";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
 import { useDropRoutingStore } from "@/lib/dropRouting";
 
@@ -182,7 +182,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         );
 
         const nodes: TreeNode[] = list.map((e) => ({
-          name: e.path.split("/").pop() || e.path,
+          name: getFileName(e.path) || e.path,
           path: e.path,
           isDir: e.is_dir,
           size: e.size,
@@ -385,7 +385,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
         setSearchMatches(
           matches.map((e) => ({
-            name: e.path.split("/").pop() || e.path,
+            name: getFileName(e.path) || e.path,
             path: e.path,
             isDir: e.is_dir,
             size: e.size,

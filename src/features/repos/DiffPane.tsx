@@ -25,7 +25,7 @@ import {
   FileCode2,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
-import { cn, pathsEqual } from "@/lib/utils";
+import { cn, pathsEqual, isImagePath, areContentsEqual, getFileExt } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useThemeStore } from "@/app/theme";
@@ -33,7 +33,7 @@ import { useSettingsStore } from "@/app/settings";
 import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
 
 export function getLanguageFromPath(path: string): string {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const ext = getFileExt(path);
   switch (ext) {
     case "ts":
     case "tsx":
@@ -284,19 +284,7 @@ export function DiffPane({
   const [copied, setCopied] = useState<boolean>(false);
 
   const isImageFile = useMemo(() => {
-    if (!activeFileDiff) return false;
-    const p = activeFileDiff.path.toLowerCase();
-    return (
-      p.endsWith(".png") ||
-      p.endsWith(".jpg") ||
-      p.endsWith(".jpeg") ||
-      p.endsWith(".gif") ||
-      p.endsWith(".webp") ||
-      p.endsWith(".svg") ||
-      p.endsWith(".ico") ||
-      p.endsWith(".bmp") ||
-      p.endsWith(".avif")
-    );
+    return isImagePath(activeFileDiff?.path);
   }, [activeFileDiff]);
 
   // Load content for active file
@@ -757,8 +745,7 @@ export function DiffPane({
   const isLineEndingsOnly =
     originalContent !== "" &&
     modifiedContent !== "" &&
-    originalContent.replace(/\r\n/g, "\n") ===
-    modifiedContent.replace(/\r\n/g, "\n") &&
+    areContentsEqual(originalContent, modifiedContent) &&
     originalContent !== modifiedContent;
 
   const statusBadge = getStatusBadge(activeFileDiff.status);

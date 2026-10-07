@@ -175,3 +175,110 @@ export function isRemotePath(p?: string | null): boolean {
   const trimmed = p.trim();
   return trimmed.startsWith("/") || trimmed.startsWith("\\");
 }
+
+/**
+ * Extracts the file extension (lowercase, without leading dot) from a path.
+ *
+ * @example
+ * getFileExt("src/App.tsx")     // => "tsx"
+ * getFileExt("archive.tar.gz")  // => "gz"
+ * getFileExt("Dockerfile")      // => ""
+ */
+export function getFileExt(p?: string | null): string {
+  if (!p) return "";
+  const name = getFileName(p);
+  const dotIndex = name.lastIndexOf(".");
+  if (dotIndex <= 0) return "";
+  return name.slice(dotIndex + 1).toLowerCase();
+}
+
+/**
+ * Common image file extensions.
+ */
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
+  "ico",
+  "bmp",
+  "avif",
+  "tiff",
+  "tif",
+]);
+
+/**
+ * Checks whether a file path or extension corresponds to a viewable image.
+ *
+ * @example
+ * isImagePath("assets/logo.png") // => true
+ * isImagePath("src/main.rs")     // => false
+ */
+export function isImagePath(p?: string | null): boolean {
+  if (!p) return false;
+  const ext = getFileExt(p);
+  return IMAGE_EXTENSIONS.has(ext);
+}
+
+/**
+ * Returns standard MIME type for an image path or extension.
+ *
+ * @example
+ * getImageMimeType("photo.jpg") // => "image/jpeg"
+ * getImageMimeType("logo.svg")  // => "image/svg+xml"
+ */
+export function getImageMimeType(pathOrExt?: string | null): string {
+  const ext = (pathOrExt?.includes(".") ? getFileExt(pathOrExt) : pathOrExt?.toLowerCase()) || "png";
+  switch (ext) {
+    case "svg":
+      return "image/svg+xml";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "png":
+      return "image/png";
+    case "gif":
+      return "image/gif";
+    case "webp":
+      return "image/webp";
+    case "ico":
+      return "image/x-icon";
+    case "bmp":
+      return "image/bmp";
+    case "avif":
+      return "image/avif";
+    case "tif":
+    case "tiff":
+      return "image/tiff";
+    default:
+      return "image/png";
+  }
+}
+
+/**
+ * Formats base64 content into a standard Data URL with appropriate MIME type.
+ *
+ * @example
+ * toImageDataUrl("iVBOR...", "photo.png") // => "data:image/png;base64,iVBOR..."
+ */
+export function toImageDataUrl(base64Content: string, pathOrExt?: string | null): string {
+  const mime = getImageMimeType(pathOrExt);
+  return `data:${mime};base64,${base64Content}`;
+}
+
+/**
+ * Normalizes text line endings to Unix LF (`\n`), stripping Windows CRLF (`\r\n`).
+ */
+export function normalizeLineEndings(text?: string | null): string {
+  return (text ?? "").replace(/\r\n/g, "\n");
+}
+
+/**
+ * Checks if two text contents are functionally identical disregarding CRLF vs LF differences.
+ */
+export function areContentsEqual(a?: string | null, b?: string | null): boolean {
+  return normalizeLineEndings(a) === normalizeLineEndings(b);
+}
+

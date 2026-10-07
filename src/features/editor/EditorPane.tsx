@@ -26,7 +26,7 @@ import { formatActiveDocument } from "./formatCode";
 import { useThemeStore } from "@/app/theme";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import { cleanPath, cleanRelPath, stripPrefix, pathsEqual } from "@/lib/path";
 
 interface Props {
@@ -40,14 +40,6 @@ interface TabContextMenuState {
   x: number;
   y: number;
   path: string;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
 interface ImageViewerProps {

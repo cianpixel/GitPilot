@@ -18,22 +18,31 @@ export function formatRelativeTime(timestampMs: number): string {
   return new Date(timestampMs).toLocaleDateString();
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+export function formatBytes(bytes?: number | null, fallback = "0 B"): string {
+  if (bytes === null || bytes === undefined || isNaN(bytes)) return "-";
+  if (bytes <= 0) return fallback;
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
 export {
+  areContentsEqual,
   cleanPath,
   cleanRelPath,
   getDirName,
+  getFileExt,
   getFileName,
+  getImageMimeType,
+  isImagePath,
   isRemotePath,
   joinPath,
+  normalizeLineEndings,
   normalizePath,
   normalizeRelPath,
   pathsEqual,
   stripPrefix,
+  toImageDataUrl,
 } from "./path";
+

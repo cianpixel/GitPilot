@@ -24,7 +24,7 @@ import {
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { FileIcon } from "@/features/editor/fileIcons";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes, getFileName } from "@/lib/utils";
 import type { SftpCompareResult } from "@/lib/ipc";
 import { useSftpStore } from "./store";
 import { useSettingsStore } from "@/app/settings";
@@ -38,15 +38,6 @@ const ROW_HEIGHT = 28; // 28px fixed row height for DOM virtualization
 const OVERSCAN = 10;
 const DEFAULT_FOLDER_LIMIT = 100;
 const DEFAULT_LIST_LIMIT = 200;
-
-function formatBytes(bytes: number | null): string {
-  if (bytes === null || bytes === undefined) return "-";
-  if (bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-}
 
 interface TreeNode {
   name: string;
@@ -269,7 +260,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
       const displayed = filteredFiles.slice(0, limit);
 
       for (const item of displayed) {
-        const fileName = item.relative_path.split("/").pop() || item.relative_path;
+        const fileName = getFileName(item.relative_path);
         rows.push({
           key: `file:${item.relative_path}`,
           isDir: false,

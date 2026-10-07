@@ -39,7 +39,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityPicker } from "@/features/identities/GitIdentityPicker";
 import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDialog";
-import { cn, pathsEqual, joinPath } from "@/lib/utils";
+import { cn, pathsEqual, joinPath, getFileName, getFileExt, getDirName } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
@@ -651,9 +651,7 @@ export function ChangesPane({
     try {
       await ipc.repos.discardChanges(repo.path, paths, isStaged);
       const singleFileName =
-        paths.length === 1
-          ? (paths[0].split("/").pop() ?? paths[0])
-          : null;
+        paths.length === 1 ? getFileName(paths[0]) : null;
       notify.success(
         singleFileName
           ? t("changes.discardSingleSuccess", "Discarded changes in {{name}}", {
@@ -700,9 +698,7 @@ export function ChangesPane({
     try {
       await ipc.repos.deleteFiles(repo.path, paths);
       const singleFileName =
-        paths.length === 1
-          ? (paths[0].split("/").pop() ?? paths[0])
-          : null;
+        paths.length === 1 ? getFileName(paths[0]) : null;
       notify.success(
         singleFileName
           ? t("changes.deleteSingleSuccess", "Moved {{name}} to Trash", {
@@ -2595,9 +2591,9 @@ function ContextMenu({
   }, [onClose]);
 
   const filePath = menu.path ?? menu.paths[0] ?? "";
-  const fileName = filePath.split("/").pop() ?? filePath;
-  const ext = fileName.includes(".") ? fileName.split(".").pop() : "";
-  const dirPath = filePath.includes("/") ? filePath.split("/").slice(0, -1).join("/") : "";
+  const fileName = getFileName(filePath);
+  const ext = getFileExt(filePath);
+  const dirPath = getDirName(filePath);
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -3018,8 +3014,8 @@ function getStatusBadge(entry: ipc.StatusEntry): { letter: string; className: st
 }
 
 function FileGlyph({ path }: { path: string }) {
-  const name = path.split("/").pop() ?? path;
-  const ext = name.includes(".") ? name.split(".").pop() : "";
+  const name = getFileName(path);
+  const ext = getFileExt(path);
   const Icon =
     name.startsWith(".") && !name.includes(".", 1)
       ? FileQuestion

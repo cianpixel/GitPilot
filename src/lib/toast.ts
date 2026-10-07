@@ -8,8 +8,10 @@ import { humanize as humanizeErr } from "@/lib/humanize";
 export const notify = {
   success: (msg: string, opts?: { description?: string }) =>
     toast.success(msg, opts),
-  error: (msg: string, opts?: { description?: string }) =>
-    toast.error(msg, opts),
+  error: (msgOrErr: unknown, opts?: { description?: string }) => {
+    const raw = typeof msgOrErr === "string" ? msgOrErr : notify.fromError(msgOrErr);
+    return toast.error(humanizeErr(raw), opts);
+  },
   info: (msg: string, opts?: { description?: string }) =>
     toast.info(msg, opts),
   warning: (msg: string, opts?: { description?: string }) =>
