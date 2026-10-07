@@ -314,5 +314,5 @@ export function useCommandBridge() {
       for (const u of unregisters) u();
       for (const u of repoUnregisters) u();
     };
-  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos]);
+  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos, activeRepo, current?.id]);
 }

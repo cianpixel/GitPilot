@@ -461,7 +461,7 @@ export default function App() {
         fn();
       }
     };
-  }, []);
+  }, [t]);
 
   // Probe repository validation directly at App level so all child panes (Toolbar, History, Diff)
   // are immediately unlocked upon repo selection, even across view mode switches or restores.
@@ -491,7 +491,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeRepo?.id, activeRepo?.path, refreshKey]);
+  }, [activeRepo, refreshKey]);
 
   // Synchronize active repository with the editor store (isolates open tabs per repository)
   useEffect(() => {

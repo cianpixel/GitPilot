@@ -112,7 +112,7 @@ export function RepoManageDialog({
       .finally(() => setLoadingRemotes(false));
 
     loadIdentities();
-  }, [open, repoPath, loadIdentities]);
+  }, [open, repoPath, loadIdentities, loadAccounts]);
 
   // Apply a curated identity to the .git/config drafts.
   function applyCurated(id: string | null) {

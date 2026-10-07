@@ -62,7 +62,7 @@ function compressPaths(paths: string[]): string[] {
  * - If files DO exist in other sections:
  *   -> Fallback to sending exact `node.allPaths` to preserve strict section isolation!
  */
-export function getSmartFolderPaths(
+function getSmartFolderPaths(
   folderPath: string,
   folderPaths: string[],
   otherSectionsEntries: ipc.StatusEntry[]
@@ -88,7 +88,7 @@ export function getSmartFolderPaths(
  * - If NO files under that directory exist in OTHER sections -> send "dir/*" !
  * - If files DO exist in other sections -> send the explicit file paths for that dir!
  */
-export function compressSectionPaths(
+function compressSectionPaths(
   items: ipc.StatusEntry[],
   otherSectionsEntries: ipc.StatusEntry[]
 ): string[] {
@@ -1632,7 +1632,6 @@ function FileList({
   onOpenInEditor?: (relPath: string) => void;
   t: ReturnType<typeof useTranslation>["t"];
 }) {
-  const order = SECTION_ORDER;
   const labels: Record<ipc.FileStatus, string> = {
     staged: t("common.staged", "Staged"),
     unstaged: t("common.changed", "Changes"),
@@ -1656,8 +1655,8 @@ function FileList({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const allPaths = useMemo(
-    () => order.flatMap((k) => grouped[k].map((e) => e.path)),
-    [grouped, order],
+    () => SECTION_ORDER.flatMap((k) => grouped[k].map((e) => e.path)),
+    [grouped],
   );
 
   const allChecked =
@@ -1715,7 +1714,7 @@ function FileList({
       unstaged: [],
       untracked: [],
     };
-    for (const kind of order) {
+    for (const kind of SECTION_ORDER) {
       result[kind] = grouped[kind].filter((entry) =>
         entry.path.toLowerCase().includes(queryLower),
       );
@@ -1724,7 +1723,7 @@ function FileList({
   }, [grouped, queryLower]);
 
   const totalFilteredCount = useMemo(
-    () => order.reduce((sum, kind) => sum + filteredGrouped[kind].length, 0),
+    () => SECTION_ORDER.reduce((sum, kind) => sum + filteredGrouped[kind].length, 0),
     [filteredGrouped],
   );
 
@@ -1736,7 +1735,7 @@ function FileList({
       unstaged: [],
       untracked: [],
     };
-    for (const kind of order) {
+    for (const kind of SECTION_ORDER) {
       result[kind] = buildCompactTree(filteredGrouped[kind]);
     }
     return result;
@@ -1865,7 +1864,7 @@ function FileList({
       {/* Grouped File List / Tree List */}
       <div className="flex-1 overflow-y-auto scrollbar-thin">
         <div className="flex flex-col gap-0.5">
-          {order.flatMap((kind) => {
+          {SECTION_ORDER.flatMap((kind) => {
             const items = filteredGrouped[kind];
             if (items.length === 0) return [];
             const allInSection = items.every((it) => checked.has(it.path));
@@ -1978,7 +1977,7 @@ function FileList({
                       onClick={(e) => {
                         e.stopPropagation();
                         const isAllStaged = items.length === (grouped.staged?.length ?? 0);
-                        const otherEntries = order
+                        const otherEntries = SECTION_ORDER
                           .filter((k) => k !== kind)
                           .flatMap((k) => grouped[k] ?? []);
                         onUnstagePaths(
@@ -2003,7 +2002,7 @@ function FileList({
                         e.stopPropagation();
                         const totalUnstagedInRepo = (grouped.unstaged?.length ?? 0) + (grouped.untracked?.length ?? 0);
                         const isAllUnstagedInRepo = items.length === totalUnstagedInRepo;
-                        const otherEntries = order
+                        const otherEntries = SECTION_ORDER
                           .filter((k) => k !== kind)
                           .flatMap((k) => grouped[k] ?? []);
                         onStagePaths(
@@ -2084,7 +2083,7 @@ function FileList({
                           onUnstagePaths={onUnstagePaths}
                           onDiscardPaths={onDiscardPaths}
                           onContextMenu={(_e, st) => setContextMenu(st)}
-                          otherSectionsEntries={order
+                          otherSectionsEntries={SECTION_ORDER
                             .filter((k) => k !== kind)
                             .flatMap((k) => grouped[k] ?? [])}
                           t={t}

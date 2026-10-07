@@ -736,7 +736,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     return () => {
       useDropRoutingStore.getState().setExplorerDropHandler(null);
     };
-  }, [repoPath, loadDirectory, t]);
+  }, [repoPath, loadDirectory, setFolderExpanded, t]);
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, node: TreeNode) => {

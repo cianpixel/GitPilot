@@ -132,3 +132,83 @@ if (typeof window !== "undefined") {
 }
 
 export { monaco };
+
+/**
+ * Safely navigates a diff editor to its first difference and focuses cursor.
+ * Returns true if differences were found and navigated to, false otherwise.
+ */
+export function jumpToFirstDiff(editor: monaco.editor.IStandaloneDiffEditor | null): boolean {
+  if (!editor) return false;
+  try {
+    const changes = editor.getLineChanges();
+    if (changes && changes.length > 0) {
+      const firstChange = changes[0];
+      const targetLine =
+        firstChange.modifiedStartLineNumber > 0
+          ? firstChange.modifiedStartLineNumber
+          : firstChange.originalStartLineNumber > 0
+            ? firstChange.originalStartLineNumber
+            : 1;
+
+      const modifiedEditor = editor.getModifiedEditor();
+      const originalEditor = editor.getOriginalEditor();
+
+      if (modifiedEditor) {
+        modifiedEditor.revealLineInCenter(targetLine, monaco.editor.ScrollType.Smooth);
+        modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
+        modifiedEditor.focus();
+      }
+      if (originalEditor && firstChange.originalStartLineNumber > 0) {
+        originalEditor.revealLineInCenter(firstChange.originalStartLineNumber, monaco.editor.ScrollType.Smooth);
+        originalEditor.setPosition({ lineNumber: firstChange.originalStartLineNumber, column: 1 });
+      }
+      editor.goToDiff("next");
+      return true;
+    }
+  } catch {
+    // ignore disposed or uncomputed state
+  }
+  return false;
+}
+
+/**
+ * Attempts to jump to the first difference immediately, with an onDidUpdateDiff event listener
+ * and fallback timers (100ms, 300ms) in case Monaco is still computing line changes asynchronously.
+ * Returns a cleanup function that cancels the listener and any pending timers.
+ */
+export function scheduleAutoJumpToFirstDiff(
+  editor: monaco.editor.IStandaloneDiffEditor | null,
+): () => void {
+  if (!editor) return () => {};
+  let didJump = jumpToFirstDiff(editor);
+  if (didJump) return () => {};
+
+  let disposed = false;
+  const eventDisposable = editor.onDidUpdateDiff(() => {
+    if (!didJump && !disposed) {
+      didJump = jumpToFirstDiff(editor);
+      if (didJump) eventDisposable.dispose();
+    }
+  });
+
+  const t1 = setTimeout(() => {
+    if (!didJump && !disposed) {
+      didJump = jumpToFirstDiff(editor);
+      if (didJump) eventDisposable.dispose();
+    }
+  }, 100);
+
+  const t2 = setTimeout(() => {
+    if (!didJump && !disposed) {
+      didJump = jumpToFirstDiff(editor);
+      if (didJump) eventDisposable.dispose();
+    }
+  }, 300);
+
+  return () => {
+    disposed = true;
+    eventDisposable.dispose();
+    clearTimeout(t1);
+    clearTimeout(t2);
+  };
+}

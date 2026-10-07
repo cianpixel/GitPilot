@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
-import { monaco } from "@/lib/monaco";
+import { monaco, scheduleAutoJumpToFirstDiff } from "@/lib/monaco";
 import {
   Loader2,
   Plus,
@@ -302,30 +302,20 @@ export function DiffPane({
   const modifiedLineEnding = useMemo(() => detectLineEnding(modifiedContent), [modifiedContent]);
 
   // Stage / Unstage actions
-  async function stage(file: ipc.FileDiff) {
+  async function toggleStage(file: ipc.FileDiff, isStageAction: boolean) {
     if (!repoPath) return;
-    const path = file.old_path ?? file.path;
+    const path = isStageAction ? (file.old_path ?? file.path) : file.path;
     setBusyPath(file.path);
     try {
-      await ipc.repos.stage(repoPath, [path]);
-      notify.success(`+ ${path}`);
-      onTargetChange?.("index_vs_head");
-      onRefresh?.();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusyPath(null);
-    }
-  }
-
-  async function unstage(file: ipc.FileDiff) {
-    if (!repoPath) return;
-    const path = file.path;
-    setBusyPath(file.path);
-    try {
-      await ipc.repos.unstage(repoPath, [path]);
-      notify.success(`- ${path}`);
-      onTargetChange?.("working_tree_vs_index");
+      if (isStageAction) {
+        await ipc.repos.stage(repoPath, [path]);
+        notify.success(`+ ${path}`);
+        onTargetChange?.("index_vs_head");
+      } else {
+        await ipc.repos.unstage(repoPath, [path]);
+        notify.success(`- ${path}`);
+        onTargetChange?.("working_tree_vs_index");
+      }
       onRefresh?.();
     } catch (e) {
       notify.error(e);
@@ -359,42 +349,7 @@ export function DiffPane({
     modified: monaco.editor.ITextModel | null;
   }>({ original: null, modified: null });
 
-  // Function to safely jump to first diff and focus cursor on target line
-  const jumpToFirstDiff = useCallback(() => {
-    const editor = diffEditorRef.current;
-    if (!editor) return false;
-
-    try {
-      const changes = editor.getLineChanges();
-      if (changes && changes.length > 0) {
-        const firstChange = changes[0];
-        const targetLine =
-          firstChange.modifiedStartLineNumber > 0
-            ? firstChange.modifiedStartLineNumber
-            : firstChange.originalStartLineNumber > 0
-              ? firstChange.originalStartLineNumber
-              : 1;
-
-        const modifiedEditor = editor.getModifiedEditor();
-        const originalEditor = editor.getOriginalEditor();
-
-        if (modifiedEditor) {
-          modifiedEditor.revealLineInCenter(targetLine, monaco.editor.ScrollType.Smooth);
-          modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
-          modifiedEditor.focus();
-        }
-        if (originalEditor && firstChange.originalStartLineNumber > 0) {
-          originalEditor.revealLineInCenter(firstChange.originalStartLineNumber, monaco.editor.ScrollType.Smooth);
-          originalEditor.setPosition({ lineNumber: firstChange.originalStartLineNumber, column: 1 });
-        }
-        editor.goToDiff("next");
-        return true;
-      }
-    } catch {
-      // ignore
-    }
-    return false;
-  }, []);
+  const jumpCleanupRef = useRef<(() => void) | null>(null);
 
   // Update Diff Models safely and navigate to first diff
   const updateModels = useCallback(
@@ -426,43 +381,11 @@ export function DiffPane({
         oldModified.dispose();
       }
 
-      // Auto-jump to first diff using event listener + retries
-      let didJump = jumpToFirstDiff();
-      if (!didJump) {
-        const disposable = editor.onDidUpdateDiff(() => {
-          if (!didJump) {
-            didJump = jumpToFirstDiff();
-            if (didJump) disposable.dispose();
-          }
-        });
-        const t1 = setTimeout(() => {
-          if (!didJump) {
-            didJump = jumpToFirstDiff();
-            if (didJump) disposable.dispose();
-          }
-        }, 80);
-        const t2 = setTimeout(() => {
-          if (!didJump) {
-            didJump = jumpToFirstDiff();
-            if (didJump) disposable.dispose();
-          }
-        }, 250);
-        const t3 = setTimeout(() => {
-          if (!didJump) {
-            didJump = jumpToFirstDiff();
-            if (didJump) disposable.dispose();
-          }
-        }, 500);
-
-        return () => {
-          disposable.dispose();
-          clearTimeout(t1);
-          clearTimeout(t2);
-          clearTimeout(t3);
-        };
-      }
+      // Auto-jump to first diff using shared retry listener and timers
+      jumpCleanupRef.current?.();
+      jumpCleanupRef.current = scheduleAutoJumpToFirstDiff(editor);
     },
-    [jumpToFirstDiff],
+    [],
   );
 
   const contentRef = useRef({ original: originalContent, modified: modifiedContent, lang: fileLang });
@@ -568,39 +491,12 @@ export function DiffPane({
     updateModels(originalContent, modifiedContent, fileLang);
   }, [originalContent, modifiedContent, fileLang, updateModels]);
 
-  // Whenever user picks a file or focusPath changes, ensure first diff is jumped to & focused
+  // Cleanup jump timers on unmount
   useEffect(() => {
-    if (!activeFileDiff) return;
-    const editor = diffEditorRef.current;
-    if (!editor) return;
-
-    let didJump = jumpToFirstDiff();
-    if (!didJump) {
-      const disposable = editor.onDidUpdateDiff(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      });
-      const t1 = setTimeout(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      }, 100);
-      const t2 = setTimeout(() => {
-        if (!didJump) {
-          didJump = jumpToFirstDiff();
-          if (didJump) disposable.dispose();
-        }
-      }, 300);
-      return () => {
-        disposable.dispose();
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
-    }
-  }, [focusPath, activeFileDiff?.path, originalContent, modifiedContent, jumpToFirstDiff]);
+    return () => {
+      jumpCleanupRef.current?.();
+    };
+  }, []);
 
   const nextDiff = () => {
     const editor = diffEditorRef.current;
@@ -616,7 +512,8 @@ export function DiffPane({
     }
   };
 
-  const getStatusBadge = (status: string) => {
+  const statusBadge = useMemo(() => {
+    const status = activeFileDiff?.status;
     switch (status) {
       case "added":
         return {
@@ -646,7 +543,27 @@ export function DiffPane({
           icon: isImageFile ? ImageIcon : FileQuestion,
         };
     }
-  };
+  }, [activeFileDiff?.status, isImageFile]);
+
+  const baseLabel = useMemo(() => {
+    if (commitContext) {
+      return commitContext.parentId
+        ? `Base (${commitContext.parentId.slice(0, 7)})`
+        : "Root commit";
+    }
+    return target === "working_tree_vs_index"
+      ? t("diff.indexRev", "Staged (Index)")
+      : t("diff.baseRev", "Base (HEAD)");
+  }, [commitContext, target, t]);
+
+  const modifiedLabel = useMemo(() => {
+    if (commitContext) {
+      return `Commit (${commitContext.commitId.slice(0, 7)})`;
+    }
+    return target === "index_vs_head"
+      ? t("diff.indexRev", "Staged (Index)")
+      : t("diff.workingTreeRev", "Working Tree");
+  }, [commitContext, target, t]);
 
   if (!repoPath || loadingDiffList) {
     return <DiffSkeleton />;
@@ -662,8 +579,6 @@ export function DiffPane({
   }
 
   const isLineEndingsOnly = isLineEndingsDiffOnly(originalContent, modifiedContent);
-
-  const statusBadge = getStatusBadge(activeFileDiff.status);
   const StatusIcon = statusBadge.icon;
 
   return (
@@ -857,7 +772,7 @@ export function DiffPane({
           {!commitContext && (
             <button
               type="button"
-              onClick={() => (isStaged ? unstage(activeFileDiff) : stage(activeFileDiff))}
+              onClick={() => void toggleStage(activeFileDiff, !isStaged)}
               disabled={busyPath === activeFileDiff.path}
               title={isStaged ? t("actions.unstage", "Unstage") : t("actions.stage", "Stage")}
               aria-label={isStaged ? t("actions.unstage", "Unstage") : t("actions.stage", "Stage")}
@@ -886,13 +801,7 @@ export function DiffPane({
           <div className="flex items-center justify-between border-r border-border/30 pr-3">
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-semibold text-foreground/80">
-                {commitContext
-                  ? commitContext.parentId
-                    ? `Base (${commitContext.parentId.slice(0, 7)})`
-                    : "Root commit"
-                  : target === "working_tree_vs_index"
-                  ? t("diff.indexRev", "Staged (Index)")
-                  : t("diff.baseRev", "Base (HEAD)")}
+                {baseLabel}
               </span>
               {activeFileDiff.status === "untracked" || activeFileDiff.status === "added" ? (
                 <span className="text-[10px] italic text-muted-foreground/70">
@@ -909,11 +818,7 @@ export function DiffPane({
           <div className="flex items-center justify-between pl-3 pr-1">
             <div className="flex items-center gap-2 min-w-0">
               <span className="font-semibold text-foreground/80">
-                {commitContext
-                  ? `Commit (${commitContext.commitId.slice(0, 7)})`
-                  : target === "index_vs_head"
-                  ? t("diff.indexRev", "Staged (Index)")
-                  : t("diff.workingTreeRev", "Working Tree")}
+                {modifiedLabel}
               </span>
               {activeFileDiff.status === "deleted" ? (
                 <span className="text-[10px] italic text-red-500/80">
@@ -951,18 +856,8 @@ export function DiffPane({
           originalSize={originalSize}
           modifiedSize={modifiedSize}
           isSideBySide={isSideBySide}
-          baseLabel={
-            commitContext
-              ? commitContext.parentId
-                ? `Base (${commitContext.parentId.slice(0, 7)})`
-                : "Root"
-              : t("diff.baseRev", "Base (HEAD)")
-          }
-          modifiedLabel={
-            commitContext
-              ? `Commit (${commitContext.commitId.slice(0, 7)})`
-              : t("diff.workingTreeRev", "Working Tree")
-          }
+          baseLabel={baseLabel}
+          modifiedLabel={modifiedLabel}
         />
       ) : isBinary ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">

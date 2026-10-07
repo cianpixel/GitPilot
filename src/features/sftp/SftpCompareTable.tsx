@@ -105,6 +105,11 @@ function buildTree(items: SftpCompareResult[]): TreeNode[] {
   return root.children;
 }
 
+function collectChildPaths(node: TreeNode): string[] {
+  if (!node.isDir && node.item) return [node.item.relative_path];
+  return node.children.flatMap(collectChildPaths);
+}
+
 export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProps) {
   const { t } = useTranslation();
   const {
@@ -192,12 +197,6 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     if (treeViewMode !== "tree") return [];
     return buildTree(filteredFiles);
   }, [filteredFiles, treeViewMode]);
-
-  // Helper to collect all child file paths in a tree node
-  const collectChildPaths = (node: TreeNode): string[] => {
-    if (!node.isDir && node.item) return [node.item.relative_path];
-    return node.children.flatMap(collectChildPaths);
-  };
 
   // Flatten visible rows (Tree or List) into FlatVirtualRow[] with per-folder limits
   const flatVisibleRows = useMemo(() => {
