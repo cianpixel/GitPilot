@@ -33,7 +33,8 @@ import {
   cleanRelPath,
   joinPath,
   isImagePath,
-  areContentsEqual,
+  detectLineEnding,
+  isLineEndingsDiffOnly,
   toImageDataUrl,
 } from "@/lib/utils";
 import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
@@ -209,9 +210,7 @@ export function SftpDiffViewer({
         if (remRes.is_binary) {
           isBin = true;
           if (isImageFile && remRes.content) {
-            remData = remRes.content.startsWith("data:")
-              ? remRes.content
-              : toImageDataUrl(remRes.content, cleanRel);
+            remData = toImageDataUrl(remRes.content, cleanRel);
           }
         }
       } catch {
@@ -273,10 +272,12 @@ export function SftpDiffViewer({
       modifiedModelRef.current?.dispose();
       originalModelRef.current = null;
       modifiedModelRef.current = null;
+      if (diffEditorRef.current) {
+        diffEditorRef.current.dispose();
+        diffEditorRef.current = null;
+      }
       return;
     }
-
-    monaco.editor.setTheme(isDark ? "gitpilot-dark" : "vs");
 
     if (!diffEditorRef.current) {
       const editor = monaco.editor.createDiffEditor(containerRef.current, {
@@ -303,13 +304,6 @@ export function SftpDiffViewer({
         },
       });
       diffEditorRef.current = editor;
-    } else {
-      diffEditorRef.current.updateOptions({
-        renderSideBySide: isSideBySide,
-        ignoreTrimWhitespace: ignoreWhitespace,
-        diffWordWrap: wordWrap ? "on" : "off",
-        wordWrap: wordWrap ? "on" : "off",
-      });
     }
 
     const language = detectLanguage(cleanRel);
@@ -371,7 +365,19 @@ export function SftpDiffViewer({
         clearTimeout(t2);
       };
     }
-  }, [localContent, remoteContent, loading, error, isDark, isSideBySide, ignoreWhitespace, wordWrap, cleanRel, isImageFile, isBinaryFile]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Initial options applied on creation; dynamic toggles managed below
+  }, [cleanRel, localContent, remoteContent, loading, error, isImageFile, isBinaryFile]);
+
+  // Separate dynamic options and theme update without recreating models or resetting scroll
+  useEffect(() => {
+    monaco.editor.setTheme(isDark ? "gitpilot-dark" : "vs");
+    diffEditorRef.current?.updateOptions({
+      renderSideBySide: isSideBySide,
+      ignoreTrimWhitespace: ignoreWhitespace,
+      diffWordWrap: wordWrap ? "on" : "off",
+      wordWrap: wordWrap ? "on" : "off",
+    });
+  }, [isDark, isSideBySide, ignoreWhitespace, wordWrap]);
 
   // Cleanup Monaco models on unmount
   useEffect(() => {
@@ -394,22 +400,10 @@ export function SftpDiffViewer({
         ? localSize === remoteSize
         : localContent === remoteContent);
   const isLineEndingsOnly =
-    !loading &&
-    !error &&
-    localContent !== "" &&
-    remoteContent !== "" &&
-    areContentsEqual(localContent, remoteContent) &&
-    localContent !== remoteContent;
+    !loading && !error && isLineEndingsDiffOnly(localContent, remoteContent);
 
-  const localLineEnding = useMemo(() => {
-    if (!localContent) return null;
-    return localContent.includes("\r\n") ? "CRLF" : localContent.includes("\n") ? "LF" : null;
-  }, [localContent]);
-
-  const remoteLineEnding = useMemo(() => {
-    if (!remoteContent) return null;
-    return remoteContent.includes("\r\n") ? "CRLF" : remoteContent.includes("\n") ? "LF" : null;
-  }, [remoteContent]);
+  const localLineEnding = useMemo(() => detectLineEnding(localContent), [localContent]);
+  const remoteLineEnding = useMemo(() => detectLineEnding(remoteContent), [remoteContent]);
 
   return (
     <div className="flex h-full w-full flex-col bg-background overflow-hidden select-none">
