@@ -33,7 +33,16 @@ import { useSettingsStore } from "@/app/settings";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
-import { cn, cleanPath, cleanRelPath, joinPath, pathsEqual, stripPrefix } from "@/lib/utils";
+import {
+  cn,
+  cleanPath,
+  cleanRelPath,
+  formatBytes,
+  joinPath,
+  pathsEqual,
+  stripPrefix,
+  toImageDataUrl,
+} from "@/lib/utils";
 import type { SftpRemoteItem } from "@/lib/ipc";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
 import { useDropRoutingStore } from "@/lib/dropRouting";
@@ -61,14 +70,6 @@ interface ContextMenuState {
 const ROW_HEIGHT = 26; // 26px fixed row height for DOM virtualization
 const OVERSCAN = 10;
 const DEFAULT_FOLDER_LIMIT = 100;
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
-}
 
 export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   const { t } = useTranslation();
@@ -371,9 +372,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
       let dataUrl: string | undefined = undefined;
       if (isImage && res.is_binary && res.content) {
-        const ext = item.name.split(".").pop()?.toLowerCase() || "png";
-        const mime = ext === "svg" ? "image/svg+xml" : `image/${ext === "jpg" ? "jpeg" : ext}`;
-        dataUrl = `data:${mime};base64,${res.content}`;
+        dataUrl = toImageDataUrl(res.content, item.name);
       }
 
       openFile(

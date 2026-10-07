@@ -13,6 +13,7 @@ import {
   Lock,
   GitBranch,
 } from "lucide-react";
+import { isImagePath } from "@/lib/path";
 
 interface FileIconProps {
   name: string;
@@ -89,15 +90,7 @@ export function FileIcon({ name, isDir, isOpen, className = "size-3.5" }: FileIc
   if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) {
     return <FileText className={`${className} text-slate-400 shrink-0`} />;
   }
-  if (
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".webp") ||
-    lower.endsWith(".svg") ||
-    lower.endsWith(".ico")
-  ) {
+  if (isImagePath(lower)) {
     return <FileImage className={`${className} text-purple-400 shrink-0`} />;
   }
   if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".bat") || lower.endsWith(".ps1") || lower.endsWith(".cmd")) {

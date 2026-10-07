@@ -27,7 +27,15 @@ import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
 import { detectLanguage, useEditorStore } from "@/features/editor/store";
 import { notify } from "@/lib/toast";
-import { cn, formatBytes, cleanRelPath, joinPath } from "@/lib/utils";
+import {
+  cn,
+  formatBytes,
+  cleanRelPath,
+  joinPath,
+  isImagePath,
+  areContentsEqual,
+  toImageDataUrl,
+} from "@/lib/utils";
 import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
 
 interface SftpDiffViewerProps {
@@ -94,7 +102,7 @@ export function SftpDiffViewer({
   const cleanRel = cleanRelPath(relativePath);
 
   const isImageFile = useMemo(() => {
-    return Boolean(cleanRel && /\.(png|jpe?g|gif|webp|bmp|ico|svg|tiff?)$/i.test(cleanRel));
+    return isImagePath(cleanRel);
   }, [cleanRel]);
 
   const [localDataUrl, setLocalDataUrl] = useState<string | null>(null);
@@ -206,21 +214,9 @@ export function SftpDiffViewer({
         if (remRes.is_binary) {
           isBin = true;
           if (isImageFile && remRes.content) {
-            const ext = cleanRel.split(".").pop()?.toLowerCase() ?? "";
-            const mimeMap: Record<string, string> = {
-              png: "image/png",
-              jpg: "image/jpeg",
-              jpeg: "image/jpeg",
-              gif: "image/gif",
-              webp: "image/webp",
-              svg: "image/svg+xml",
-              ico: "image/x-icon",
-              bmp: "image/bmp",
-            };
-            const mime = mimeMap[ext] || "image/png";
             remData = remRes.content.startsWith("data:")
               ? remRes.content
-              : `data:${mime};base64,${remRes.content}`;
+              : toImageDataUrl(remRes.content, cleanRel);
           }
         }
       } catch {
@@ -407,7 +403,7 @@ export function SftpDiffViewer({
     !error &&
     localContent !== "" &&
     remoteContent !== "" &&
-    localContent.replace(/\r\n/g, "\n") === remoteContent.replace(/\r\n/g, "\n") &&
+    areContentsEqual(localContent, remoteContent) &&
     localContent !== remoteContent;
 
   const localLineEnding = useMemo(() => {
