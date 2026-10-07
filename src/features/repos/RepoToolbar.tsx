@@ -29,6 +29,8 @@ import { notify } from "@/lib/toast";
 import { t as tr } from "i18next";
 import { cn, formatPushProgressDetail } from "@/lib/utils";
 
+
+
 interface Props {
   refreshKey: number;
   onRefresh?: () => void;
@@ -192,15 +194,6 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
   async function doForcePush() {
     setPushMenuOpen(false);
-    if (!requireAccount()) return;
-    if (!isRepoReady) {
-      notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
-      return;
-    }
-    if (!branch.name) {
-      notify.error(tr("toolbar.noBranch", "No branch to push"));
-      return;
-    }
     const confirmed = await confirmAction({
       description: tr(
         "toolbar.confirmForcePush",

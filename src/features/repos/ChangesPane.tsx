@@ -43,6 +43,8 @@ import { cn, pathsEqual, joinPath, getFileName, getFileExt, getDirName } from "@
 import { notify } from "@/lib/toast";
 import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
+
+
 import { useEditorStore } from "@/features/editor/store";
 import { buildCompactTree, type CompactTreeNode as GenericCompactTreeNode } from "./treeUtils";
 import { TreePaginationFooter } from "./TreePaginationFooter";

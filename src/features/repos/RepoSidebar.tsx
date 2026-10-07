@@ -21,7 +21,7 @@ import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
 import { RepoManageDialog } from "@/features/repos/RepoManageDialog";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
-import { t as tr } from "i18next";
+
 
 interface Props {
   onAddRepo?: () => void;
@@ -129,7 +129,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     setBusy(true);
     try {
       await loadRepos();
-      notify.success(tr("toast.refreshed", "Refreshed"));
+      notify.success(t("toast.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(e);
     } finally {
@@ -160,7 +160,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     if (!ok) return;
     try {
       await removeRepo(id);
-      notify.success(tr("toast.repoRemoved", "Removed"));
+      notify.success(t("toast.repoRemoved", "Removed"));
       onRepoMutated?.();
     } catch (e) {
       notify.error(e);
@@ -183,7 +183,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     if (!ok) return;
     try {
       await removeAllRepos();
-      notify.success(tr("toast.allReposRemoved", "All repositories removed"));
+      notify.success(t("toast.allReposRemoved", "All repositories removed"));
       onRepoMutated?.();
     } catch (e) {
       notify.error(e);

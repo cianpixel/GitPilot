@@ -62,6 +62,48 @@ function compareSemver(a: string, b: string): number {
   return pa.patch - pb.patch;
 }
 
+type BumpKind = "patch" | "minor" | "major" | "custom";
+
+function TagBadge({
+  tag,
+  t,
+}: {
+  tag: MergedTag;
+  t: (key: string, def: string) => string;
+}) {
+  const isBoth = tag.isLocal && tag.isRemote;
+  const config = isBoth
+    ? {
+        icon: Layers,
+        label: t("release.localAndRemote", "Local & Remote"),
+        className: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
+      }
+    : tag.isLocal
+      ? {
+          icon: HardDrive,
+          label: t("release.localTag", "Local"),
+          className: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+        }
+      : {
+          icon: Globe,
+          label: t("release.remoteTag", "Remote"),
+          className: "bg-purple-500/10 text-purple-500 border-purple-500/20",
+        };
+
+  const Icon = config.icon;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border",
+        config.className,
+      )}
+    >
+      <Icon className="size-2.5" />
+      {config.label}
+    </span>
+  );
+}
+
 export function ReleaseDialog({
   open,
   onClose,
@@ -72,7 +114,7 @@ export function ReleaseDialog({
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<"release" | "tags">("release");
   const [latestTag, setLatestTag] = useState<string>("v0.1.0");
-  const [bumpKind, setBumpKind] = useState<"patch" | "minor" | "major" | "custom">("patch");
+  const [bumpKind, setBumpKind] = useState<BumpKind>("patch");
   const [customTag, setCustomTag] = useState<string>("");
   const [message, setMessage] = useState<string>("");
   const [autoBumpFiles, setAutoBumpFiles] = useState<boolean>(true);
@@ -197,45 +239,35 @@ export function ReleaseDialog({
         commitsSinceLastTag.length > 0 ? commitsSinceLastTag : log.commits.slice(0, 10);
 
       // 3. Categorize into structured Conventional Commits groups
-      const features: string[] = [];
-      const fixes: string[] = [];
-      const perf: string[] = [];
-      const refactoring: string[] = [];
-      const maintenance: string[] = [];
+      const CATEGORIES = [
+        { title: "### ✨ New Features", pattern: /^(feat|feature)(\([^)]*\))?:\s*/i, emoji: "✨" },
+        { title: "### 🐛 Bug Fixes", pattern: /^(fix|bugfix|patch)(\([^)]*\))?:\s*/i, emoji: "🐛" },
+        { title: "### ⚡ Performance Improvements", pattern: /^(perf|performance)(\([^)]*\))?:\s*/i, emoji: "⚡" },
+        { title: "### ♻️ Code Refactoring & Improvements", pattern: /^(refactor|style|cleanup)(\([^)]*\))?:\s*/i, emoji: "♻️" },
+        { title: "### 📦 Maintenance & Build", pattern: /^(docs|ci|test|build|chore)(\([^)]*\))?:\s*/i, emoji: "📦" },
+      ] as const;
+
+      const categorized = new Map<string, string[]>();
       const others: string[] = [];
 
       for (const c of targetCommits) {
         const text = c.summary.trim();
-        if (/^(feat|feature)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("✨")) {
-          features.push(text);
-        } else if (/^(fix|bugfix|patch)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("🐛")) {
-          fixes.push(text);
-        } else if (/^(perf|performance)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("⚡")) {
-          perf.push(text);
-        } else if (/^(refactor|style|cleanup)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("♻️")) {
-          refactoring.push(text);
-        } else if (/^(docs|ci|test|build|chore)(\([^)]*\))?:\s*/i.test(text) || text.startsWith("📦")) {
-          maintenance.push(text);
+        const matched = CATEGORIES.find((cat) => cat.pattern.test(text) || text.startsWith(cat.emoji));
+        if (matched) {
+          const list = categorized.get(matched.title) ?? [];
+          list.push(text);
+          categorized.set(matched.title, list);
         } else {
           others.push(text);
         }
       }
 
       const sections: string[] = [];
-      if (features.length > 0) {
-        sections.push(`### ✨ New Features\n` + features.map((f) => `- ${f}`).join("\n"));
-      }
-      if (fixes.length > 0) {
-        sections.push(`### 🐛 Bug Fixes\n` + fixes.map((f) => `- ${f}`).join("\n"));
-      }
-      if (perf.length > 0) {
-        sections.push(`### ⚡ Performance Improvements\n` + perf.map((p) => `- ${p}`).join("\n"));
-      }
-      if (refactoring.length > 0) {
-        sections.push(`### ♻️ Code Refactoring & Improvements\n` + refactoring.map((r) => `- ${r}`).join("\n"));
-      }
-      if (maintenance.length > 0) {
-        sections.push(`### 📦 Maintenance & Build\n` + maintenance.map((m) => `- ${m}`).join("\n"));
+      for (const cat of CATEGORIES) {
+        const items = categorized.get(cat.title);
+        if (items && items.length > 0) {
+          sections.push(`${cat.title}\n` + items.map((item) => `- ${item}`).join("\n"));
+        }
       }
       if (others.length > 0) {
         sections.push(`### 🚀 Other Changes\n` + others.map((o) => `- ${o}`).join("\n"));
@@ -254,6 +286,23 @@ export function ReleaseDialog({
     } finally {
       setAiBusy(false);
     }
+  }
+
+  async function getPrimaryRemote() {
+    const remotes = await ipc.git.remotes(repoPath);
+    return remotes[0]?.name ?? "origin";
+  }
+
+  async function pushTagRef(branchRef: string) {
+    const remoteName = await getPrimaryRemote();
+    await ipc.remote.push({
+      repo_path: repoPath,
+      remote: remoteName,
+      branch: branchRef,
+      force: true,
+      account_id: accountId ?? null,
+    });
+    return remoteName;
   }
 
   async function handleRelease() {
@@ -314,8 +363,7 @@ export function ReleaseDialog({
       // 3. Push branch and tag to remote if enabled
       if (pushRemote) {
         try {
-          const remotes = await ipc.git.remotes(repoPath);
-          const remoteName = remotes[0]?.name ?? "origin";
+          const remoteName = await getPrimaryRemote();
 
           // Push branch commits first
           const branchInfo = await ipc.repos.branchInfo(repoPath);
@@ -334,13 +382,7 @@ export function ReleaseDialog({
           }
 
           // Push tag
-          await ipc.remote.push({
-            repo_path: repoPath,
-            remote: remoteName,
-            branch: `refs/tags/${effectiveTag.trim()}`,
-            force: true,
-            account_id: accountId ?? null,
-          });
+          await pushTagRef(`refs/tags/${effectiveTag.trim()}`);
           notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: effectiveTag, remote: remoteName }));
         } catch (e) {
           notify.error(t("release.pushTagFailed", "Created tag but failed to push to remote: {{err}}", { err: notify.fromError(e) }));
@@ -363,15 +405,7 @@ export function ReleaseDialog({
     if (!repoPath || busy) return;
     setBusy(true);
     try {
-      const remotes = await ipc.git.remotes(repoPath);
-      const remoteName = remotes[0]?.name ?? "origin";
-      await ipc.remote.push({
-        repo_path: repoPath,
-        remote: remoteName,
-        branch: `refs/tags/${tagName}`,
-        force: true,
-        account_id: accountId ?? null,
-      });
+      const remoteName = await pushTagRef(`refs/tags/${tagName}`);
       notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: tagName, remote: remoteName }));
       await loadTags();
     } catch (e) {
@@ -399,15 +433,7 @@ export function ReleaseDialog({
     if (!repoPath || busy) return;
     setBusy(true);
     try {
-      const remotes = await ipc.git.remotes(repoPath);
-      const remoteName = remotes[0]?.name ?? "origin";
-      await ipc.remote.push({
-        repo_path: repoPath,
-        remote: remoteName,
-        branch: `:refs/tags/${tagName}`,
-        force: true,
-        account_id: accountId ?? null,
-      });
+      await pushTagRef(`:refs/tags/${tagName}`);
       notify.success(t("release.remoteTagDeleted", "Deleted remote tag {{tag}}", { tag: tagName }));
       await loadTags();
     } catch (e) {
@@ -422,15 +448,7 @@ export function ReleaseDialog({
     setBusy(true);
     try {
       await ipc.tags.delete(repoPath, tagName).catch(() => {});
-      const remotes = await ipc.git.remotes(repoPath);
-      const remoteName = remotes[0]?.name ?? "origin";
-      await ipc.remote.push({
-        repo_path: repoPath,
-        remote: remoteName,
-        branch: `:refs/tags/${tagName}`,
-        force: true,
-        account_id: accountId ?? null,
-      }).catch(() => {});
+      await pushTagRef(`:refs/tags/${tagName}`).catch(() => {});
       notify.success(t("release.tagDeletedEverywhere", "Deleted tag {{tag}} everywhere", { tag: tagName }));
       await loadTags();
     } catch (e) {
@@ -444,23 +462,16 @@ export function ReleaseDialog({
     if (!repoPath || !newTagName.trim() || busy) return;
     setBusy(true);
     try {
+      const tag = newTagName.trim();
       await ipc.tags.create({
         repo_path: repoPath,
-        name: newTagName.trim(),
+        name: tag,
         message: newTagMessage.trim() || null,
       });
       if (newTagPushRemote) {
-        const remotes = await ipc.git.remotes(repoPath);
-        const remoteName = remotes[0]?.name ?? "origin";
-        await ipc.remote.push({
-          repo_path: repoPath,
-          remote: remoteName,
-          branch: `refs/tags/${newTagName.trim()}`,
-          force: true,
-          account_id: accountId ?? null,
-        });
+        await pushTagRef(`refs/tags/${tag}`);
       }
-      notify.success(t("release.createdTag", "Created tag {{tag}}", { tag: newTagName.trim() }));
+      notify.success(t("release.createdTag", "Created tag {{tag}}", { tag }));
       setNewTagName("");
       setNewTagMessage("");
       setShowCreateForm(false);
@@ -563,51 +574,28 @@ export function ReleaseDialog({
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setBumpKind("patch")}
-                      className={cn(
-                        "flex flex-col items-center justify-center rounded-lg border p-2.5 transition-all text-center",
-                        bumpKind === "patch"
-                          ? "border-primary bg-primary/10 font-semibold text-primary shadow-xs"
-                          : "border-border hover:bg-accent hover:text-foreground text-muted-foreground"
-                      )}
-                    >
-                      <span className="text-[11px] font-normal uppercase tracking-wider text-muted-foreground">
-                        Patch
-                      </span>
-                      <span className="font-mono text-sm font-semibold">{patchVersion}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBumpKind("minor")}
-                      className={cn(
-                        "flex flex-col items-center justify-center rounded-lg border p-2.5 transition-all text-center",
-                        bumpKind === "minor"
-                          ? "border-primary bg-primary/10 font-semibold text-primary shadow-xs"
-                          : "border-border hover:bg-accent hover:text-foreground text-muted-foreground"
-                      )}
-                    >
-                      <span className="text-[11px] font-normal uppercase tracking-wider text-muted-foreground">
-                        Minor
-                      </span>
-                      <span className="font-mono text-sm font-semibold">{minorVersion}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBumpKind("major")}
-                      className={cn(
-                        "flex flex-col items-center justify-center rounded-lg border p-2.5 transition-all text-center",
-                        bumpKind === "major"
-                          ? "border-primary bg-primary/10 font-semibold text-primary shadow-xs"
-                          : "border-border hover:bg-accent hover:text-foreground text-muted-foreground"
-                      )}
-                    >
-                      <span className="text-[11px] font-normal uppercase tracking-wider text-muted-foreground">
-                        Major
-                      </span>
-                      <span className="font-mono text-sm font-semibold">{majorVersion}</span>
-                    </button>
+                    {[
+                      { kind: "patch", label: "Patch", ver: patchVersion },
+                      { kind: "minor", label: "Minor", ver: minorVersion },
+                      { kind: "major", label: "Major", ver: majorVersion },
+                    ].map(({ kind, label, ver }) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setBumpKind(kind as BumpKind)}
+                        className={cn(
+                          "flex flex-col items-center justify-center rounded-lg border p-2.5 transition-all text-center",
+                          bumpKind === kind
+                            ? "border-primary bg-primary/10 font-semibold text-primary shadow-xs"
+                            : "border-border hover:bg-accent hover:text-foreground text-muted-foreground",
+                        )}
+                      >
+                        <span className="text-[11px] font-normal uppercase tracking-wider text-muted-foreground">
+                          {label}
+                        </span>
+                        <span className="font-mono text-sm font-semibold">{ver}</span>
+                      </button>
+                    ))}
                   </div>
 
                   {bumpKind === "custom" && (
@@ -797,23 +785,9 @@ export function ReleaseDialog({
                               <span className="font-mono font-semibold text-sm truncate text-foreground">
                                 {tag.name}
                               </span>
-                              {tag.isLocal && tag.isRemote ? (
-                                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500 border border-emerald-500/20">
-                                  <Layers className="size-2.5" />
-                                  {t("release.localAndRemote", "Local & Remote")}
-                                </span>
-                              ) : tag.isLocal ? (
-                                <span className="inline-flex items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-500 border border-blue-500/20">
-                                  <HardDrive className="size-2.5" />
-                                  {t("release.localTag", "Local")}
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 rounded bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-500 border border-purple-500/20">
-                                  <Globe className="size-2.5" />
-                                  {t("release.remoteTag", "Remote")}
-                                </span>
-                              )}
+                              <TagBadge tag={tag} t={t} />
                             </div>
+
                             {tag.message && (
                               <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                                 {tag.message}
@@ -842,40 +816,26 @@ export function ReleaseDialog({
                             </button>
                           )}
 
-                          {tag.isLocal && tag.isRemote ? (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTagEverywhere(tag.name)}
-                              disabled={busy}
-                              className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-500 hover:bg-red-500/20 transition-colors disabled:opacity-50"
-                              title={t("release.deleteEverywhere", "Delete Local & Remote")}
-                            >
-                              <Trash2 className="size-3" />
-                              Delete
-                            </button>
-                          ) : tag.isLocal ? (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteLocalTag(tag.name)}
-                              disabled={busy}
-                              className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-500 hover:bg-red-500/20 transition-colors disabled:opacity-50"
-                              title={t("release.deleteLocal", "Delete Local")}
-                            >
-                              <Trash2 className="size-3" />
-                              Delete
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRemoteTag(tag.name)}
-                              disabled={busy}
-                              className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-500 hover:bg-red-500/20 transition-colors disabled:opacity-50"
-                              title={t("release.deleteRemote", "Delete Remote")}
-                            >
-                              <Trash2 className="size-3" />
-                              Delete Remote
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (tag.isLocal && tag.isRemote) void handleDeleteTagEverywhere(tag.name);
+                              else if (tag.isLocal) void handleDeleteLocalTag(tag.name);
+                              else void handleDeleteRemoteTag(tag.name);
+                            }}
+                            disabled={busy}
+                            className="inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-500 hover:bg-red-500/20 transition-colors disabled:opacity-50"
+                            title={
+                              tag.isLocal && tag.isRemote
+                                ? t("release.deleteEverywhere", "Delete Local & Remote")
+                                : tag.isLocal
+                                  ? t("release.deleteLocal", "Delete Local")
+                                  : t("release.deleteRemote", "Delete Remote")
+                            }
+                          >
+                            <Trash2 className="size-3" />
+                            {tag.isLocal ? "Delete" : "Delete Remote"}
+                          </button>
                         </div>
                       </div>
                     ))}
