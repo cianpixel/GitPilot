@@ -38,6 +38,7 @@ import {
   cleanPath,
   cleanRelPath,
   formatBytes,
+  getFileName,
   joinPath,
   pathsEqual,
   stripPrefix,
@@ -251,7 +252,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         setRemoteDirCache(activeProfileId, dirPath, sorted);
       } catch (err) {
         console.error(`[SftpRemoteTree] Failed to list "${dirPath}":`, err);
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         inFlightDirsRef.current.delete(dirPath);
         setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
@@ -386,7 +387,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       );
       notify.success(t("editor.opened", 'Opened "{{name}}"', { name: item.name }));
     } catch (err) {
-      notify.error(notify.humanize(notify.fromError(err)));
+      notify.error(err);
     } finally {
       setOpeningFilePath(null);
     }
@@ -479,7 +480,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
       await loadRemoteDirectory(parentDir);
     } catch (err) {
-      notify.error(notify.humanize(notify.fromError(err)));
+      notify.error(err);
     }
   };
 
@@ -512,7 +513,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       setRemoteExpanded(activeProfileId, baseDir, true);
       await loadRemoteDirectory(baseDir);
     } catch (err) {
-      notify.error(notify.humanize(notify.fromError(err)));
+      notify.error(err);
     }
   };
 
@@ -549,7 +550,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       // Reload parent directory
       await loadRemoteDirectory(parentDir);
     } catch (err) {
-      notify.error(notify.humanize(notify.fromError(err)));
+      notify.error(err);
     } finally {
       setRenamingItem(null);
       setRenamingName("");
@@ -618,7 +619,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       if (clip && clip.sourceType === "sftp" && clip.profileId === activeProfileId) {
         try {
           for (const srcPath of clip.paths) {
-            const fileName = srcPath.split("/").filter(Boolean).pop() || "item";
+            const fileName = getFileName(srcPath) || "item";
             const destPath = joinPath(cleanTarget || "/", fileName);
             if (srcPath === destPath) continue;
 
@@ -647,7 +648,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           await loadRemoteDirectory(targetRemoteDir);
           return;
         } catch (err) {
-          notify.error(notify.humanize(notify.fromError(err)));
+          notify.error(err);
           return;
         }
       }
@@ -657,7 +658,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         try {
           notify.info(t("sftp.uploading", "Uploading to SFTP..."));
           for (const relPath of clip.paths) {
-            const fileName = relPath.split("/").filter(Boolean).pop() || "file";
+            const fileName = getFileName(relPath) || "file";
             const localFullPath = joinPath(clip.repoPath, relPath);
             const destPath = joinPath(cleanTarget || "/", fileName);
             await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
@@ -666,7 +667,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           await loadRemoteDirectory(targetRemoteDir);
           return;
         } catch (err) {
-          notify.error(notify.humanize(notify.fromError(err)));
+          notify.error(err);
           return;
         } finally {
           setTimeout(() => {
@@ -682,7 +683,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           try {
             notify.info(t("sftp.uploading", "Uploading to SFTP..."));
             for (const localPath of osFiles) {
-              const fileName = cleanPath(localPath).split("/").filter(Boolean).pop() || "file";
+              const fileName = getFileName(localPath) || "file";
               const destPath = joinPath(cleanTarget || "/", fileName);
               await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
             }
@@ -710,7 +711,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         notify.info(t("sftp.uploading", "Uploading to SFTP..."));
         const cleanTarget = cleanPath(remotePath);
         for (const localPath of droppedPaths) {
-          const fileName = cleanPath(localPath).split("/").filter(Boolean).pop() || "file";
+          const fileName = getFileName(localPath) || "file";
           const destPath = joinPath(cleanTarget || "/", fileName);
           await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
         }
@@ -720,7 +721,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         }
         await loadRemoteDirectory(remotePath);
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         setTimeout(() => {
           useSftpStore.setState({ isTransferring: false, activeTransfer: null });
@@ -863,7 +864,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     if (activeDrag.sourceType === "sftp" && activeDrag.profileId === activeProfileId) {
       try {
         for (const srcPath of activeDrag.paths) {
-          const fileName = srcPath.split("/").filter(Boolean).pop() || "item";
+          const fileName = getFileName(srcPath) || "item";
           const destPath = joinPath(cleanTarget || "/", fileName);
           if (srcPath === destPath) continue;
           await ipc.sftp.renameRemote(activeProfileId, srcPath, destPath);
@@ -877,13 +878,13 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           }
         }
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     } else if (activeDrag.sourceType === "local" && activeDrag.repoPath) {
       try {
         notify.info(t("sftp.uploading", "Uploading to SFTP..."));
         for (const relPath of activeDrag.paths) {
-          const fileName = relPath.split("/").filter(Boolean).pop() || "file";
+          const fileName = getFileName(relPath) || "file";
           const localFullPath = joinPath(activeDrag.repoPath, relPath);
           const destPath = joinPath(cleanTarget || "/", fileName);
           await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
@@ -891,7 +892,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: activeDrag.paths.length }));
         await loadRemoteDirectory(targetRemoteDir);
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         setTimeout(() => {
           useSftpStore.setState({ isTransferring: false, activeTransfer: null });
@@ -986,7 +987,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     if (!localBase || selectedRemotePaths.size === 0) return;
     for (const path of selectedRemotePaths) {
       const relativePath =
-        stripPrefix(path, rootRemotePath) || (path.split("/").pop() || path);
+        stripPrefix(path, rootRemotePath) || getFileName(path);
       await downloadSingle(localBase, relativePath);
     }
     setSelectedRemotePaths(new Set());

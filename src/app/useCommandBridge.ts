@@ -113,7 +113,7 @@ export function useCommandBridge() {
               error: tr("cmd.refreshFailed", "Refresh failed"),
             });
           } catch (e) {
-            notify.error(notify.fromError(e));
+            notify.error(e);
           }
         },
       }),
@@ -143,7 +143,7 @@ export function useCommandBridge() {
             await useRepoStore.getState().removeAllRepos();
             notify.success(tr("toast.allReposRemoved", "All repositories removed"));
           } catch (e) {
-            notify.error(notify.humanize(notify.fromError(e)));
+            notify.error(e);
           }
         },
       }),
@@ -156,7 +156,7 @@ export function useCommandBridge() {
             const r = await ipc.ping();
             notify.success(`ping → ${r}`);
           } catch (e) {
-            notify.error(notify.fromError(e));
+            notify.error(e);
           }
         },
       }),

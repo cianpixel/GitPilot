@@ -205,7 +205,41 @@ async function markPendingRemoteTabReloads(localBase: string, paths: string[]) {
   }
 }
 
+function notifyTransferError(err: unknown) {
+  const msg = notify.fromError(err);
+  if (!msg.toLowerCase().includes("cancel")) {
+    notify.error(err);
+  }
+}
 
+function updateOptimisticCompareSync(
+  compareResults: ipc.SftpCompareResult[],
+  targetPaths: string[],
+  direction: "upload" | "download",
+): ipc.SftpCompareResult[] {
+  if (compareResults.length === 0 || targetPaths.length === 0) return compareResults;
+  const pathSet = new Set(targetPaths.map(normalizeRelPath));
+  return compareResults.map((item) => {
+    const itemPath = normalizeRelPath(item.relative_path);
+    const isMatched =
+      pathSet.has(itemPath) ||
+      Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
+    if (!isMatched) return item;
+    return {
+      ...item,
+      status: "synced" as const,
+      ...(direction === "upload"
+        ? {
+            remote_size: item.local_size ?? item.remote_size,
+            remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
+          }
+        : {
+            local_size: item.remote_size ?? item.local_size,
+            local_modified_at: item.remote_modified_at ?? item.local_modified_at,
+          }),
+    };
+  });
+}
 
 export const useSftpStore = create<SftpState>((set, get) => {
   // Initialize Tauri event listener for transfer progress
@@ -399,7 +433,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         const list = await ipc.sftp.listServers();
         set({ servers: list });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         set({ isLoadingServers: false });
       }
@@ -423,7 +457,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           editingServer: null,
         });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -434,7 +468,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         await get().loadServers();
         await get().loadProfiles();
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -445,7 +479,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         notify.success(banner || "Server connection test successful!");
         return true;
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
         return false;
       } finally {
         set({ isConnecting: false });
@@ -484,7 +518,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
             : {}),
         });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         set({ isLoadingProfiles: false });
       }
@@ -541,7 +575,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         notify.success(banner || "Connection test successful!");
         return true;
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
         return false;
       } finally {
         set({ isConnecting: false });
@@ -559,7 +593,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           editingProfile: null,
         });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -575,7 +609,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           remoteFiles: [],
         });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -650,7 +684,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         });
         notify.success(`Added "${cleanPattern}" to SFTP ignore patterns.`);
       } catch (err) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -753,7 +787,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         });
         notify.success(`Compared ${results.length} items with remote server.`);
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         set({ isScanning: false });
       }
@@ -777,7 +811,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           isConnected: true,
         });
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       } finally {
         set({ isScanning: false });
       }
@@ -845,21 +879,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const pathSet = new Set(paths.map(normalizeRelPath));
-          const updated = compareResults.map((item) => {
-            const itemPath = normalizeRelPath(item.relative_path);
-            const isMatched =
-              pathSet.has(itemPath) ||
-              Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
-            if (!isMatched) return item;
-            return {
-              ...item,
-              status: "synced" as const,
-              remote_size: item.local_size ?? item.remote_size,
-              remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
-            };
-          });
-          set({ compareResults: updated });
+          set({ compareResults: updateOptimisticCompareSync(compareResults, paths, "upload") });
         }
 
         if (currentRemoteDir) {
@@ -867,10 +887,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -910,21 +927,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const pathSet = new Set(paths.map(normalizeRelPath));
-          const updated = compareResults.map((item) => {
-            const itemPath = normalizeRelPath(item.relative_path);
-            const isMatched =
-              pathSet.has(itemPath) ||
-              Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
-            if (!isMatched) return item;
-            return {
-              ...item,
-              status: "synced" as const,
-              local_size: item.remote_size ?? item.local_size,
-              local_modified_at: item.remote_modified_at ?? item.local_modified_at,
-            };
-          });
-          set({ compareResults: updated });
+          set({ compareResults: updateOptimisticCompareSync(compareResults, paths, "download") });
         }
 
         if (currentRemoteDir) {
@@ -932,10 +935,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -984,29 +984,18 @@ export const useSftpStore = create<SftpState>((set, get) => {
         void markPendingRemoteTabReloads(localBase, targets);
         
         // Optimistic in-memory update for compare list
-        const targetSet = new Set(targets.map(normalizeRelPath));
-        const updated = compareResults.map((item) => {
-          const itemPath = normalizeRelPath(item.relative_path);
-          if (!targetSet.has(itemPath)) return item;
-          return {
-            ...item,
-            status: "synced" as const,
-            remote_size: item.local_size ?? item.remote_size,
-            remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
-          };
-        });
-        set({ compareResults: updated });
+        const { compareResults } = get();
+        if (compareResults.length > 0) {
+          set({ compareResults: updateOptimisticCompareSync(compareResults, targets, "upload") });
+        }
 
-        const { currentRemoteDir } = get();
-        if (currentRemoteDir) {
-          get().fetchRemoteDir(currentRemoteDir).catch(() => {});
+        const { currentRemoteDir: freshRemoteDir } = get();
+        if (freshRemoteDir) {
+          get().fetchRemoteDir(freshRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -1054,18 +1043,10 @@ export const useSftpStore = create<SftpState>((set, get) => {
         }
         
         // Optimistic in-memory update for compare list
-        const targetSet = new Set(targets.map(normalizeRelPath));
-        const updated = compareResults.map((item) => {
-          const itemPath = normalizeRelPath(item.relative_path);
-          if (!targetSet.has(itemPath)) return item;
-          return {
-            ...item,
-            status: "synced" as const,
-            local_size: item.remote_size ?? item.local_size,
-            local_modified_at: item.remote_modified_at ?? item.local_modified_at,
-          };
-        });
-        set({ compareResults: updated });
+        const { compareResults: currentCompareResults } = get();
+        if (currentCompareResults.length > 0) {
+          set({ compareResults: updateOptimisticCompareSync(currentCompareResults, targets, "download") });
+        }
 
         const { currentRemoteDir } = get();
         if (currentRemoteDir) {
@@ -1073,10 +1054,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -1125,29 +1103,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const cleanLower = cleanRel.toLowerCase();
-          const updated = compareResults.map((item) => {
-            const itemPath = normalizeRelPath(item.relative_path);
-            const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
-            if (!isMatched) return item;
-            return {
-              ...item,
-              status: "synced" as const,
-              remote_size: item.local_size ?? item.remote_size,
-              remote_modified_at: item.local_modified_at ?? item.remote_modified_at,
-            };
-          });
-          set({ compareResults: updated });
+          set({ compareResults: updateOptimisticCompareSync(compareResults, [cleanRel], "upload") });
         }
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -1195,29 +1158,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const cleanLower = cleanRel.toLowerCase();
-          const updated = compareResults.map((item) => {
-            const itemPath = normalizeRelPath(item.relative_path);
-            const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
-            if (!isMatched) return item;
-            return {
-              ...item,
-              status: "synced" as const,
-              local_size: item.remote_size ?? item.local_size,
-              local_modified_at: item.remote_modified_at ?? item.local_modified_at,
-            };
-          });
-          set({ compareResults: updated });
+          set({ compareResults: updateOptimisticCompareSync(compareResults, [cleanRel], "download") });
         }
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
         set({ isTransferring: false, activeTransfer: null });
-        const msg = notify.fromError(err);
-        if (!msg.toLowerCase().includes("cancel")) {
-          notify.error(notify.humanize(msg));
-        }
+        notifyTransferError(err);
       }
     },
 
@@ -1239,7 +1187,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         notify.success(`Deleted ${remotePath}`);
         await get().fetchRemoteDir();
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 
@@ -1255,7 +1203,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         notify.success(`Created remote folder ${folderName}`);
         await get().fetchRemoteDir();
       } catch (err: unknown) {
-        notify.error(notify.humanize(notify.fromError(err)));
+        notify.error(err);
       }
     },
 

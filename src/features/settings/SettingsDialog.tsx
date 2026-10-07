@@ -243,7 +243,7 @@ export function SettingsDialog({ open, onClose }: Props) {
       }
       setLoaded(true);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }, []);
 
@@ -369,7 +369,7 @@ export function SettingsDialog({ open, onClose }: Props) {
         1500,
       );
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setSaving(false);
     }

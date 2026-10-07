@@ -158,7 +158,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
       );
     } catch (e) {
       notify.error(
-        notify.humanize(notify.fromError(e)) ||
+        notify.getErrorMessage(e) ||
           t("settings.backup.exportError", "Failed to export configuration."),
       );
     } finally {
@@ -187,7 +187,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
       setPreviewOpen(true);
     } catch (e) {
       notify.error(
-        notify.humanize(notify.fromError(e)) ||
+        notify.getErrorMessage(e) ||
           t("settings.backup.invalidFile", "Invalid or corrupted backup file."),
       );
     }
@@ -203,7 +203,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
       const unlockedSummary = await ipc.backup.validate(backupContent, unlockPassword);
       setSummary(unlockedSummary);
     } catch (e) {
-      const err = notify.humanize(notify.fromError(e));
+      const err = notify.getErrorMessage(e);
       setUnlockError(
         err ||
           t(
@@ -410,7 +410,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
       setSummary(null);
     } catch (e) {
       notify.error(
-        notify.humanize(notify.fromError(e)) ||
+        notify.getErrorMessage(e) ||
           t("settings.backup.importError", "Failed to restore backup."),
       );
     } finally {

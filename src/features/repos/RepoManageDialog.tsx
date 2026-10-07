@@ -102,13 +102,13 @@ export function RepoManageDialog({
         setNameDraft(id.name ?? "");
         setEmailDraft(id.email ?? "");
       })
-      .catch((e) => notify.error(notify.humanize(notify.fromError(e))));
+      .catch((e) => notify.error(e));
 
     setLoadingRemotes(true);
     ipc.git
       .remotes(repoPath)
       .then(setRemotes)
-      .catch((e) => notify.error(notify.humanize(notify.fromError(e))))
+      .catch((e) => notify.error(e))
       .finally(() => setLoadingRemotes(false));
 
     loadIdentities();
@@ -152,7 +152,7 @@ export function RepoManageDialog({
       setDirty(false);
       notify.success(t("repoManage.identitySaved", "Identity saved"));
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setSavingIdentity(false);
     }
@@ -169,7 +169,7 @@ export function RepoManageDialog({
       setDirty(false);
       notify.info(t("repoManage.identityCleared", "Identity cleared"));
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setSavingIdentity(false);
     }
@@ -195,7 +195,7 @@ export function RepoManageDialog({
       const next = await ipc.git.remotes(repoPath);
       setRemotes(next);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setLoadingRemotes(false);
     }
@@ -223,7 +223,7 @@ export function RepoManageDialog({
       await refreshRemotes();
       onMutated?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setAddingBusy(false);
     }
@@ -250,7 +250,7 @@ export function RepoManageDialog({
       await refreshRemotes();
       onMutated?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setEditBusy(false);
     }
@@ -277,7 +277,7 @@ export function RepoManageDialog({
       await refreshRemotes();
       onMutated?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }
 
@@ -321,7 +321,7 @@ export function RepoManageDialog({
                       try {
                         await ipc.repos.openInFileManager(repoPath, null);
                       } catch (err) {
-                        notify.error(notify.humanize(notify.fromError(err)));
+                        notify.error(err);
                       }
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"

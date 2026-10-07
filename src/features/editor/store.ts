@@ -362,7 +362,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state = get();
     const cleanRel = cleanRelPath(relativePath);
     const diffPath = `diff:${cleanRel}`;
-    const fileName = cleanRel.split("/").pop() || cleanRel;
+    const fileName = getFileName(cleanRel);
     const isRemoteTarget = state.viewMode === "sftp";
 
     if (isRemoteTarget) {

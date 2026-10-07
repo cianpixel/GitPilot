@@ -276,7 +276,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       void useSftpStore.getState().handleLocalFileSaved(curPath, content, repoPath);
       onFileSaved?.(curPath);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setSaving(false);
     }
@@ -320,7 +320,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           }
           return;
         } catch (e) {
-          notify.error(notify.humanize(notify.fromError(e)));
+          notify.error(e);
           return;
         }
       }
@@ -339,7 +339,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       const cleanRel = cleanRelPath(curPath);
       await uploadSingle(repoPath, cleanRel);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }, [repoPath, isSftp, activeTab, handleSave, uploadSingle, markSaved, setTabContent, t]);
 
@@ -394,7 +394,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           }
         }
       } catch (e) {
-        notify.error(notify.humanize(notify.fromError(e)));
+        notify.error(e);
       }
       return;
     }
@@ -436,7 +436,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         }
       }
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }, [repoPath, isSftp, activeTab, downloadSingle, markSaved, setTabContent, t]);
 
@@ -1045,7 +1045,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                 try {
                   await ipc.repos.openInFileManager(repoPath, activeTab.path);
                 } catch (e) {
-                  notify.error(notify.humanize(notify.fromError(e)));
+                  notify.error(e);
                 }
               }}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer transition-colors"

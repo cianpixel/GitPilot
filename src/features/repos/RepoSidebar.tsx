@@ -131,7 +131,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
       await loadRepos();
       notify.success(tr("toast.refreshed", "Refreshed"));
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     } finally {
       setBusy(false);
     }
@@ -141,7 +141,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     try {
       await ipc.repos.openInFileManager(path, null);
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }
 
@@ -163,7 +163,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
       notify.success(tr("toast.repoRemoved", "Removed"));
       onRepoMutated?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }
 
@@ -186,7 +186,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
       notify.success(tr("toast.allReposRemoved", "All repositories removed"));
       onRepoMutated?.();
     } catch (e) {
-      notify.error(notify.humanize(notify.fromError(e)));
+      notify.error(e);
     }
   }
 
