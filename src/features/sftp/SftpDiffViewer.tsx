@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
-import { useThemeStore } from "@/app/theme";
+import { useIsDark } from "@/app/theme";
 import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
 import { detectLanguage, useEditorStore } from "@/features/editor/store";
@@ -55,12 +55,7 @@ export function SftpDiffViewer({
   onEditFile,
 }: SftpDiffViewerProps) {
   const { t } = useTranslation();
-  const themeMode = useThemeStore((s) => s.mode);
-  const isDark =
-    themeMode === "dark" ||
-    (themeMode === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const isDark = useIsDark();
 
   const {
     activeProfileId,

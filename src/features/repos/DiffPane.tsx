@@ -25,85 +25,13 @@ import {
   FileCode2,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
-import { cn, pathsEqual, isImagePath, areContentsEqual, getFileExt } from "@/lib/utils";
+import { cn, pathsEqual, isImagePath, areContentsEqual } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
-import { useThemeStore } from "@/app/theme";
+import { useThemeStore, useIsDark } from "@/app/theme";
 import { useSettingsStore } from "@/app/settings";
 import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
-
-export function getLanguageFromPath(path: string): string {
-  const ext = getFileExt(path);
-  switch (ext) {
-    case "ts":
-    case "tsx":
-    case "mts":
-    case "cts":
-      return "typescript";
-    case "js":
-    case "jsx":
-    case "mjs":
-    case "cjs":
-      return "javascript";
-    case "rs":
-      return "rust";
-    case "php":
-      return "php";
-    case "py":
-      return "python";
-    case "json":
-    case "jsonc":
-      return "json";
-    case "html":
-    case "htm":
-      return "html";
-    case "css":
-    case "scss":
-    case "less":
-      return "css";
-    case "sql":
-      return "sql";
-    case "md":
-    case "markdown":
-      return "markdown";
-    case "yaml":
-    case "yml":
-      return "yaml";
-    case "toml":
-      return "toml";
-    case "xml":
-    case "svg":
-      return "xml";
-    case "sh":
-    case "bash":
-    case "zsh":
-      return "shell";
-    case "go":
-      return "go";
-    case "c":
-    case "h":
-      return "c";
-    case "cpp":
-    case "hpp":
-    case "cc":
-      return "cpp";
-    case "cs":
-      return "csharp";
-    case "java":
-      return "java";
-    case "kt":
-    case "kts":
-      return "kotlin";
-    case "rb":
-      return "ruby";
-    case "swift":
-      return "swift";
-    case "dockerfile":
-      return "dockerfile";
-    default:
-      return "plaintext";
-  }
-}
+import { detectLanguage } from "@/features/editor/store";
 
 export interface CommitDiffContext {
   commitId: string;
@@ -146,12 +74,7 @@ export function DiffPane({
   onEditFile,
 }: Props) {
   const { t } = useTranslation();
-  const themeMode = useThemeStore((s) => s.mode);
-  const isDark =
-    themeMode === "dark" ||
-    (themeMode === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const isDark = useIsDark();
 
   const [diffList, setDiffList] = useState<ipc.FileDiff[] | null>(null);
   const [loadingDiffList, setLoadingDiffList] = useState(false);
@@ -433,7 +356,7 @@ export function DiffPane({
 
   const fileLang = useMemo(() => {
     if (!activeFileDiff) return "plaintext";
-    return getLanguageFromPath(activeFileDiff.path);
+    return detectLanguage(activeFileDiff.path);
   }, [activeFileDiff]);
 
   // Direct Native Monaco Diff Editor Ref & Lifecycle Management
@@ -560,15 +483,7 @@ export function DiffPane({
       if (node) {
         if (diffEditorRef.current) return;
 
-        const currentTheme =
-          useThemeStore.getState().mode === "dark" ||
-          (useThemeStore.getState().mode === "system" &&
-            typeof window !== "undefined" &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches) ||
-          (typeof document !== "undefined" &&
-            document.documentElement.classList.contains("dark"))
-            ? "gitpilot-dark"
-            : "vs";
+        const currentTheme = useThemeStore.getState().isDark ? "gitpilot-dark" : "vs";
 
         const editor = monaco.editor.createDiffEditor(node, {
           readOnly: true,

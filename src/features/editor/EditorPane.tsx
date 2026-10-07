@@ -23,7 +23,7 @@ import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
 import { formatActiveDocument } from "./formatCode";
-import { useThemeStore } from "@/app/theme";
+import { useIsDark } from "@/app/theme";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn, formatBytes } from "@/lib/utils";
@@ -152,12 +152,7 @@ function ImageViewer({ dataUrl, title, size = 0 }: ImageViewerProps) {
 
 export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Props) {
   const { t } = useTranslation();
-  const themeMode = useThemeStore((s) => s.mode);
-  const isDark =
-    themeMode === "dark" ||
-    (themeMode === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const isDark = useIsDark();
 
   const viewMode = useEditorStore((s) => s.viewMode);
   const isSftp = viewMode === "sftp";
