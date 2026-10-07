@@ -37,6 +37,7 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
+import { cleanPath, cleanRelPath, joinPath, pathsEqual } from "@/lib/path";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
 import { useDropRoutingStore } from "@/lib/dropRouting";
 
@@ -297,8 +298,8 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     }
     lastExpandedTabPathRef.current = activeTabPath;
 
-    const cleanPath = activeTabPath.replace(/\\/g, "/");
-    const segments = cleanPath.split("/");
+    const cleanTarget = cleanPath(activeTabPath);
+    const segments = cleanTarget.split("/");
     if (segments.length <= 1) return; // In root dir
 
     // Accumulate parent paths: e.g. ["src", "src/components", "src/components/ui"]
@@ -445,7 +446,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
       const existingTab = useEditorStore
         .getState()
-        .openTabs.find((t) => t.path.replace(/\\/g, "/") === node.path.replace(/\\/g, "/"));
+        .openTabs.find((t) => pathsEqual(t.path, node.path));
       if (existingTab) {
         useEditorStore.getState().setActiveTab(existingTab.path);
         return;
@@ -474,8 +475,8 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       setCreatingType(null);
       return;
     }
-    const cleanName = creatingName.trim().replace(/[/\\]+/g, "/");
-    const targetPath = creatingInDir ? `${creatingInDir}/${cleanName}` : cleanName;
+    const cleanName = cleanRelPath(creatingName);
+    const targetPath = joinPath(creatingInDir, cleanName);
     const isDir = creatingType === "folder";
 
     try {
@@ -754,11 +755,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     });
 
     // Native drag-out for Windows Explorer / Desktop
-    const cleanRepo = repoPath.replace(/\\/g, "/").replace(/\/$/, "");
-    const absPaths = paths.map((p) => {
-      const cleanP = p.replace(/\\/g, "/").replace(/^\//, "");
-      return `${cleanRepo}/${cleanP}`;
-    });
+    const absPaths = paths.map((p) => joinPath(repoPath, p));
     setTimeout(() => {
       void ipc.dragOutFiles(absPaths).catch(() => {});
     }, 0);
@@ -1033,9 +1030,8 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     const targetPath = targetTabToScrollRef.current;
     if (!targetPath) return;
 
-    const cleanPath = targetPath.replace(/\\/g, "/");
     const idx = flatVisibleRows.findIndex(
-      (r) => r.node && r.node.path.replace(/\\/g, "/") === cleanPath,
+      (r) => r.node && pathsEqual(r.node.path, targetPath),
     );
 
     if (idx >= 0 && scrollContainerRef.current) {
@@ -1645,7 +1641,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
                 const isExpanded = Boolean(expandedFolders[node.path]);
                 const isActive = activeTabPath
-                  ? node.path.replace(/\\/g, "/") === activeTabPath.replace(/\\/g, "/")
+                  ? pathsEqual(node.path, activeTabPath)
                   : false;
                 const isCreatingHere = creatingInDir === node.path && creatingType !== null;
                 const isRenaming = renamingNode?.path === node.path;
@@ -1801,9 +1797,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                       {isTransferring &&
                         activeTransfer &&
                         (() => {
-                          const cleanPath = node.path.replace(/\\/g, "/");
-                          const isExact = activeTransfer.file === cleanPath;
-                          const isChild = activeTransfer.file.startsWith(cleanPath + "/");
+                          const cleanNodePath = cleanPath(node.path);
+                          const isExact = pathsEqual(activeTransfer.file, cleanNodePath);
+                          const isChild = cleanPath(activeTransfer.file).startsWith(cleanNodePath + "/");
                           if (!isExact && !isChild) return null;
                           const percentToShow = isExact
                             ? (activeTransfer.filePercent ?? activeTransfer.percent)

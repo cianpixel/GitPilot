@@ -27,7 +27,7 @@ import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
 import { detectLanguage, useEditorStore } from "@/features/editor/store";
 import { notify } from "@/lib/toast";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, cleanRelPath, joinPath } from "@/lib/utils";
 import { ImageDiffViewer } from "@/features/common/ImageDiffViewer";
 
 interface SftpDiffViewerProps {
@@ -91,7 +91,7 @@ export function SftpDiffViewer({
 
   const compareResults = useSftpStore((s) => s.compareResults);
 
-  const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const cleanRel = cleanRelPath(relativePath);
 
   const isImageFile = useMemo(() => {
     return Boolean(cleanRel && /\.(png|jpe?g|gif|webp|bmp|ico|svg|tiff?)$/i.test(cleanRel));
@@ -106,11 +106,11 @@ export function SftpDiffViewer({
   const diffFileList = useMemo(() => {
     const changed = compareResults
       .filter((r) => !r.is_dir && r.status !== "synced")
-      .map((r) => r.relative_path.replace(/\\/g, "/").replace(/^\/+/, ""));
+      .map((r) => cleanRelPath(r.relative_path));
     if (cleanRel && !changed.includes(cleanRel)) {
       const allFiles = compareResults
         .filter((r) => !r.is_dir)
-        .map((r) => r.relative_path.replace(/\\/g, "/").replace(/^\/+/, ""));
+        .map((r) => cleanRelPath(r.relative_path));
       if (allFiles.includes(cleanRel)) {
         return allFiles;
       }
@@ -178,8 +178,7 @@ export function SftpDiffViewer({
     setError(null);
 
     try {
-      const remPrefix = activeProfile.remote_path.replace(/\/+$/, "");
-      const remoteTarget = `${remPrefix}/${cleanRel}`;
+      const remoteTarget = joinPath(activeProfile.remote_path, cleanRel);
 
       // 1. Load local content
       let localText = "";

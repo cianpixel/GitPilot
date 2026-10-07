@@ -6,6 +6,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSettingsStore } from "@/app/settings";
 import i18n from "@/lib/i18n";
+import { cleanPath, cleanRelPath, joinPath, normalizePath, normalizeRelPath, stripPrefix } from "@/lib/path";
 
 export interface SftpProgressInfo {
   file: string;
@@ -125,13 +126,11 @@ let progressDismissTimeout: ReturnType<typeof setTimeout> | null = null;
 function closeDiffTabsForPaths(paths: string[]) {
   try {
     const editorStore = useEditorStore.getState();
-    const cleanLowerSet = new Set(
-      paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-    );
+    const cleanLowerSet = new Set(paths.map(normalizeRelPath));
     const allTabs = [...editorStore.remoteOpenTabs, ...editorStore.openTabs];
     for (const tab of allTabs) {
       if (tab.isDiff && tab.path.startsWith("diff:")) {
-        const diffRel = tab.path.slice(5).replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+        const diffRel = normalizeRelPath(tab.path.slice(5));
         const isMatched =
           cleanLowerSet.has(diffRel) ||
           Array.from(cleanLowerSet).some((p) => diffRel.startsWith(p + "/"));
@@ -147,11 +146,9 @@ function closeDiffTabsForPaths(paths: string[]) {
 
 function removePathsFromSelected(selectedPaths: Set<string>, pathsToRemove: string[]): Set<string> {
   const next = new Set(selectedPaths);
-  const removeLower = new Set(
-    pathsToRemove.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-  );
+  const removeLower = new Set(pathsToRemove.map(normalizeRelPath));
   for (const p of Array.from(next)) {
-    const pLower = p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    const pLower = normalizeRelPath(p);
     const isMatched =
       removeLower.has(pLower) ||
       Array.from(removeLower).some((prefix) => pLower.startsWith(prefix + "/"));
@@ -170,22 +167,15 @@ async function markPendingRemoteTabReloads(localBase: string, paths: string[]) {
     const profile = profiles.find((p) => p.id === activeProfileId);
     if (!profile) return;
 
-    const remPrefix = profile.remote_path.replace(/\\/g, "/").replace(/\/+$/, "");
-    const cleanPaths = paths.map((p) =>
-      p.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase(),
-    );
+    const remPrefix = cleanPath(profile.remote_path);
+    const cleanPaths = paths.map((p) => normalizePath(p));
 
     const updates: Record<string, string> = {};
 
     for (const tab of editorStore.remoteOpenTabs) {
       if (tab.isDiff) continue;
-      const tabClean = tab.path.replace(/\\/g, "/");
-      let tabRel = "";
-      if (remPrefix && tabClean.toLowerCase().startsWith(remPrefix.toLowerCase())) {
-        tabRel = tabClean.slice(remPrefix.length).replace(/^\/+/, "");
-      } else {
-        tabRel = tabClean.replace(/^\/+/, "");
-      }
+      const tabClean = cleanPath(tab.path);
+      const tabRel = stripPrefix(tab.path, remPrefix);
       const tabRelLower = tabRel.toLowerCase();
 
       // Match exact file path or if file is inside an uploaded folder
@@ -604,7 +594,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     addIgnorePattern: async (pattern: string) => {
-      const cleanPattern = pattern.trim().replace(/\\/g, "/").replace(/^[/\\]+|[/\\]+$/g, "");
+      const cleanPattern = cleanRelPath(pattern);
       if (!cleanPattern) return;
 
       let { activeProfileId, profiles } = get();
@@ -627,7 +617,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
 
       const existing = (profile.ignore_patterns || "")
         .split(/[\r\n,]+/)
-        .map((p) => p.trim().replace(/\\/g, "/").replace(/^[/\\]+|[/\\]+$/g, ""))
+        .map((p) => cleanRelPath(p))
         .filter(Boolean);
 
       if (existing.includes(cleanPattern)) {
@@ -648,7 +638,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         set({
           profiles: updatedProfiles,
           compareResults: get().compareResults.filter((item) => {
-            const path = item.relative_path.replace(/\\/g, "/").replace(/^[/\\]+|[/\\]+$/g, "");
+            const path = cleanRelPath(item.relative_path);
             const clean = cleanPattern;
             return (
               path !== clean &&
@@ -805,8 +795,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const { currentRemoteDir } = get();
       if (!currentRemoteDir || currentRemoteDir === "/" || currentRemoteDir === ".")
         return;
-      const parts = currentRemoteDir
-        .replace(/\\/g, "/")
+      const parts = cleanPath(currentRemoteDir)
         .split("/")
         .filter(Boolean);
       parts.pop();
@@ -856,11 +845,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const pathSet = new Set(
-            paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-          );
+          const pathSet = new Set(paths.map(normalizeRelPath));
           const updated = compareResults.map((item) => {
-            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const itemPath = normalizeRelPath(item.relative_path);
             const isMatched =
               pathSet.has(itemPath) ||
               Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
@@ -923,11 +910,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
         if (compareResults.length > 0) {
-          const pathSet = new Set(
-            paths.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-          );
+          const pathSet = new Set(paths.map(normalizeRelPath));
           const updated = compareResults.map((item) => {
-            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const itemPath = normalizeRelPath(item.relative_path);
             const isMatched =
               pathSet.has(itemPath) ||
               Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
@@ -999,11 +984,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         void markPendingRemoteTabReloads(localBase, targets);
         
         // Optimistic in-memory update for compare list
-        const targetSet = new Set(
-          targets.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-        );
+        const targetSet = new Set(targets.map(normalizeRelPath));
         const updated = compareResults.map((item) => {
-          const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+          const itemPath = normalizeRelPath(item.relative_path);
           if (!targetSet.has(itemPath)) return item;
           return {
             ...item,
@@ -1071,11 +1054,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
         }
         
         // Optimistic in-memory update for compare list
-        const targetSet = new Set(
-          targets.map((p) => p.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase())
-        );
+        const targetSet = new Set(targets.map(normalizeRelPath));
         const updated = compareResults.map((item) => {
-          const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+          const itemPath = normalizeRelPath(item.relative_path);
           if (!targetSet.has(itemPath)) return item;
           return {
             ...item,
@@ -1111,7 +1092,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
-      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(relativePath);
       set({
         isTransferring: true,
         activeTransfer: {
@@ -1146,7 +1127,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         if (compareResults.length > 0) {
           const cleanLower = cleanRel.toLowerCase();
           const updated = compareResults.map((item) => {
-            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const itemPath = normalizeRelPath(item.relative_path);
             const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
             if (!isMatched) return item;
             return {
@@ -1182,7 +1163,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
-      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(relativePath);
       set({
         isTransferring: true,
         activeTransfer: {
@@ -1216,7 +1197,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         if (compareResults.length > 0) {
           const cleanLower = cleanRel.toLowerCase();
           const updated = compareResults.map((item) => {
-            const itemPath = item.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+            const itemPath = normalizeRelPath(item.relative_path);
             const isMatched = itemPath === cleanLower || itemPath.startsWith(cleanLower + "/");
             if (!isMatched) return item;
             return {
@@ -1267,7 +1248,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId || !folderName.trim()) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       const baseDir = currentRemoteDir || profile?.remote_path || "/";
-      const fullPath = `${baseDir.replace(/\/+$/, "")}/${folderName.trim()}`;
+      const fullPath = joinPath(baseDir, folderName);
 
       try {
         await ipc.sftp.createRemoteDir(activeProfileId, fullPath);
@@ -1281,7 +1262,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     recompareSingleFile: async (relativePath: string, localBase?: string) => {
       const { activeProfileId } = get();
       if (!activeProfileId) return;
-      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(relativePath);
       if (!cleanRel) return;
 
       const base =
@@ -1333,7 +1314,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     handleLocalFileSaved: async (relativePath: string, content: string, localBase?: string) => {
-      const cleanRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const cleanRel = cleanRelPath(relativePath);
       if (!cleanRel) return;
 
       const { compareResults } = get();
@@ -1371,15 +1352,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
-      const remPrefix = profile.remote_path.replace(/\\/g, "/").replace(/\/+$/, "");
-      const cleanRemote = remoteFullPath.replace(/\\/g, "/");
-      let cleanRel = cleanRemote;
-      if (cleanRemote.startsWith(remPrefix + "/")) {
-        cleanRel = cleanRemote.slice(remPrefix.length + 1);
-      } else if (cleanRemote.startsWith(remPrefix)) {
-        cleanRel = cleanRemote.slice(remPrefix.length).replace(/^\/+/, "");
-      }
-      cleanRel = cleanRel.replace(/^\/+/, "");
+      const cleanRel = stripPrefix(remoteFullPath, profile.remote_path);
       if (!cleanRel) return;
 
       const cleanLower = cleanRel.toLowerCase();
