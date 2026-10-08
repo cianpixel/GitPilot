@@ -66,16 +66,18 @@ fn fetch_ai_key(keyring: &KeyringStore, provider: &str) -> Option<String> {
     fetch_first_non_empty_secret(keyring, &[s1, &s2, &s3])
 }
 
-fn fetch_sftp_password(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    let s1 = format!("gitpilot:sftp:password:{server_id}");
-    let s2 = format!("gitpilot:sftp:{server_id}:password");
+fn fetch_sftp_secret(keyring: &KeyringStore, server_id: &str, field: &str) -> Option<String> {
+    let s1 = format!("gitpilot:sftp:{field}:{server_id}");
+    let s2 = format!("gitpilot:sftp:{server_id}:{field}");
     fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
+fn fetch_sftp_password(keyring: &KeyringStore, server_id: &str) -> Option<String> {
+    fetch_sftp_secret(keyring, server_id, "password")
+}
+
 fn fetch_sftp_passphrase(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    let s1 = format!("gitpilot:sftp:passphrase:{server_id}");
-    let s2 = format!("gitpilot:sftp:{server_id}:passphrase");
-    fetch_first_non_empty_secret(keyring, &[&s1, &s2])
+    fetch_sftp_secret(keyring, server_id, "passphrase")
 }
 
 fn fetch_account_token(keyring: &KeyringStore, provider: &str, id: &str) -> Option<String> {
@@ -143,11 +145,11 @@ pub async fn export_backup_data(
         .map(|p| !p.trim().is_empty())
         .unwrap_or(false);
 
-    if is_pwd_provided {
-        let json_str = serde_json::to_string_pretty(&backup).map_err(|e| {
-            crate::commands::CommandError::Internal(format!("JSON serialization error: {e}"))
-        })?;
+    let json_str = serde_json::to_string_pretty(&backup).map_err(|e| {
+        crate::commands::CommandError::Internal(format!("JSON serialization error: {e}"))
+    })?;
 
+    if is_pwd_provided {
         let pwd = password.unwrap();
         let encrypted_str = encrypt_backup_json(&json_str, &pwd)?;
         let summary = validate_backup(&encrypted_str, Some(&pwd))?;
@@ -158,9 +160,6 @@ pub async fn export_backup_data(
             summary,
         })
     } else {
-        let json_str = serde_json::to_string_pretty(&backup).map_err(|e| {
-            crate::commands::CommandError::Internal(format!("JSON serialization error: {e}"))
-        })?;
         let summary = validate_backup(&json_str, None)?;
 
         Ok(BackupExportResponse {
@@ -180,8 +179,11 @@ pub async fn save_backup_to_file(
     include_secrets: Option<bool>,
 ) -> CommandResult<BackupSummary> {
     let res = export_backup_data(state, preferences, password, include_secrets).await?;
-    std::fs::write(&file_path, &res.content)?;
-    Ok(res.summary)
+    crate::commands::blocking(move || {
+        std::fs::write(&file_path, &res.content)?;
+        Ok(res.summary)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -189,9 +191,12 @@ pub async fn read_backup_file(
     file_path: String,
     password: Option<String>,
 ) -> CommandResult<BackupFileContent> {
-    let content = std::fs::read_to_string(&file_path)?;
-    let summary = validate_backup(&content, password.as_deref())?;
-    Ok(BackupFileContent { content, summary })
+    crate::commands::blocking(move || {
+        let content = std::fs::read_to_string(&file_path)?;
+        let summary = validate_backup(&content, password.as_deref())?;
+        Ok(BackupFileContent { content, summary })
+    })
+    .await
 }
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
 import { STORAGE_KEYS } from "@/lib/storageKeys";
-import { normalizePath } from "@/lib/utils";
+import { normalizePath, pathsEqual } from "@/lib/path";
 
 interface RepoState {
   repos: ipc.RepoRecord[];
@@ -87,8 +87,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     });
   },
   async addRepo(path) {
-    const norm = normalizePath(path);
-    const existing = get().repos.find((r) => normalizePath(r.path) === norm);
+    const existing = get().repos.find((r) => pathsEqual(r.path, path));
     if (existing) {
       set({ activeRepoId: existing.id });
       return existing;

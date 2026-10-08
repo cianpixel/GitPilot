@@ -394,14 +394,9 @@ pub struct OpenFileManagerInput {
 #[tauri::command]
 pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<()> {
     let base = PathBuf::from(&input.repo_path);
-    let mut target = if let Some(ref rel) = input.rel_path {
-        if rel.is_empty() {
-            base.clone()
-        } else {
-            base.join(rel)
-        }
-    } else {
-        base.clone()
+    let mut target = match input.rel_path.as_deref() {
+        Some(rel) if !rel.is_empty() => base.join(rel),
+        _ => base.clone(),
     };
 
     let is_file_to_select = target.exists() && target.is_file();
@@ -491,24 +486,30 @@ pub async fn open_in_editor(input: OpenEditorInput) -> CommandResult<()> {
 
 #[tauri::command]
 pub async fn commit(input: CommitInput) -> CommandResult<String> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(gc::ops::commit(
-        &handle,
-        gc::ops::CommitOptions {
-            message: input.message,
-            author_name: input.author_name,
-            author_email: input.author_email,
-            amend: input.amend,
-            stage_all: input.stage_all,
-        },
-    )?)
+    blocking(move || {
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        Ok(gc::ops::commit(
+            &handle,
+            gc::ops::CommitOptions {
+                message: input.message,
+                author_name: input.author_name,
+                author_email: input.author_email,
+                amend: input.amend,
+                stage_all: input.stage_all,
+            },
+        )?)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn clone(state: State<'_, AppState>, input: CloneInput) -> CommandResult<()> {
     let creds = resolve_credentials(&state, input.account_id.as_deref());
-    gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &creds)?;
-    Ok(())
+    blocking(move || {
+        gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &creds)?;
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Serialize, Clone)]

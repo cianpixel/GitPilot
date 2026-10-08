@@ -48,7 +48,9 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): Map<string, Graph
 
   // 1. Identify pushed commits by finding remote tracking refs and tracing their ancestors
   const remoteCommitIds = new Set<string>();
+  const commitMap = new Map<string, ipc.CommitInfo>();
   for (const c of commits) {
+    commitMap.set(c.id, c);
     if (
       c.refs?.some(
         (r) =>
@@ -63,9 +65,6 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): Map<string, Graph
 
   const pushedSet = new Set<string>();
   if (remoteCommitIds.size > 0) {
-    const commitMap = new Map<string, ipc.CommitInfo>();
-    for (const c of commits) commitMap.set(c.id, c);
-
     const queue = Array.from(remoteCommitIds);
     let qHead = 0;
     while (qHead < queue.length) {
