@@ -116,8 +116,7 @@ fn row_to_repo(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepoRecord> {
         name: row.get(2)?,
         settings,
         added_at: DateTime::<Utc>::from_timestamp(added_at_ts, 0).unwrap_or_else(Utc::now),
-        last_scanned_at: last_scanned
-            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
+        last_scanned_at: last_scanned.and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
     })
 }
 

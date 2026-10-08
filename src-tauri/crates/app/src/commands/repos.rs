@@ -1460,7 +1460,10 @@ pub async fn read_project_directory(
     relative_path: Option<String>,
 ) -> CommandResult<Vec<gc::ProjectFileEntry>> {
     blocking(move || -> CommandResult<_> {
-        Ok(gc::read_project_directory(&repo_path, relative_path.as_deref())?)
+        Ok(gc::read_project_directory(
+            &repo_path,
+            relative_path.as_deref(),
+        )?)
     })
     .await
 }
