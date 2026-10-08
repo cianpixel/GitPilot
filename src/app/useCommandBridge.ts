@@ -143,7 +143,7 @@ export function useCommandBridge() {
           if (!ok) return;
           try {
             await useRepoStore.getState().removeAllRepos();
-            notify.success(tr("toast.allReposRemoved", "All repositories removed"));
+            notify.success(tr("repos.allRemovedSuccess", "All repositories removed"));
           } catch (e) {
             notify.error(e);
           }

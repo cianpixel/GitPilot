@@ -366,7 +366,7 @@ export default function App() {
             if (folderPaths.length === 0) {
               notify.warning(
                 t(
-                  "toast.onlyFoldersCanBeRepos",
+                  "repos.onlyFoldersCanBeRepos",
                   "Only folders can be added as repositories. To add files to your project, drop them into Explorer.",
                 ),
               );
@@ -405,10 +405,10 @@ export default function App() {
 
             if (addedCount > 0) {
               if (addedCount === 1) {
-                notify.success(t("toast.repoAdded", "Repository added"));
+                notify.success(t("repos.addedSuccess", "Repository added"));
               } else {
                 notify.success(
-                  t("toast.multipleReposAdded", "Added {{count}} repositories", {
+                  t("repos.multipleAddedSuccess", "Added {{count}} repositories", {
                     count: addedCount,
                   }),
                 );
@@ -420,7 +420,7 @@ export default function App() {
             } else if (skippedCount > 0 && alreadyExistingRepo) {
               notify.info(
                 t(
-                  "toast.repoAlreadyAdded",
+                  "repos.alreadyAdded",
                   "Repository '{{name}}' is already in your list",
                   { name: alreadyExistingRepo.name },
                 ),
@@ -431,7 +431,7 @@ export default function App() {
             if (filePaths.length > 0) {
               notify.info(
                 t(
-                  "toast.ignoredFilesForRepo",
+                  "repos.ignoredFilesForRepo",
                   "Ignored {{count}} file(s) because only folders can be added as repositories",
                   { count: filePaths.length },
                 ),

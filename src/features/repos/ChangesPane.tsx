@@ -416,7 +416,7 @@ export function ChangesPane({
         return prev;
       });
       if (!options?.silent) {
-        notify.success(t("toast.refreshed", "Refreshed"));
+        notify.success(t("common.refreshed", "Refreshed"));
       }
     } catch (e) {
       notify.error(e);
@@ -505,13 +505,13 @@ export function ChangesPane({
   async function stageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
     await handleStagePaths(paths);
-    notify.success(t("toast.staged", "Staged {{count}} file", { count: paths.length }));
+    notify.success(t("changes.stagedSuccess", "Staged {{count}} file(s)", { count: paths.length }));
   }
 
   async function unstageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
     await handleUnstagePaths(paths);
-    notify.success(t("toast.unstaged", "Unstaged {{count}} file", { count: paths.length }));
+    notify.success(t("changes.unstagedSuccess", "Unstaged {{count}} file(s)", { count: paths.length }));
   }
 
   async function stageAll() {
@@ -944,7 +944,7 @@ export function ChangesPane({
 
       onCommitted?.(sha);
       notify.success(
-        t("toast.committed", "Committed {{sha}}", { sha: sha.slice(0, 7) }) + ` (⚡ ${commitMs}ms)`
+        t("commit.committedSuccess", "Committed {{sha}}", { sha: sha.slice(0, 7) }) + ` (⚡ ${commitMs}ms)`
       );
       // Focus back to subject for rapid follow-up commits.
       subjectRef.current?.focus();

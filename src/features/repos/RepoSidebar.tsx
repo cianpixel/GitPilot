@@ -129,7 +129,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     setBusy(true);
     try {
       await loadRepos();
-      notify.success(t("toast.refreshed", "Refreshed"));
+      notify.success(t("common.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(e);
     } finally {
@@ -160,7 +160,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     if (!ok) return;
     try {
       await removeRepo(id);
-      notify.success(t("toast.repoRemoved", "Removed"));
+      notify.success(t("repos.removedSuccess", "Removed"));
       onRepoMutated?.();
     } catch (e) {
       notify.error(e);
@@ -183,7 +183,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
     if (!ok) return;
     try {
       await removeAllRepos();
-      notify.success(t("toast.allReposRemoved", "All repositories removed"));
+      notify.success(t("repos.allRemovedSuccess", "All repositories removed"));
       onRepoMutated?.();
     } catch (e) {
       notify.error(e);

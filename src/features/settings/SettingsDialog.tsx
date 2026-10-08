@@ -454,7 +454,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                       {t("settings.title", "Settings")}
                     </h2>
                     <p className="text-[11px] text-muted-foreground truncate">
-                      GitPilot Preferences
+                      {t("settings.preferencesSubtitle", "GitPilot Preferences")}
                     </p>
                   </div>
                 </div>
@@ -585,19 +585,19 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 id: "light" as const,
                                 label: t("settings.appearance.light", "Light"),
                                 icon: Sun,
-                                desc: "Clean and bright interface",
+                                desc: t("settings.appearance.lightDesc", "Clean and bright interface"),
                               },
                               {
                                 id: "dark" as const,
                                 label: t("settings.appearance.dark", "Dark"),
                                 icon: Moon,
-                                desc: "Easy on the eyes at night",
+                                desc: t("settings.appearance.darkDesc", "Easy on the eyes at night"),
                               },
                               {
                                 id: "system" as const,
                                 label: t("settings.appearance.system", "System"),
                                 icon: Monitor,
-                                desc: "Follow OS light/dark schedule",
+                                desc: t("settings.appearance.systemDesc", "Follow OS light/dark schedule"),
                               },
                             ].map((item) => {
                               const Icon = item.icon;

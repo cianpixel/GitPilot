@@ -265,8 +265,8 @@ export function RepoManageDialog({
         `Remove remote "${name}"? This only removes it from this repo.`,
         { name },
       ),
-      confirmText: t("common.remove", "Remove"),
-
+      confirmText: t("actions.remove", "Remove"),
+      cancelText: t("actions.cancel", "Cancel"),
       variant: "danger",
     });
     if (!ok) return;

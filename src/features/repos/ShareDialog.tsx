@@ -17,6 +17,24 @@ interface Props {
   onPushed?: () => void;
 }
 
+function AccountPushingBanner({
+  account,
+  t,
+}: {
+  account?: ipc.AccountView | null;
+  t: (key: string, fallback: string) => string;
+}) {
+  if (!account) return null;
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span>{t("share.pushingWith", "Pushing with")}:</span>
+      <span className="font-medium text-foreground">
+        {account.display_name} ({account.provider})
+      </span>
+    </div>
+  );
+}
+
 export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed }: Props) {
   const { t } = useTranslation();
   const effectiveRepoPath = initialRepoPath ?? repoPath;
@@ -119,24 +137,6 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       await ipc.git.setRemoteUrl(repoPath, "origin", remoteUrl, null).catch(() => {});
     }
   }
-
-function AccountPushingBanner({
-  account,
-  t,
-}: {
-  account?: ipc.AccountView | null;
-  t: (key: string, fallback: string) => string;
-}) {
-  if (!account) return null;
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span>{t("share.pushingWith", "Pushing with")}:</span>
-      <span className="font-medium text-foreground">
-        {account.display_name} ({account.provider})
-      </span>
-    </div>
-  );
-}
 
   async function pushOrigin(successMessage?: string, branchName?: string) {
     useRepoStore.getState().setIsPushing(true);
