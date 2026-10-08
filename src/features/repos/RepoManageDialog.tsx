@@ -636,7 +636,7 @@ export function RepoManageDialog({
                               autoFocus
                               value={editUrl}
                               onChange={(e) => setEditUrl(e.target.value)}
-                              placeholder="Fetch URL"
+                              placeholder={t("repoManage.fetchUrlPlaceholder", "Fetch URL")}
                               className="rounded-md border bg-background px-2 py-1 font-mono text-xs"
                             />
                             <input
@@ -644,7 +644,7 @@ export function RepoManageDialog({
                               onChange={(e) =>
                                 setEditPushUrl(e.target.value)
                               }
-                              placeholder="Push URL (optional)"
+                              placeholder={t("repoManage.pushUrlPlaceholder", "Push URL (optional)")}
                               className="rounded-md border bg-background px-2 py-1 font-mono text-xs"
                             />
                           </div>
