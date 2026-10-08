@@ -467,7 +467,15 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   // Auto-scroll active tab into view in top tab bar
   useEffect(() => {
     if (activeTabPath) {
-      const tabEl = tabRefs.current.get(activeTabPath);
+      let tabEl = tabRefs.current.get(activeTabPath);
+      if (!tabEl) {
+        for (const [p, el] of tabRefs.current.entries()) {
+          if (pathsEqual(p, activeTabPath)) {
+            tabEl = el;
+            break;
+          }
+        }
+      }
       if (tabEl) {
         tabEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
       }

@@ -37,10 +37,7 @@ fn build_provider_creds(provider: AccountProvider, token: &str) -> gc::Credentia
     gc::Credentials {
         ssh_agent: false,
         ssh_username: None,
-        https_username: Some(match provider {
-            AccountProvider::Github => "x-access-token".to_string(),
-            AccountProvider::Gitlab => "oauth2".to_string(),
-        }),
+        https_username: Some(provider.https_username().to_string()),
         https_password: Some(token.to_string()),
     }
 }
@@ -126,51 +123,38 @@ pub async fn share_repo(
     let remotes = gc::list_remotes(&handle)?;
     let remote_exists = remotes.iter().any(|r| r.name == remote_name);
 
-    if remote_exists {
-        // Remote exists, just push
-        let branch_name = branch
-            .name
-            .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;
-        let creds = build_provider_creds(acct.provider, &token);
-        let opts = gc::PushOpts {
-            remote: remote_name,
-            branch: branch_name,
-            force: false,
-            set_upstream: true,
+    if !remote_exists {
+        // Remote doesn't exist - create new repo on provider
+        let repo_name = input.new_repo_name.ok_or_else(|| {
+            CommandError::Invalid("new_repo_name is required when remote doesn't exist".into())
+        })?;
+
+        let secret_for_api = secrecy::SecretString::from(token.clone());
+        let create_input = CreateRepoInput {
+            name: repo_name.clone(),
+            description: input.new_repo_description.clone(),
+            private: input.new_repo_private,
         };
-        return crate::commands::blocking(move || gc::ops::push(&handle, opts, &creds)).await;
+
+        // Try to create repo on the provider (if it doesn't already exist)
+        let provider = get_provider(acct.provider);
+        let _ = provider.create_repo(&secret_for_api, create_input).await;
+
+        // Construct remote URL
+        let remote_url = match acct.provider {
+            AccountProvider::Github => {
+                format!("https://github.com/{}/{}.git", acct.username, repo_name)
+            }
+            AccountProvider::Gitlab => {
+                format!("https://gitlab.com/{}/{}.git", acct.username, repo_name)
+            }
+        };
+
+        // Add remote
+        gc::add_remote(&handle, &remote_name, &remote_url)?;
     }
 
-    // Remote doesn't exist - create new repo on provider
-    let repo_name = input.new_repo_name.ok_or_else(|| {
-        CommandError::Invalid("new_repo_name is required when remote doesn't exist".into())
-    })?;
-
-    let secret_for_api = secrecy::SecretString::from(token.clone());
-    let create_input = CreateRepoInput {
-        name: repo_name.clone(),
-        description: input.new_repo_description.clone(),
-        private: input.new_repo_private,
-    };
-
-    // Try to create repo on the provider (if it doesn't already exist)
-    let provider = get_provider(acct.provider);
-    let _ = provider.create_repo(&secret_for_api, create_input).await;
-
-    // Construct remote URL
-    let remote_url = match acct.provider {
-        AccountProvider::Github => {
-            format!("https://github.com/{}/{}.git", acct.username, repo_name)
-        }
-        AccountProvider::Gitlab => {
-            format!("https://gitlab.com/{}/{}.git", acct.username, repo_name)
-        }
-    };
-
-    // Add remote
-    gc::add_remote(&handle, &remote_name, &remote_url)?;
-
-    // Push
+    // Push and validate result for both new and existing remotes
     let branch_name = branch
         .name
         .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;

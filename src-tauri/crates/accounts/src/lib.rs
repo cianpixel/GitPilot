@@ -37,6 +37,13 @@ impl Provider {
             Self::Gitlab => "gitlab",
         }
     }
+
+    pub fn https_username(&self) -> &'static str {
+        match self {
+            Self::Github => "x-access-token",
+            Self::Gitlab => "oauth2",
+        }
+    }
 }
 
 /// A single git identity (the *user-facing* thing you switch between).

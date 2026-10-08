@@ -97,6 +97,12 @@ impl From<anyhow::Error> for CommandError {
     }
 }
 
+impl From<serde_json::Error> for CommandError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Internal(e.to_string())
+    }
+}
+
 pub type CommandResult<T> = Result<T, CommandError>;
 
 /// Helper to run a blocking closure on Tokio's blocking threadpool and
