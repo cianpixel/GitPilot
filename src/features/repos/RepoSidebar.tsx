@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
 import {
   FolderGit2,
-  GitBranch,
+  Clock,
   Plus,
   RefreshCw,
   Trash2,
@@ -368,7 +368,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                     {r.path}
                   </div>
                   <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                    <GitBranch className="size-3" />
+                    <Clock className="size-3" />
                     {r.last_scanned_at
                       ? formatRelativeTime(new Date(r.last_scanned_at).getTime())
                       : t("common.never", "never")}

@@ -704,11 +704,25 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                     </button>
                     <button
                       className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive"
-                      onClick={() => {
+                      onClick={async () => {
                         setStashMenuOpen(false);
-                        ipc.stash.drop(repoPath, entry.index)
+                        const confirmed = await confirmAction({
+                          title: tr("toolbar.dropStashTitle", "Delete Stash"),
+                          description: tr(
+                            "toolbar.confirmDropStash",
+                            'Are you sure you want to delete stash "{{message}}"? This action cannot be undone.',
+                            { message: entry.message || `stash@{${entry.index}}` }
+                          ),
+                          confirmText: tr("actions.delete", "Delete"),
+                          cancelText: tr("actions.cancel", "Cancel"),
+                          variant: "danger",
+                        });
+                        if (!confirmed) return;
+                        ipc.stash
+                          .drop(repoPath, entry.index)
                           .then(() => {
                             setStashList((l) => l.filter((e) => e.index !== entry.index));
+                            notify.success(tr("toolbar.stashDropped", "Stash deleted"));
                             onRefresh?.();
                           })
                           .catch((e) => notify.error(e));

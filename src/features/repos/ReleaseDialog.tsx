@@ -21,6 +21,7 @@ import {
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { cn, getFileName } from "@/lib/utils";
+import { confirmAction } from "@/lib/confirm";
 
 interface ReleaseDialogProps {
   open: boolean;
@@ -422,24 +423,63 @@ export function ReleaseDialog({
       notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: tagName, remote: remoteName }));
     });
 
-  const handleDeleteLocalTag = (tagName: string) =>
-    runTagAction(async () => {
+  const handleDeleteLocalTag = async (tagName: string) => {
+    const ok = await confirmAction({
+      title: t("release.confirmDeleteTagTitle", "Delete Tag"),
+      description: t(
+        "release.confirmDeleteLocalTagDesc",
+        'Delete local tag "{{name}}"?',
+        { name: tagName },
+      ),
+      confirmText: t("actions.delete", "Delete"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    return runTagAction(async () => {
       await ipc.tags.delete(repoPath, tagName);
       notify.success(t("release.localTagDeleted", "Deleted local tag {{tag}}", { tag: tagName }));
     });
+  };
 
-  const handleDeleteRemoteTag = (tagName: string) =>
-    runTagAction(async () => {
+  const handleDeleteRemoteTag = async (tagName: string) => {
+    const ok = await confirmAction({
+      title: t("release.confirmDeleteTagTitle", "Delete Tag"),
+      description: t(
+        "release.confirmDeleteRemoteTagDesc",
+        'Delete remote tag "{{name}}" from origin? This will also remove the tag on the remote server.',
+        { name: tagName },
+      ),
+      confirmText: t("actions.delete", "Delete"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    return runTagAction(async () => {
       await pushTagRef(`:refs/tags/${tagName}`);
       notify.success(t("release.remoteTagDeleted", "Deleted remote tag {{tag}}", { tag: tagName }));
     });
+  };
 
-  const handleDeleteTagEverywhere = (tagName: string) =>
-    runTagAction(async () => {
+  const handleDeleteTagEverywhere = async (tagName: string) => {
+    const ok = await confirmAction({
+      title: t("release.confirmDeleteTagTitle", "Delete Tag"),
+      description: t(
+        "release.confirmDeleteEverywhereDesc",
+        'Delete tag "{{name}}" both locally and remotely from origin?',
+        { name: tagName },
+      ),
+      confirmText: t("actions.delete", "Delete"),
+      cancelText: t("actions.cancel", "Cancel"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    return runTagAction(async () => {
       await ipc.tags.delete(repoPath, tagName).catch(() => {});
       await pushTagRef(`:refs/tags/${tagName}`).catch(() => {});
       notify.success(t("release.tagDeletedEverywhere", "Deleted tag {{tag}} everywhere", { tag: tagName }));
     });
+  };
 
   const handleCreateNewTag = () => {
     if (!newTagName.trim()) return;
@@ -789,7 +829,7 @@ export function ReleaseDialog({
                               title={t("release.pushTag", "Push tag to remote")}
                             >
                               <Upload className="size-3 text-blue-500" />
-                              Push
+                              {t("actions.push", "Push")}
                             </button>
                           )}
 
@@ -811,7 +851,11 @@ export function ReleaseDialog({
                             }
                           >
                             <Trash2 className="size-3" />
-                            {tag.isLocal ? "Delete" : "Delete Remote"}
+                            {tag.isLocal && tag.isRemote
+                              ? t("release.deleteEverywhere", "Delete Local & Remote")
+                              : tag.isLocal
+                                ? t("actions.delete", "Delete")
+                                : t("release.deleteRemote", "Delete Remote")}
                           </button>
                         </div>
                       </div>
@@ -825,7 +869,7 @@ export function ReleaseDialog({
           {/* Footer */}
           <div className="flex items-center justify-between border-t px-5 py-3 bg-muted/20 shrink-0">
             <span className="text-[11px] text-muted-foreground">
-              Repo: <span className="font-mono text-foreground">{getFileName(repoPath)}</span>
+              {t("repos.repo", "Repo")}: <span className="font-mono text-foreground">{getFileName(repoPath)}</span>
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -834,7 +878,7 @@ export function ReleaseDialog({
                 disabled={busy}
                 className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
               >
-                {t("common.cancel", "Close")}
+                {t("actions.close", "Close")}
               </button>
               {activeTab === "release" && (
                 <button
