@@ -17,7 +17,12 @@ import {
 import { useTranslation } from "react-i18next";
 import { monaco } from "@/lib/monaco";
 import * as ipc from "@/lib/ipc";
-import { useEditorStore, detectLanguage, isImagePath } from "@/features/editor/store";
+import {
+  useEditorStore,
+  detectLanguage,
+  isImagePath,
+  getEditorMonacoUri,
+} from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
 import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
@@ -696,11 +701,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       let model = modelsRef.current.get(modelKey);
 
       if (!model || model.isDisposed()) {
-        const cleanRepoRel = cleanRelPath(cleanRepo);
-        const fileUriString = isRemote
-          ? `remote:///${cleanPathRel}`
-          : `file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPathRel}`;
-        const uri = monaco.Uri.parse(fileUriString);
+        const uri = getEditorMonacoUri(tab.path, repoPath, isRemote);
         const existingUriModel = monaco.editor.getModel(uri);
         if (existingUriModel && !existingUriModel.isDisposed()) {
           model = existingUriModel;

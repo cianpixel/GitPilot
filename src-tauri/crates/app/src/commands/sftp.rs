@@ -30,23 +30,35 @@ fn get_server_secrets(server_id: &str) -> (Option<String>, Option<String>) {
     (password, passphrase)
 }
 
-fn hydrate_server_secrets(server: &mut SftpServerRecord) {
-    let (pwd, pass) = get_server_secrets(&server.id);
-    if (server.password.is_none() || server.password.as_deref() == Some("")) && pwd.is_some() {
-        server.password = pwd;
+fn hydrate_creds(
+    target_pwd: &mut Option<String>,
+    target_pass: &mut Option<String>,
+    server_id: &str,
+) {
+    let (pwd, pass) = get_server_secrets(server_id);
+    if (target_pwd.is_none() || target_pwd.as_deref() == Some("")) && pwd.is_some() {
+        *target_pwd = pwd;
     }
-    if (server.passphrase.is_none() || server.passphrase.as_deref() == Some("")) && pass.is_some() {
-        server.passphrase = pass;
+    if (target_pass.is_none() || target_pass.as_deref() == Some("")) && pass.is_some() {
+        *target_pass = pass;
     }
 }
 
+fn hydrate_server_secrets(server: &mut SftpServerRecord) {
+    hydrate_creds(&mut server.password, &mut server.passphrase, &server.id);
+}
+
 fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
-    let (pwd, pass) = get_server_secrets(&profile.server_id);
-    if (profile.password.is_none() || profile.password.as_deref() == Some("")) && pwd.is_some() {
-        profile.password = pwd;
-    }
-    if (profile.passphrase.is_none() || profile.passphrase.as_deref() == Some("")) && pass.is_some() {
-        profile.passphrase = pass;
+    hydrate_creds(&mut profile.password, &mut profile.passphrase, &profile.server_id);
+}
+
+fn sync_keyring_secret(store: &KeyringStore, key: &str, secret: Option<&str>) {
+    if let Some(val) = secret {
+        if !val.is_empty() {
+            let _ = store.set(key, SecretString::new(val.to_string().into_boxed_str()));
+        } else {
+            let _ = store.delete(key);
+        }
     }
 }
 
@@ -81,28 +93,18 @@ pub async fn sftp_upsert_server(
     let store = KeyringStore::new();
 
     // 1. Store password in OS keyring if provided
-    if let Some(pwd) = &server.password {
-        if !pwd.is_empty() {
-            let _ = store.set(
-                &sftp_keyring_password_key(&server.id),
-                SecretString::new(pwd.clone().into_boxed_str()),
-            );
-        } else {
-            let _ = store.delete(&sftp_keyring_password_key(&server.id));
-        }
-    }
+    sync_keyring_secret(
+        &store,
+        &sftp_keyring_password_key(&server.id),
+        server.password.as_deref(),
+    );
 
     // 2. Store passphrase in OS keyring if provided
-    if let Some(pass) = &server.passphrase {
-        if !pass.is_empty() {
-            let _ = store.set(
-                &sftp_keyring_passphrase_key(&server.id),
-                SecretString::new(pass.clone().into_boxed_str()),
-            );
-        } else {
-            let _ = store.delete(&sftp_keyring_passphrase_key(&server.id));
-        }
-    }
+    sync_keyring_secret(
+        &store,
+        &sftp_keyring_passphrase_key(&server.id),
+        server.passphrase.as_deref(),
+    );
 
     // 3. Do not persist plaintext passwords or passphrases into SQLite DB
     let mut db_server = server.clone();

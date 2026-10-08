@@ -224,11 +224,15 @@ pub async fn is_git_cli_available() -> CommandResult<bool> {
 
 #[tauri::command]
 pub async fn scan_status(repo_path: String) -> CommandResult<gc::WorkingTreeStatus> {
-    if !gc::RepoHandle::is_repo(&repo_path) {
-        return Ok(gc::status::scan_uninitialized_directory(&repo_path)?);
-    }
-    let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(gc::status::scan(&handle)?)
+    blocking(move || {
+        if !gc::RepoHandle::is_repo(&repo_path) {
+            Ok(gc::status::scan_uninitialized_directory(&repo_path)?)
+        } else {
+            let handle = gc::RepoHandle::open(&repo_path)?;
+            Ok(gc::status::scan(&handle)?)
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -238,30 +242,37 @@ pub async fn commit_log(
     branch: Option<String>,
     all_refs: Option<bool>,
 ) -> CommandResult<gc::CommitLog> {
-    let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(gc::log::log(
-        &handle,
-        gc::log::LogOptions {
-            limit: limit.unwrap_or(100),
-            skip: 0,
-            branch,
-            all_refs: all_refs.unwrap_or(false),
-        },
-    )?)
+    blocking(move || {
+        let handle = gc::RepoHandle::open(&repo_path)?;
+        Ok(gc::log::log(
+            &handle,
+            gc::log::LogOptions {
+                limit: limit.unwrap_or(100),
+                skip: 0,
+                branch,
+                all_refs: all_refs.unwrap_or(false),
+            },
+        )?)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn diff(repo_path: String, target: Option<String>) -> CommandResult<Vec<gc::FileDiff>> {
-    if !gc::RepoHandle::is_repo(&repo_path) {
-        return Ok(gc::diff::diff_uninitialized_directory(&repo_path)?);
-    }
-    let handle = gc::RepoHandle::open(&repo_path)?;
-    let target = match target.as_deref() {
-        Some("index_vs_head") => gc::diff::DiffTarget::IndexVsHead,
-        Some("working_tree_vs_head") => gc::diff::DiffTarget::WorkingTreeVsHead,
-        _ => gc::diff::DiffTarget::WorkingTreeVsIndex,
-    };
-    Ok(gc::diff::diff(&handle, target)?)
+    blocking(move || {
+        if !gc::RepoHandle::is_repo(&repo_path) {
+            Ok(gc::diff::diff_uninitialized_directory(&repo_path)?)
+        } else {
+            let handle = gc::RepoHandle::open(&repo_path)?;
+            let target = match target.as_deref() {
+                Some("index_vs_head") => gc::diff::DiffTarget::IndexVsHead,
+                Some("working_tree_vs_head") => gc::diff::DiffTarget::WorkingTreeVsHead,
+                _ => gc::diff::DiffTarget::WorkingTreeVsIndex,
+            };
+            Ok(gc::diff::diff(&handle, target)?)
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -270,29 +281,39 @@ pub async fn read_file_content(
     path: String,
     revision: Option<String>,
 ) -> CommandResult<gc::FileContent> {
-    if !gc::RepoHandle::is_repo(&repo_path) {
-        return Ok(gc::diff::read_file_content_direct(
-            &repo_path,
-            &path,
-            revision.as_deref(),
-        )?);
-    }
-    let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(gc::read_file_content(&handle, &path, revision.as_deref())?)
+    blocking(move || {
+        if !gc::RepoHandle::is_repo(&repo_path) {
+            Ok(gc::diff::read_file_content_direct(
+                &repo_path,
+                &path,
+                revision.as_deref(),
+            )?)
+        } else {
+            let handle = gc::RepoHandle::open(&repo_path)?;
+            Ok(gc::read_file_content(&handle, &path, revision.as_deref())?)
+        }
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn stage(input: StageInput) -> CommandResult<()> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::ops::stage(&handle, &input.paths)?;
-    Ok(())
+    blocking(move || {
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        gc::ops::stage(&handle, &input.paths)?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn unstage(input: StageInput) -> CommandResult<()> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::ops::unstage(&handle, &input.paths)?;
-    Ok(())
+    blocking(move || {
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        gc::ops::unstage(&handle, &input.paths)?;
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,9 +326,12 @@ pub struct DiscardInput {
 
 #[tauri::command]
 pub async fn discard_changes(input: DiscardInput) -> CommandResult<()> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    gc::ops::discard_changes(&handle, &input.paths, input.is_staged)?;
-    Ok(())
+    blocking(move || {
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        gc::ops::discard_changes(&handle, &input.paths, input.is_staged)?;
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -342,9 +366,8 @@ pub async fn delete_files(input: DeleteFilesInput) -> CommandResult<()> {
     };
 
     for p in &input.paths {
-        let clean_path = p.trim().replace('\\', "/");
-        let clean_path = clean_path.trim_start_matches('/');
-        let p_buf = std::path::PathBuf::from(clean_path);
+        let clean_path = sanitize_relative_path(p);
+        let p_buf = std::path::PathBuf::from(&clean_path);
         let full = if p_buf.is_absolute() {
             p_buf
         } else {
@@ -1231,12 +1254,15 @@ pub struct SaveFileInput {
 
 #[tauri::command]
 pub async fn save_file_content(input: SaveFileInput) -> CommandResult<()> {
-    let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
-    if let Some(parent) = full_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&full_path, input.content.as_bytes())?;
-    Ok(())
+    blocking(move || {
+        let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
+        if let Some(parent) = full_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&full_path, input.content.as_bytes())?;
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]

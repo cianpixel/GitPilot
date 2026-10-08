@@ -96,38 +96,79 @@ function normalizeRepoKey(path: string | null | undefined): string {
   return normalizePath(path);
 }
 
+const EXT_TO_LANG: Record<string, string> = {
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "javascript",
+  json: "json",
+  jsonc: "json",
+  html: "html",
+  htm: "html",
+  css: "css",
+  scss: "scss",
+  sass: "scss",
+  less: "less",
+  rs: "rust",
+  md: "markdown",
+  markdown: "markdown",
+  py: "python",
+  go: "go",
+  java: "java",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  hpp: "cpp",
+  cc: "cpp",
+  cs: "csharp",
+  php: "php",
+  rb: "ruby",
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  bat: "bat",
+  cmd: "bat",
+  ps1: "powershell",
+  psm1: "powershell",
+  yaml: "yaml",
+  yml: "yaml",
+  toml: "ini",
+  xml: "xml",
+  svg: "xml",
+  sql: "sql",
+  kt: "kotlin",
+  kts: "kotlin",
+  swift: "swift",
+  graphql: "graphql",
+  gql: "graphql",
+};
+
 export function detectLanguage(path: string): string {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".ts") || lower.endsWith(".mts") || lower.endsWith(".cts")) return "typescript";
-  if (lower.endsWith(".tsx")) return "typescript";
-  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
-  if (lower.endsWith(".jsx")) return "javascript";
-  if (lower.endsWith(".json") || lower.endsWith(".jsonc")) return "json";
-  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
-  if (lower.endsWith(".css")) return "css";
-  if (lower.endsWith(".scss") || lower.endsWith(".sass")) return "scss";
-  if (lower.endsWith(".less")) return "less";
-  if (lower.endsWith(".rs")) return "rust";
-  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
-  if (lower.endsWith(".py")) return "python";
-  if (lower.endsWith(".go")) return "go";
-  if (lower.endsWith(".java")) return "java";
-  if (lower.endsWith(".c") || lower.endsWith(".h")) return "c";
-  if (lower.endsWith(".cpp") || lower.endsWith(".hpp") || lower.endsWith(".cc")) return "cpp";
-  if (lower.endsWith(".cs")) return "csharp";
-  if (lower.endsWith(".php")) return "php";
-  if (lower.endsWith(".rb")) return "ruby";
-  if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh")) return "shell";
-  if (lower.endsWith(".bat") || lower.endsWith(".cmd")) return "bat";
-  if (lower.endsWith(".ps1") || lower.endsWith(".psm1")) return "powershell";
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-  if (lower.endsWith(".toml")) return "ini";
-  if (lower.endsWith(".xml") || lower.endsWith(".svg")) return "xml";
-  if (lower.endsWith(".sql")) return "sql";
-  if (lower.endsWith(".kt") || lower.endsWith(".kts")) return "kotlin";
-  if (lower.endsWith(".swift")) return "swift";
-  if (lower.endsWith(".graphql") || lower.endsWith(".gql")) return "graphql";
-  return "plaintext";
+  const lastDot = path.lastIndexOf(".");
+  if (lastDot === -1 || lastDot === path.length - 1) return "plaintext";
+  const ext = path.slice(lastDot + 1).toLowerCase();
+  return EXT_TO_LANG[ext] ?? "plaintext";
+}
+
+export function getEditorMonacoUri(
+  path: string,
+  repoPath?: string | null,
+  isRemote?: boolean,
+): monaco.Uri {
+  const cleanPathRel = cleanRelPath(path);
+  const remote =
+    isRemote !== undefined
+      ? isRemote
+      : path.startsWith("/") || path.startsWith("\\") || isRemotePath(path);
+  if (remote) {
+    return monaco.Uri.parse(`remote:///${cleanPathRel}`);
+  }
+  const cleanRepoRel = repoPath ? cleanRelPath(cleanPath(repoPath)) : "";
+  return monaco.Uri.parse(`file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPathRel}`);
 }
 
 export { isImagePath };
@@ -174,6 +215,51 @@ function computeNextTabsOnClose(
   }
 
   return { tabs: remaining, nextActive, changed: true };
+}
+
+function isRemoteTabTarget(
+  state: EditorState,
+  path: string,
+  isRemote?: boolean,
+): boolean {
+  if (isRemote !== undefined) return isRemote;
+  return state.viewMode === "sftp" || state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
+}
+
+function updateTabInList(
+  tabs: EditorTab[],
+  path: string,
+  updater: (tab: EditorTab) => EditorTab,
+): [EditorTab[], boolean] {
+  let changed = false;
+  const nextTabs = tabs.map((tab) => {
+    if (pathsEqual(tab.path, path)) {
+      const updated = updater(tab);
+      if (updated !== tab) {
+        changed = true;
+        return updated;
+      }
+    }
+    return tab;
+  });
+  return [changed ? nextTabs : tabs, changed];
+}
+
+function updateTabsAcross(
+  state: EditorState,
+  path: string,
+  updater: (tab: EditorTab) => EditorTab,
+): Partial<EditorState> | null {
+  const [remoteOpenTabs, remoteChanged] = updateTabInList(state.remoteOpenTabs, path, updater);
+  const [openTabs, localChanged] = updateTabInList(state.openTabs, path, updater);
+
+  if (!remoteChanged && !localChanged) return null;
+
+  return {
+    remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
+    openTabs: localChanged ? openTabs : state.openTabs,
+    tabsByRepo: localChanged ? syncRepoTabs(state, openTabs) : state.tabsByRepo,
+  };
 }
 
 function upsertTab(
@@ -434,13 +520,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   closeTab: (path, isRemote) => {
     const state = get();
-    const isRemoteTarget =
-      isRemote !== undefined
-        ? isRemote
-        : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
-
-    if (isRemoteTarget) {
+    if (isRemoteTabTarget(state, path, isRemote)) {
       const { tabs: remaining, nextActive, changed } = computeNextTabsOnClose(
         state.remoteOpenTabs,
         state.activeRemoteTabPath,
@@ -468,13 +548,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   closeOtherTabs: (path, isRemote) => {
     const state = get();
-    const isRemoteTarget =
-      isRemote !== undefined
-        ? isRemote
-        : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
-
-    if (isRemoteTarget) {
+    if (isRemoteTabTarget(state, path, isRemote)) {
       const keepTab = state.remoteOpenTabs.find((t) => pathsEqual(t.path, path));
       if (!keepTab) return;
       set({
@@ -514,13 +588,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveTab: (path, isRemote) => {
     const state = get();
-    const isRemoteTarget =
-      isRemote !== undefined
-        ? isRemote
-        : state.viewMode === "sftp" ||
-          state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
-
-    if (isRemoteTarget) {
+    if (isRemoteTabTarget(state, path, isRemote)) {
       set({ activeRemoteTabPath: path, viewMode: "sftp" });
     } else {
       const nextViewMode = state.viewMode === "changes" ? "explorer" : state.viewMode;
@@ -534,66 +602,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   updateDraft: (path, content) => {
     set((state) => {
-      let remoteOpenTabs = state.remoteOpenTabs;
-      let openTabs = state.openTabs;
-      let inRemote = false;
-
-      if (state.remoteOpenTabs.some((t) => pathsEqual(t.path, path))) {
-        inRemote = true;
-        remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-          if (pathsEqual(tab.path, path)) {
-            const isDirty = content !== (tab.originalContent ?? "");
-            return { ...tab, draftContent: content, isDirty };
-          }
+      const updates = updateTabsAcross(state, path, (tab) => {
+        const isDirty = content !== (tab.originalContent ?? "");
+        if (tab.draftContent === content && tab.isDirty === isDirty) {
           return tab;
-        });
-      }
-
-      if (state.openTabs.some((t) => pathsEqual(t.path, path))) {
-        openTabs = state.openTabs.map((tab) => {
-          if (pathsEqual(tab.path, path)) {
-            const isDirty = content !== (tab.originalContent ?? "");
-            return { ...tab, draftContent: content, isDirty };
-          }
-          return tab;
-        });
-      }
-
-      return {
-        openTabs,
-        remoteOpenTabs,
-        tabsByRepo: inRemote ? state.tabsByRepo : syncRepoTabs(state, openTabs),
-      };
+        }
+        return { ...tab, draftContent: content, isDirty };
+      });
+      return updates ?? state;
     });
   },
 
   markDirty: (path, isDirty = true) => {
     set((state) => {
-      let remoteChanged = false;
-      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (pathsEqual(tab.path, path) && tab.isDirty !== isDirty) {
-          remoteChanged = true;
-          return { ...tab, isDirty };
-        }
-        return tab;
+      const updates = updateTabsAcross(state, path, (tab) => {
+        if (tab.isDirty === isDirty) return tab;
+        return { ...tab, isDirty };
       });
-
-      let localChanged = false;
-      const openTabs = state.openTabs.map((tab) => {
-        if (pathsEqual(tab.path, path) && tab.isDirty !== isDirty) {
-          localChanged = true;
-          return { ...tab, isDirty };
-        }
-        return tab;
-      });
-
-      if (!remoteChanged && !localChanged) return state;
-
-      return {
-        openTabs: localChanged ? openTabs : state.openTabs,
-        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
-        tabsByRepo: localChanged ? syncRepoTabs(state, openTabs) : state.tabsByRepo,
-      };
+      return updates ?? state;
     });
   },
 
@@ -603,6 +629,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       let localChanged = false;
       const openTabs = state.openTabs.map((tab) => {
         if (cleanPaths.has(cleanPath(tab.path))) {
+          if (!tab.isDirty && tab.draftContent === tab.originalContent) return tab;
           localChanged = true;
           return {
             ...tab,
@@ -624,125 +651,68 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   markSaved: (path, savedContent) => {
     set((state) => {
-      let remoteChanged = false;
-      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (pathsEqual(tab.path, path)) {
-          remoteChanged = true;
-          return {
-            ...tab,
-            originalContent: savedContent,
-            draftContent: savedContent,
-            isDirty: false,
-          };
+      const updates = updateTabsAcross(state, path, (tab) => {
+        if (
+          !tab.isDirty &&
+          tab.originalContent === savedContent &&
+          tab.draftContent === savedContent
+        ) {
+          return tab;
         }
-        return tab;
+        return {
+          ...tab,
+          originalContent: savedContent,
+          draftContent: savedContent,
+          isDirty: false,
+        };
       });
-
-      let localChanged = false;
-      const openTabs = state.openTabs.map((tab) => {
-        if (pathsEqual(tab.path, path)) {
-          localChanged = true;
-          return {
-            ...tab,
-            originalContent: savedContent,
-            draftContent: savedContent,
-            isDirty: false,
-          };
-        }
-        return tab;
-      });
-
-      return {
-        openTabs: localChanged ? openTabs : state.openTabs,
-        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
-        tabsByRepo: localChanged ? syncRepoTabs(state, openTabs) : state.tabsByRepo,
-      };
+      return updates ?? state;
     });
   },
 
   setTabContent: (path, content, isBinary = false, isImage = false, dataUrl, size) => {
     set((state) => {
-      const updateTab = (tab: EditorTab) => {
-        if (!pathsEqual(tab.path, path)) return tab;
-        const updates: Partial<EditorTab> = {
+      const updates = updateTabsAcross(state, path, (tab) => {
+        const nextDraft = tab.isDirty ? tab.draftContent : content;
+        if (
+          tab.originalContent === content &&
+          tab.draftContent === nextDraft &&
+          tab.isBinary === isBinary &&
+          tab.isImage === isImage &&
+          tab.dataUrl === dataUrl &&
+          tab.size === size
+        ) {
+          return tab;
+        }
+        const patch: Partial<EditorTab> = {
           originalContent: content,
-          draftContent: tab.isDirty ? tab.draftContent : content,
+          draftContent: nextDraft,
         };
-        if (isBinary !== undefined) updates.isBinary = isBinary;
-        if (isImage !== undefined) updates.isImage = isImage;
-        if (dataUrl !== undefined) updates.dataUrl = dataUrl;
-        if (size !== undefined) updates.size = size;
-        return { ...tab, ...updates };
-      };
-
-      let remoteChanged = false;
-      const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-        if (pathsEqual(tab.path, path)) {
-          remoteChanged = true;
-          return updateTab(tab);
-        }
-        return tab;
+        if (isBinary !== undefined) patch.isBinary = isBinary;
+        if (isImage !== undefined) patch.isImage = isImage;
+        if (dataUrl !== undefined) patch.dataUrl = dataUrl;
+        if (size !== undefined) patch.size = size;
+        return { ...tab, ...patch };
       });
-
-      let localChanged = false;
-      const openTabs = state.openTabs.map((tab) => {
-        if (pathsEqual(tab.path, path)) {
-          localChanged = true;
-          return updateTab(tab);
-        }
-        return tab;
-      });
-
-      return {
-        openTabs: localChanged ? openTabs : state.openTabs,
-        remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
-        tabsByRepo: localChanged ? syncRepoTabs(state, openTabs) : state.tabsByRepo,
-      };
+      return updates ?? state;
     });
   },
 
   reloadTabWithContent: (path, newContent) => {
     const state = get();
-    const updateTab = (tab: EditorTab) => ({
+    const updates = updateTabsAcross(state, path, (tab) => ({
       ...tab,
       originalContent: newContent,
       draftContent: newContent,
       isDirty: false,
-    });
-
-    let remoteChanged = false;
-    const remoteOpenTabs = state.remoteOpenTabs.map((tab) => {
-      if (pathsEqual(tab.path, path)) {
-        remoteChanged = true;
-        return updateTab(tab);
-      }
-      return tab;
-    });
-
-    let localChanged = false;
-    const openTabs = state.openTabs.map((tab) => {
-      if (pathsEqual(tab.path, path)) {
-        localChanged = true;
-        return updateTab(tab);
-      }
-      return tab;
-    });
-
-    set({
-      openTabs: localChanged ? openTabs : state.openTabs,
-      remoteOpenTabs: remoteChanged ? remoteOpenTabs : state.remoteOpenTabs,
-      tabsByRepo: localChanged ? syncRepoTabs(state, openTabs) : state.tabsByRepo,
-    });
+    }));
+    if (updates) {
+      set(updates);
+    }
 
     // Sync active Monaco model value if loaded
     try {
-      const isRemote = path.startsWith("/") || path.startsWith("\\");
-      const cleanRepo = cleanRelPath(state.currentRepoPath);
-      const cleanRel = cleanRelPath(path);
-      const fileUriString = isRemote
-        ? `remote:///${cleanRel}`
-        : `file:///${cleanRepo ? `${cleanRepo}/` : ""}${cleanRel}`;
-      const uri = monaco.Uri.parse(fileUriString);
+      const uri = getEditorMonacoUri(path, state.currentRepoPath);
       const model = monaco.editor.getModel(uri);
       if (model && !model.isDisposed()) {
         if (model.getValue() !== newContent) {
