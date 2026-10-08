@@ -47,26 +47,11 @@ pub async fn git_revert(input: CommitOpInput) -> CommandResult<gc::RevertResult>
 pub struct ResetToInput {
     pub repo_path: String,
     pub commit_oid: String,
-    /// "soft" | "mixed" | "hard".
-    pub kind: String,
+    pub kind: gc::ResetKind,
 }
 
 #[tauri::command]
 pub async fn git_reset_to(input: ResetToInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    blocking(move || {
-        // Map the user-facing mode string to libgit2's ResetType enum.
-        let mode = match input.kind.as_str() {
-            "soft" => gc::ResetKind::Soft,
-            "mixed" => gc::ResetKind::Mixed,
-            "hard" => gc::ResetKind::Hard,
-            other => {
-                return Err(gitpilot_git_core::GitError::Invalid(format!(
-                    "unknown reset kind '{other}'"
-                )));
-            }
-        };
-        gc::history_ops_reset_to(&handle, &input.commit_oid, mode)
-    })
-    .await
+    blocking(move || gc::history_ops_reset_to(&handle, &input.commit_oid, input.kind)).await
 }

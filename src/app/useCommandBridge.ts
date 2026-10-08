@@ -9,7 +9,7 @@ import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { formatPushProgressDetail } from "@/lib/utils";
-import { t as tr } from "i18next";
+import { useTranslation } from "react-i18next";
 
 /**
  * Bridges app-wide actions into the command palette. Mount once at the App
@@ -17,6 +17,7 @@ import { t as tr } from "i18next";
  * so the palette always reflects current capabilities.
  */
 export function useCommandBridge() {
+  const { t: tr, i18n } = useTranslation();
   const register = usePaletteStore((s) => s.register);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const setSettingsOpen = useSettingsStore((s) => s.setOpen);
@@ -314,5 +315,5 @@ export function useCommandBridge() {
       for (const u of unregisters) u();
       for (const u of repoUnregisters) u();
     };
-  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos, activeRepo, current?.id]);
+  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos, activeRepo, current?.id, i18n.language, tr]);
 }

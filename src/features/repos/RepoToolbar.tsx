@@ -26,10 +26,8 @@ import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { ShareDialog } from "@/features/repos/ShareDialog";
 import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
 import { notify } from "@/lib/toast";
-import { t as tr } from "i18next";
+import { useTranslation } from "react-i18next";
 import { cn, formatPushProgressDetail } from "@/lib/utils";
-
-
 
 interface Props {
   refreshKey: number;
@@ -38,6 +36,7 @@ interface Props {
 }
 
 export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
+  const { t: tr } = useTranslation();
   // Always call all hooks first (Rules of Hooks)
   const repos = useRepoStore((s) => s.repos);
   const activeRepoId = useRepoStore((s) => s.activeRepoId);
@@ -92,7 +91,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     );
     setSwitcherOpen(true);
     return null;
-  }, [currentAccount, setSwitcherOpen]);
+  }, [currentAccount, setSwitcherOpen, tr]);
 
 
   useEffect(() => {
