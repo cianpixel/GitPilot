@@ -885,36 +885,17 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   // Clean up closed tab models and view states for the current repo or remote
   useEffect(() => {
-    const cleanRepo = cleanPath(repoPath);
-    if (isSftp) {
-      const openRemoteKeys = new Set(
-        openTabs.map((t) => `remote:::${t.path}`),
-      );
-      modelsRef.current.forEach((model, key) => {
-        if (key.startsWith("remote:::")) {
-          if (!openRemoteKeys.has(key)) {
-            model.dispose();
-            modelsRef.current.delete(key);
-            viewStatesRef.current.delete(key);
-          }
-        }
-      });
-    } else {
-      const openKeys = new Set(
-        openTabs.map(
-          (t) => `${cleanRepo}:::${cleanRelPath(t.path)}`,
-        ),
-      );
-      modelsRef.current.forEach((model, key) => {
-        if (key.startsWith(`${cleanRepo}:::`)) {
-          if (!openKeys.has(key)) {
-            model.dispose();
-            modelsRef.current.delete(key);
-            viewStatesRef.current.delete(key);
-          }
-        }
-      });
-    }
+    const prefix = isSftp ? "remote:::" : `${cleanPath(repoPath)}:::`;
+    const openKeys = new Set(
+      openTabs.map((t) => (isSftp ? `remote:::${t.path}` : `${prefix}${cleanRelPath(t.path)}`)),
+    );
+    modelsRef.current.forEach((model, key) => {
+      if (key.startsWith(prefix) && !openKeys.has(key)) {
+        model.dispose();
+        modelsRef.current.delete(key);
+        viewStatesRef.current.delete(key);
+      }
+    });
   }, [openTabs, repoPath, isSftp]);
 
   // Tab Context Menu click outside
@@ -923,6 +904,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     window.addEventListener("click", handleOutside);
     return () => window.removeEventListener("click", handleOutside);
   }, []);
+
+  const closeTabMenuAnd = (action: () => void) => () => {
+    setTabContextMenu(null);
+    action();
+  };
 
   return (
     <div
@@ -1227,12 +1213,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         >
           {tabContextMenu.path === activeTabPath && editorRef.current && (
             <button
-              onClick={() => {
+              onClick={closeTabMenuAnd(() => {
                 if (editorRef.current) {
                   void formatActiveDocument(editorRef.current);
                 }
-                setTabContextMenu(null);
-              }}
+              })}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
             >
               <Sparkles className="size-3.5 text-amber-500" />
@@ -1240,29 +1225,20 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             </button>
           )}
           <button
-            onClick={() => {
-              closeTab(tabContextMenu.path);
-              setTabContextMenu(null);
-            }}
+            onClick={closeTabMenuAnd(() => closeTab(tabContextMenu.path))}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
           >
             <X className="size-3.5" />
             <span>{t("editor.closeTab", "Close Tab")}</span>
           </button>
           <button
-            onClick={() => {
-              closeOtherTabs(tabContextMenu.path);
-              setTabContextMenu(null);
-            }}
+            onClick={closeTabMenuAnd(() => closeOtherTabs(tabContextMenu.path))}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
           >
             <span>{t("editor.closeOtherTabs", "Close Other Tabs")}</span>
           </button>
           <button
-            onClick={() => {
-              closeAllTabs();
-              setTabContextMenu(null);
-            }}
+            onClick={closeTabMenuAnd(() => closeAllTabs())}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer text-destructive"
           >
             <span>{t("editor.closeAllTabs", "Close All Tabs")}</span>

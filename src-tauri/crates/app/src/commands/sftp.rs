@@ -17,23 +17,36 @@ fn sftp_keyring_passphrase_key(server_id: &str) -> String {
     format!("gitpilot:sftp:passphrase:{server_id}")
 }
 
-fn hydrate_server_secrets(server: &mut SftpServerRecord) {
+fn get_server_secrets(server_id: &str) -> (Option<String>, Option<String>) {
     let store = KeyringStore::new();
-    if let Ok(secret) = store.get(&sftp_keyring_password_key(&server.id)) {
-        server.password = Some(secret.expose_secret().to_string());
+    let password = store
+        .get(&sftp_keyring_password_key(server_id))
+        .ok()
+        .map(|s| s.expose_secret().to_string());
+    let passphrase = store
+        .get(&sftp_keyring_passphrase_key(server_id))
+        .ok()
+        .map(|s| s.expose_secret().to_string());
+    (password, passphrase)
+}
+
+fn hydrate_server_secrets(server: &mut SftpServerRecord) {
+    let (pwd, pass) = get_server_secrets(&server.id);
+    if (server.password.is_none() || server.password.as_deref() == Some("")) && pwd.is_some() {
+        server.password = pwd;
     }
-    if let Ok(secret) = store.get(&sftp_keyring_passphrase_key(&server.id)) {
-        server.passphrase = Some(secret.expose_secret().to_string());
+    if (server.passphrase.is_none() || server.passphrase.as_deref() == Some("")) && pass.is_some() {
+        server.passphrase = pass;
     }
 }
 
 fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
-    let store = KeyringStore::new();
-    if let Ok(secret) = store.get(&sftp_keyring_password_key(&profile.server_id)) {
-        profile.password = Some(secret.expose_secret().to_string());
+    let (pwd, pass) = get_server_secrets(&profile.server_id);
+    if (profile.password.is_none() || profile.password.as_deref() == Some("")) && pwd.is_some() {
+        profile.password = pwd;
     }
-    if let Ok(secret) = store.get(&sftp_keyring_passphrase_key(&profile.server_id)) {
-        profile.passphrase = Some(secret.expose_secret().to_string());
+    if (profile.passphrase.is_none() || profile.passphrase.as_deref() == Some("")) && pass.is_some() {
+        profile.passphrase = pass;
     }
 }
 
@@ -42,25 +55,7 @@ fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
 #[tauri::command]
 pub async fn sftp_list_servers(state: State<'_, AppState>) -> CommandResult<Vec<SftpServerRecord>> {
     let mut servers = gitpilot_db::sftp::list_servers(&state.db)?;
-    // let store = KeyringStore::new();
     for s in &mut servers {
-        // Auto-migrate legacy DB plaintext into OS keyring if present
-        // if let Some(pwd) = s.password.take() {
-        //     if !pwd.is_empty() {
-        //         let _ = store.set(
-        //             &sftp_keyring_password_key(&s.id),
-        //             SecretString::new(pwd.into_boxed_str()),
-        //         );
-        //     }
-        // }
-        // if let Some(pass) = s.passphrase.take() {
-        //     if !pass.is_empty() {
-        //         let _ = store.set(
-        //             &sftp_keyring_passphrase_key(&s.id),
-        //             SecretString::new(pass.into_boxed_str()),
-        //         );
-        //     }
-        // }
         hydrate_server_secrets(s);
     }
     Ok(servers)
@@ -129,18 +124,7 @@ pub async fn sftp_delete_server(state: State<'_, AppState>, id: String) -> Comma
 
 #[tauri::command]
 pub async fn sftp_test_server(mut server: SftpServerRecord) -> CommandResult<String> {
-    if server.password.is_none() || server.password.as_deref() == Some("") {
-        let store = KeyringStore::new();
-        if let Ok(secret) = store.get(&sftp_keyring_password_key(&server.id)) {
-            server.password = Some(secret.expose_secret().to_string());
-        }
-    }
-    if server.passphrase.is_none() || server.passphrase.as_deref() == Some("") {
-        let store = KeyringStore::new();
-        if let Ok(secret) = store.get(&sftp_keyring_passphrase_key(&server.id)) {
-            server.passphrase = Some(secret.expose_secret().to_string());
-        }
-    }
+    hydrate_server_secrets(&mut server);
     let dummy_profile = SftpProfileRecord {
         id: server.id.clone(),
         server_id: server.id.clone(),
@@ -209,18 +193,7 @@ pub async fn sftp_delete_profile(state: State<'_, AppState>, id: String) -> Comm
 
 #[tauri::command]
 pub async fn sftp_test_connection(mut profile: SftpProfileRecord) -> CommandResult<String> {
-    if profile.password.is_none() || profile.password.as_deref() == Some("") {
-        let store = KeyringStore::new();
-        if let Ok(secret) = store.get(&sftp_keyring_password_key(&profile.server_id)) {
-            profile.password = Some(secret.expose_secret().to_string());
-        }
-    }
-    if profile.passphrase.is_none() || profile.passphrase.as_deref() == Some("") {
-        let store = KeyringStore::new();
-        if let Ok(secret) = store.get(&sftp_keyring_passphrase_key(&profile.server_id)) {
-            profile.passphrase = Some(secret.expose_secret().to_string());
-        }
-    }
+    hydrate_profile_secrets(&mut profile);
     tokio::task::spawn_blocking(move || {
         sftp::test_connection(&profile).map_err(|e| CommandError::Auth(e.to_string()))
     })

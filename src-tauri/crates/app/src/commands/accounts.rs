@@ -46,13 +46,9 @@ pub struct AccountView {
     pub is_default: bool,
 }
 
-#[tauri::command]
-pub async fn list_accounts(state: State<'_, AppState>) -> CommandResult<Vec<AccountView>> {
-    let accounts = db::accounts::list(&state.db)?;
-    Ok(accounts
-        .into_iter()
-        .map(|a| AccountView {
-            is_current: false,
+impl From<Account> for AccountView {
+    fn from(a: Account) -> Self {
+        Self {
             id: a.id,
             provider: a.provider,
             username: a.username,
@@ -60,9 +56,23 @@ pub async fn list_accounts(state: State<'_, AppState>) -> CommandResult<Vec<Acco
             display_name: a.display_name,
             avatar_url: a.avatar_url,
             created_at: a.created_at,
+            is_current: false,
             is_default: a.is_default,
-        })
-        .collect())
+        }
+    }
+}
+
+impl AccountView {
+    pub fn current(mut self) -> Self {
+        self.is_current = true;
+        self
+    }
+}
+
+#[tauri::command]
+pub async fn list_accounts(state: State<'_, AppState>) -> CommandResult<Vec<AccountView>> {
+    let accounts = db::accounts::list(&state.db)?;
+    Ok(accounts.into_iter().map(AccountView::from).collect())
 }
 
 #[tauri::command]
@@ -96,17 +106,7 @@ pub async fn add_account(
     // 3. Touch it so the startup query selects it as most-recently-used.
     db::accounts::touch(&state.db, account.id)?;
 
-    Ok(AccountView {
-        is_current: true,
-        id: account.id,
-        provider: account.provider,
-        username: account.username,
-        email: account.email,
-        display_name: account.display_name,
-        avatar_url: account.avatar_url,
-        created_at: account.created_at,
-        is_default: account.is_default,
-    })
+    Ok(AccountView::from(account).current())
 }
 
 #[tauri::command]
@@ -143,17 +143,7 @@ pub async fn update_account(
 
     // 3. Return the updated account.
     let acc = db::accounts::get(&state.db, id)?.ok_or(crate::commands::CommandError::NotFound)?;
-    Ok(AccountView {
-        is_current: true,
-        id: acc.id,
-        provider: acc.provider,
-        username: acc.username,
-        email: acc.email,
-        display_name: acc.display_name,
-        avatar_url: acc.avatar_url,
-        created_at: acc.created_at,
-        is_default: acc.is_default,
-    })
+    Ok(AccountView::from(acc).current())
 }
 
 #[tauri::command]
@@ -182,17 +172,7 @@ pub async fn remove_account(state: State<'_, AppState>, id: Uuid) -> CommandResu
 #[tauri::command]
 pub async fn current_account(state: State<'_, AppState>) -> CommandResult<Option<AccountView>> {
     let acct = db::accounts::most_recent(&state.db)?;
-    Ok(acct.map(|a| AccountView {
-        is_current: true,
-        id: a.id,
-        provider: a.provider,
-        username: a.username,
-        email: a.email,
-        display_name: a.display_name,
-        avatar_url: a.avatar_url,
-        created_at: a.created_at,
-        is_default: a.is_default,
-    }))
+    Ok(acct.map(|a| AccountView::from(a).current()))
 }
 
 /// Touch `last_used_at` for the given account. Called by the UI whenever
