@@ -672,12 +672,8 @@ export function ChangesPane({
 
       // Close open tabs for deleted paths
       const editorStore = useEditorStore.getState();
-      const openTabs = editorStore.openTabs;
       for (const p of paths) {
-        const matchingTab = openTabs.find((tab) => pathsEqual(tab.path, p));
-        if (matchingTab) {
-          editorStore.closeTab(matchingTab.path);
-        }
+        editorStore.closeTab(p);
       }
 
       if (selectedFile && paths.includes(selectedFile)) {

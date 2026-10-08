@@ -136,12 +136,8 @@ export function HistoryPane({
   async function refresh() {
     if (!repo) return;
     setLoading(true);
-    // const minDelay = new Promise((resolve) => setTimeout(resolve, 400));
     try {
-      const [l] = await Promise.all([
-        ipc.repos.commitLog(repo.path, 300, null, allRefs),
-        // minDelay,
-      ]);
+      const l = await ipc.repos.commitLog(repo.path, 300, null, allRefs);
       setLog(l.commits);
       notify.success(t("toast.refreshed", "Refreshed"));
     } catch (e) {
