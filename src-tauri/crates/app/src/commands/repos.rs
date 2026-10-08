@@ -224,7 +224,7 @@ pub async fn is_git_cli_available() -> CommandResult<bool> {
 
 #[tauri::command]
 pub async fn scan_status(repo_path: String) -> CommandResult<gc::WorkingTreeStatus> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         if !gc::RepoHandle::is_repo(&repo_path) {
             Ok(gc::status::scan_uninitialized_directory(&repo_path)?)
         } else {
@@ -242,7 +242,7 @@ pub async fn commit_log(
     branch: Option<String>,
     all_refs: Option<bool>,
 ) -> CommandResult<gc::CommitLog> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let handle = gc::RepoHandle::open(&repo_path)?;
         Ok(gc::log::log(
             &handle,
@@ -259,7 +259,7 @@ pub async fn commit_log(
 
 #[tauri::command]
 pub async fn diff(repo_path: String, target: Option<String>) -> CommandResult<Vec<gc::FileDiff>> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         if !gc::RepoHandle::is_repo(&repo_path) {
             Ok(gc::diff::diff_uninitialized_directory(&repo_path)?)
         } else {
@@ -281,7 +281,7 @@ pub async fn read_file_content(
     path: String,
     revision: Option<String>,
 ) -> CommandResult<gc::FileContent> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         if !gc::RepoHandle::is_repo(&repo_path) {
             Ok(gc::diff::read_file_content_direct(
                 &repo_path,
@@ -298,7 +298,7 @@ pub async fn read_file_content(
 
 #[tauri::command]
 pub async fn stage(input: StageInput) -> CommandResult<()> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let handle = gc::RepoHandle::open(&input.repo_path)?;
         gc::ops::stage(&handle, &input.paths)?;
         Ok(())
@@ -308,7 +308,7 @@ pub async fn stage(input: StageInput) -> CommandResult<()> {
 
 #[tauri::command]
 pub async fn unstage(input: StageInput) -> CommandResult<()> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let handle = gc::RepoHandle::open(&input.repo_path)?;
         gc::ops::unstage(&handle, &input.paths)?;
         Ok(())
@@ -326,7 +326,7 @@ pub struct DiscardInput {
 
 #[tauri::command]
 pub async fn discard_changes(input: DiscardInput) -> CommandResult<()> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let handle = gc::RepoHandle::open(&input.repo_path)?;
         gc::ops::discard_changes(&handle, &input.paths, input.is_staged)?;
         Ok(())
@@ -486,7 +486,7 @@ pub async fn open_in_editor(input: OpenEditorInput) -> CommandResult<()> {
 
 #[tauri::command]
 pub async fn commit(input: CommitInput) -> CommandResult<String> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let handle = gc::RepoHandle::open(&input.repo_path)?;
         Ok(gc::ops::commit(
             &handle,
@@ -505,7 +505,7 @@ pub async fn commit(input: CommitInput) -> CommandResult<String> {
 #[tauri::command]
 pub async fn clone(state: State<'_, AppState>, input: CloneInput) -> CommandResult<()> {
     let creds = resolve_credentials(&state, input.account_id.as_deref());
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         gc::ops::clone(&input.url, &PathBuf::from(&input.dest), &creds)?;
         Ok(())
     })
@@ -1255,7 +1255,7 @@ pub struct SaveFileInput {
 
 #[tauri::command]
 pub async fn save_file_content(input: SaveFileInput) -> CommandResult<()> {
-    blocking(move || {
+    blocking(move || -> CommandResult<_> {
         let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
         if let Some(parent) = full_path.parent() {
             std::fs::create_dir_all(parent)?;

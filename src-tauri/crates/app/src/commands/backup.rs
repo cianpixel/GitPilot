@@ -177,7 +177,7 @@ pub async fn save_backup_to_file(
     include_secrets: Option<bool>,
 ) -> CommandResult<BackupSummary> {
     let res = export_backup_data(state, preferences, password, include_secrets).await?;
-    crate::commands::blocking(move || {
+    crate::commands::blocking(move || -> CommandResult<_> {
         std::fs::write(&file_path, &res.content)?;
         Ok(res.summary)
     })
@@ -189,7 +189,7 @@ pub async fn read_backup_file(
     file_path: String,
     password: Option<String>,
 ) -> CommandResult<BackupFileContent> {
-    crate::commands::blocking(move || {
+    crate::commands::blocking(move || -> CommandResult<_> {
         let content = std::fs::read_to_string(&file_path)?;
         let summary = validate_backup(&content, password.as_deref())?;
         Ok(BackupFileContent { content, summary })
