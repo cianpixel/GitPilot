@@ -79,7 +79,7 @@ fn fetch_sftp_passphrase(keyring: &KeyringStore, server_id: &str) -> Option<Stri
 }
 
 fn fetch_account_token(keyring: &KeyringStore, provider: &str, id: &str) -> Option<String> {
-    let s1 = format!("gitpilot:{provider}:{id}");
+    let s1 = gitpilot_accounts::Account::keyring_key_for(provider, id);
     let s2 = format!("gitpilot:account_token:{provider}:{id}");
     fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
@@ -277,7 +277,7 @@ pub async fn import_backup_data(
         for acc in &backup.accounts {
             restore_secret_if_present(
                 &keyring,
-                &format!("gitpilot:{}:{}", acc.provider, acc.id),
+                &gitpilot_accounts::Account::keyring_key_for(&acc.provider, &acc.id),
                 acc.token.as_deref(),
                 &mut report.secrets_restored,
             );

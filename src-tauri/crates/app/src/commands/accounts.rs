@@ -128,21 +128,20 @@ pub async fn update_account(
         },
     )?;
 
-    // 2. If a new token was provided, update the keyring.
+    // 2. Fetch the updated account metadata.
+    let acc = db::accounts::get(&state.db, id)?.ok_or(crate::commands::CommandError::NotFound)?;
+
+    // 3. If a new token was provided, update the keyring.
     if let Some(token) = input.token {
-        if let Some(acc) = db::accounts::get(&state.db, id)? {
-            let store = KeyringStore::new();
-            store
-                .set(
-                    &acc.keyring_key,
-                    secrecy::SecretString::new(token.into_boxed_str()),
-                )
-                .map_err(|e| crate::commands::CommandError::Auth(e.to_string()))?;
-        }
+        let store = KeyringStore::new();
+        store
+            .set(
+                &acc.keyring_key,
+                secrecy::SecretString::new(token.into_boxed_str()),
+            )
+            .map_err(|e| crate::commands::CommandError::Auth(e.to_string()))?;
     }
 
-    // 3. Return the updated account.
-    let acc = db::accounts::get(&state.db, id)?.ok_or(crate::commands::CommandError::NotFound)?;
     Ok(AccountView::from(acc).current())
 }
 

@@ -571,7 +571,7 @@ pub fn import_backup(
 
             for a in backup.accounts {
                 let is_def = if a.is_default { 1 } else { 0 };
-                let keyring_key = format!("gitpilot:{}:{}", a.provider, a.id);
+                let keyring_key = gitpilot_accounts::Account::keyring_key_for(&a.provider, &a.id);
                 insert_acc_stmt.execute(params![
                     a.id,
                     a.provider,

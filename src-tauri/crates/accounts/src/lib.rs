@@ -74,11 +74,15 @@ impl Account {
             email: email.into(),
             display_name: display_name.into(),
             avatar_url,
-            keyring_key: format!("gitpilot:{}:{}", provider.as_str(), id),
+            keyring_key: Self::keyring_key_for(provider.as_str(), &id.to_string()),
             created_at: now,
             last_used_at: now,
             is_default: false,
         }
+    }
+
+    pub fn keyring_key_for(provider: &str, id: &str) -> String {
+        format!("gitpilot:{provider}:{id}")
     }
 
     pub fn email_local_part(&self) -> &str {
