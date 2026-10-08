@@ -33,6 +33,18 @@ fn get_provider(provider: AccountProvider) -> Box<dyn GitProvider> {
     }
 }
 
+fn build_provider_creds(provider: AccountProvider, token: &str) -> gc::Credentials {
+    gc::Credentials {
+        ssh_agent: false,
+        ssh_username: None,
+        https_username: Some(match provider {
+            AccountProvider::Github => "x-access-token".to_string(),
+            AccountProvider::Gitlab => "oauth2".to_string(),
+        }),
+        https_password: Some(token.to_string()),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ListRemoteReposInput {
     pub account_id: String,
@@ -119,26 +131,14 @@ pub async fn share_repo(
         let branch_name = branch
             .name
             .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;
-        let creds = gc::Credentials {
-            ssh_agent: false,
-            ssh_username: None,
-            https_username: Some(match acct.provider {
-                AccountProvider::Github => "x-access-token".to_string(),
-                AccountProvider::Gitlab => "oauth2".to_string(),
-            }),
-            https_password: Some(token.clone()),
-        };
+        let creds = build_provider_creds(acct.provider, &token);
         let opts = gc::PushOpts {
-            remote: remote_name.clone(),
-            branch: branch_name.clone(),
+            remote: remote_name,
+            branch: branch_name,
             force: false,
             set_upstream: true,
         };
-        return Ok(
-            tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
-                .await
-                .map_err(|e| CommandError::Internal(e.to_string()))??,
-        );
+        return crate::commands::blocking(move || gc::ops::push(&handle, opts, &creds)).await;
     }
 
     // Remote doesn't exist - create new repo on provider
@@ -174,15 +174,7 @@ pub async fn share_repo(
     let branch_name = branch
         .name
         .ok_or_else(|| CommandError::Invalid("no current branch".into()))?;
-    let creds = gc::Credentials {
-        ssh_agent: false,
-        ssh_username: None,
-        https_username: Some(match acct.provider {
-            AccountProvider::Github => "x-access-token".to_string(),
-            AccountProvider::Gitlab => "oauth2".to_string(),
-        }),
-        https_password: Some(token.clone()),
-    };
+    let creds = build_provider_creds(acct.provider, &token);
     let opts = gc::PushOpts {
         remote: remote_name,
         branch: branch_name,
@@ -190,9 +182,7 @@ pub async fn share_repo(
         set_upstream: true,
     };
     let result: gc::PushResult =
-        tokio::task::spawn_blocking(move || gc::ops::push(&handle, opts, &creds))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??;
+        crate::commands::blocking(move || gc::ops::push(&handle, opts, &creds)).await?;
 
     // Validate push result
     if result.updated_refs.iter().any(|r| r.rejection.is_some()) {
