@@ -378,7 +378,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
 
                   <div className="space-y-2">
                     <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("share.description", "Description")} ({t("optional", "optional")})
+                      {t("share.description", "Description")} ({t("common.optional", "optional")})
                     </label>
                     <textarea
                       value={newRepoDesc}

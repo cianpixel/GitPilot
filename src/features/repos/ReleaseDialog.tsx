@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -202,20 +202,23 @@ export function ReleaseDialog({
     void loadTags();
   }, [open, repoPath, loadTags]);
 
-  const parsed = parseSemver(latestTag);
+  const parsed = useMemo(() => parseSemver(latestTag), [latestTag]);
   const prefix = parsed?.prefix ?? "v";
   const patchVersion = parsed ? `${prefix}${parsed.major}.${parsed.minor}.${parsed.patch + 1}` : "v0.1.1";
   const minorVersion = parsed ? `${prefix}${parsed.major}.${parsed.minor + 1}.0` : "v0.2.0";
   const majorVersion = parsed ? `${prefix}${parsed.major + 1}.0.0` : "v1.0.0";
 
-  const effectiveTag =
-    bumpKind === "patch"
-      ? patchVersion
-      : bumpKind === "minor"
-        ? minorVersion
-        : bumpKind === "major"
-          ? majorVersion
-          : customTag.trim();
+  const effectiveTag = useMemo(
+    () =>
+      bumpKind === "patch"
+        ? patchVersion
+        : bumpKind === "minor"
+          ? minorVersion
+          : bumpKind === "major"
+            ? majorVersion
+            : customTag.trim(),
+    [bumpKind, patchVersion, minorVersion, majorVersion, customTag]
+  );
 
   async function handleGenerateNotes() {
     if (!repoPath || aiBusy) return;
@@ -500,8 +503,12 @@ export function ReleaseDialog({
     });
   };
 
-  const filteredTags = allTags.filter((t) =>
-    t.name.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredTags = useMemo(
+    () =>
+      allTags.filter((t) =>
+        t.name.toLowerCase().includes(searchQuery.toLowerCase())
+      ),
+    [allTags, searchQuery]
   );
 
   return (
@@ -587,14 +594,14 @@ export function ReleaseDialog({
                       {t("release.targetVersion", "Target Release Version")}
                     </label>
                     <span className="text-[11px] text-muted-foreground">
-                      Current latest tag: <strong className="font-mono text-foreground">{latestTag}</strong>
+                      {t("release.currentLatestTag", "Current latest tag:")} <strong className="font-mono text-foreground">{latestTag}</strong>
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { kind: "patch", label: "Patch", ver: patchVersion },
-                      { kind: "minor", label: "Minor", ver: minorVersion },
-                      { kind: "major", label: "Major", ver: majorVersion },
+                      { kind: "patch", label: t("release.patch", "Patch"), ver: patchVersion },
+                      { kind: "minor", label: t("release.minor", "Minor"), ver: minorVersion },
+                      { kind: "major", label: t("release.major", "Major"), ver: majorVersion },
                     ].map(({ kind, label, ver }) => (
                       <button
                         key={kind}
@@ -743,14 +750,14 @@ export function ReleaseDialog({
                           type="text"
                           value={newTagName}
                           onChange={(e) => setNewTagName(e.target.value)}
-                          placeholder="Tag Name (e.g. v1.0.1)"
+                          placeholder={t("release.tagNamePlaceholder", "Tag Name (e.g. v1.0.1)")}
                           className="rounded-md border border-input bg-background px-2.5 py-1.5 text-xs font-mono outline-none focus:ring-2 focus:ring-ring"
                         />
                         <input
                           type="text"
                           value={newTagMessage}
                           onChange={(e) => setNewTagMessage(e.target.value)}
-                          placeholder="Tag Message (optional)"
+                          placeholder={t("release.tagMessagePlaceholder", "Tag Message (optional)")}
                           className="rounded-md border border-input bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-ring"
                         />
                       </div>
@@ -770,7 +777,7 @@ export function ReleaseDialog({
                           disabled={busy || !newTagName.trim()}
                           className="rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-opacity disabled:opacity-50"
                         >
-                          {busy ? <Loader2 className="size-3 animate-spin" /> : "Save Tag"}
+                          {busy ? <Loader2 className="size-3 animate-spin" /> : t("release.saveTagBtn", "Save Tag")}
                         </button>
                       </div>
                     </motion.div>

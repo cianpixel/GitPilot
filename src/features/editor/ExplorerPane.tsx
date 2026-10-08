@@ -567,7 +567,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         'Are you sure you want to move "{{name}}" to Trash?',
         { name: node.name },
       ),
-      confirmText: t("common.delete", "Move to Trash"),
+      confirmText: t("editor.moveToTrash", "Move to Trash"),
       variant: "danger",
     });
     if (!ok || !repoPath) return;
@@ -1144,13 +1144,13 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     const count = selectedPaths.size;
     if (count === 0 || !repoPath) return;
     const confirmed = await confirmAction({
-      title: t("common.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
+      title: t("editor.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
       description: t(
-        "common.confirmDeleteMultiple",
+        "editor.confirmDeleteMultiple",
         "Are you sure you want to move {{count}} selected items to Trash?",
         { count },
       ),
-      confirmText: t("common.delete", "Move to Trash"),
+      confirmText: t("editor.moveToTrash", "Move to Trash"),
       variant: "danger",
     });
     if (!confirmed) return;
@@ -1161,7 +1161,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       for (const p of paths) {
         closeTab(p);
       }
-      notify.success(t("common.deletedCount", "Deleted {{count}} items", { count: paths.length }));
+      notify.success(t("editor.deletedCount", "Moved {{count}} items to Trash", { count: paths.length }));
       setSelectedPaths(new Set());
 
       // Drop the deleted paths from the active search results immediately
@@ -2126,13 +2126,13 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   setContextMenu(null);
                   const count = selectedPaths.size;
                   const confirmed = await confirmAction({
-                    title: t("common.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
+                    title: t("editor.deleteMultipleTitle", "Move {{count}} items to Trash", { count }),
                     description: t(
-                      "common.confirmDeleteMultiple",
+                      "editor.confirmDeleteMultiple",
                       "Are you sure you want to move {{count}} selected items to Trash?",
                       { count },
                     ),
-                    confirmText: t("common.delete", "Move to Trash"),
+                    confirmText: t("editor.moveToTrash", "Move to Trash"),
                     variant: "danger",
                   });
                   if (!confirmed || !repoPath) return;
