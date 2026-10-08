@@ -129,28 +129,59 @@ function scan(text: string, until: number): ScanState {
     }
     if (text[i] === "<" && /^<script[\s>]/i.test(text.substring(i))) {
       const tagEnd = text.indexOf(">", i);
-      if (tagEnd !== -1) i = tagEnd;
-      state.stack.push("js");
+      if (tagEnd !== -1) {
+        if (tagEnd < until) {
+          i = tagEnd;
+          state.stack.push("js");
+          continue;
+        } else {
+          // `until` is inside the opening <script...> tag itself.
+          // The tag markup belongs to HTML context.
+          break;
+        }
+      }
       continue;
     }
     if (text[i] === "<" && /^<\/script\s*>/i.test(text.substring(i))) {
       const closeEnd = text.indexOf(">", i);
-      if (closeEnd !== -1) i = closeEnd;
-      if (top(state) === "js") state.stack.pop();
-      if (state.stack.length === 0) state.stack.push("html");
+      if (closeEnd !== -1) {
+        if (top(state) === "js") state.stack.pop();
+        if (state.stack.length === 0) state.stack.push("html");
+        if (closeEnd < until) {
+          i = closeEnd;
+          continue;
+        } else {
+          // `until` is inside the closing </script> tag itself.
+          break;
+        }
+      }
       continue;
     }
     if (text[i] === "<" && /^<style[\s>]/i.test(text.substring(i))) {
       const tagEnd = text.indexOf(">", i);
-      if (tagEnd !== -1) i = tagEnd;
-      state.stack.push("css");
+      if (tagEnd !== -1) {
+        if (tagEnd < until) {
+          i = tagEnd;
+          state.stack.push("css");
+          continue;
+        } else {
+          break;
+        }
+      }
       continue;
     }
     if (text[i] === "<" && /^<\/style\s*>/i.test(text.substring(i))) {
       const closeEnd = text.indexOf(">", i);
-      if (closeEnd !== -1) i = closeEnd;
-      if (top(state) === "css") state.stack.pop();
-      if (state.stack.length === 0) state.stack.push("html");
+      if (closeEnd !== -1) {
+        if (top(state) === "css") state.stack.pop();
+        if (state.stack.length === 0) state.stack.push("html");
+        if (closeEnd < until) {
+          i = closeEnd;
+          continue;
+        } else {
+          break;
+        }
+      }
       continue;
     }
   }
@@ -174,18 +205,12 @@ function offsetFor(text: string, lineNumber: number, column: number): number {
 }
 
 /**
- * Probes document offsets in priority order. The first probe that resolves
- * to a non-html context wins.
+ * Probes document offsets in priority order.
  *
- *   - column - 1: handles the case where the cursor sits on a closing
- *     delimiter like `?>` — we want the surrounding context.
- *   - column: the literal cursor position.
- *   - column + 1: looks *past* an opening delimiter like `<?` so a line
- *     starting with `<?php` is correctly classified as PHP even when
- *     the cursor is at column 1 (only `<` is visible at offset 0 of
- *     that line — push/pop needs to see `?` too).
- *   - first non-whitespace column: last-resort probe for lines whose
- *     first non-blank character is a delimiter.
+ * Special handling for script and style markup:
+ * Any line containing script or style tags outside a PHP code block
+ * is HTML markup, so comment operations on that line must produce
+ * HTML comments (&lt;!-- ... --&gt;), never JS // or CSS block comments.
  */
 function probeContext(
   text: string,
@@ -193,6 +218,34 @@ function probeContext(
   column: number,
   lineText: string
 ): EmbeddedContextType {
+  const lineStartOffset = offsetFor(text, lineNumber, 1);
+  const startCtx = top(scan(text, lineStartOffset));
+
+  // If the line did not start inside a PHP block:
+  if (startCtx !== "php") {
+    const isInlinePhp = isInlinePhpOpenWithCode(lineText) || /^\s*<\?(?:php|=)/i.test(lineText);
+    if (!isInlinePhp) {
+      const trimmedLine = lineText.trim();
+      if (startCtx === "html") {
+        // Any <script...> or <style...> tag (open, close, or single-line external tag)
+        // encountered in HTML belongs to HTML context.
+        if (/<\/?(?:script|style)[\s>]/i.test(trimmedLine)) {
+          return "html";
+        }
+      } else if (startCtx === "js") {
+        // Closing </script> tag inside JS block is HTML markup.
+        if (/^\s*<\/script[\s>]/i.test(trimmedLine)) {
+          return "html";
+        }
+      } else if (startCtx === "css") {
+        // Closing </style> tag inside CSS block is HTML markup.
+        if (/^\s*<\/style[\s>]/i.test(trimmedLine)) {
+          return "html";
+        }
+      }
+    }
+  }
+
   const firstNonWs = lineText.search(/\S/);
   const firstNonWsCol = firstNonWs !== -1 ? firstNonWs + 1 : 0;
 
