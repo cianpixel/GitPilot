@@ -180,7 +180,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   } = useEditorStore();
 
   const activeTab = useMemo(
-    () => openTabs.find((t) => t.path === activeTabPath) ?? null,
+    () => openTabs.find((t) => pathsEqual(t.path, activeTabPath)) ?? null,
     [openTabs, activeTabPath],
   );
 
@@ -248,6 +248,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     setSaving(true);
     try {
       const isRemote =
+        !!activeTab.isRemote ||
+        isSftp ||
         curPath.startsWith("/") ||
         curPath.startsWith("\\") ||
         (!repoPath && curPath);
@@ -278,13 +280,13 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     } finally {
       setSaving(false);
     }
-  }, [repoPath, saving, markSaved, onFileSaved, t]);
+  }, [repoPath, isSftp, saving, markSaved, onFileSaved, t]);
 
   const handleUploadActiveFile = useCallback(async () => {
     if (!activeTab) return;
     const curPath = activeTab.path;
     const isRemote =
-      isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
+      !!activeTab.isRemote || isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
 
     if (isRemote) {
       if (activeTab.isDirty) {
@@ -474,9 +476,11 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     const curRepo = repoPath;
     const curPath = activeTabPath;
 
+    const currentTab = openTabsRef.current.find((t) => pathsEqual(t.path, curPath));
+
     const isRemote =
-      curPath.startsWith("/") ||
-      curPath.startsWith("\\") ||
+      !!currentTab?.isRemote ||
+      isSftp ||
       curPath.startsWith("diff:") ||
       !curRepo;
 
@@ -485,15 +489,13 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       return;
     }
 
-    const currentTab = openTabsRef.current.find((t) => t.path === curPath);
-
     void (async () => {
       try {
         const res = await ipc.repos.readFileContent(curRepo, curPath);
         const state = useEditorStore.getState();
-        const isSameRepo = pathsEqual(state.currentRepoPath, curRepo);
+        const isSameRepo = !state.currentRepoPath || pathsEqual(state.currentRepoPath, curRepo);
 
-        if (isSameRepo && state.activeTabPath === curPath) {
+        if (isSameRepo && pathsEqual(state.activeTabPath, curPath)) {
           const cleanRepo = cleanPath(curRepo);
           const cleanRel = cleanRelPath(curPath);
           const modelKey = `${cleanRepo}:::${cleanRel}`;
@@ -597,6 +599,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     })();
   }, [
     activeTabPath,
+    isSftp,
     repoPath,
     refreshKey,
     setTabContent,
@@ -678,13 +681,14 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         return;
       }
 
-      const tab = openTabsRef.current.find((t) => t.path === targetPath);
+      const tab = openTabsRef.current.find((t) => pathsEqual(t.path, targetPath));
       if (!tab || tab.isImage || tab.isDiff) {
         editor.setModel(null);
         return;
       }
 
-      const isRemote = tab.path.startsWith("/") || tab.path.startsWith("\\");
+      const isRemote =
+        !!tab.isRemote || (isSftp && (tab.path.startsWith("/") || tab.path.startsWith("\\")));
       const cleanRepo = cleanPath(repoPath);
       const cleanPathRel = cleanRelPath(tab.path);
       const modelKey = isRemote ? `remote:::${tab.path}` : `${cleanRepo}:::${cleanPathRel}`;
@@ -694,8 +698,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       if (!model || model.isDisposed()) {
         const cleanRepoRel = cleanRelPath(cleanRepo);
         const fileUriString = isRemote
-          ? `remote:///${cleanPath}`
-          : `file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPath}`;
+          ? `remote:///${cleanPathRel}`
+          : `file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPathRel}`;
         const uri = monaco.Uri.parse(fileUriString);
         const existingUriModel = monaco.editor.getModel(uri);
         if (existingUriModel && !existingUriModel.isDisposed()) {
@@ -712,6 +716,13 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           model = monaco.editor.createModel(tab.draftContent ?? "", lang, uri);
         }
         modelsRef.current.set(modelKey, model);
+      } else {
+        const draftVal = tab.draftContent ?? "";
+        if (model.getValue() !== draftVal && !tab.isDirty) {
+          isSettingModelRef.current = true;
+          model.setValue(draftVal);
+          isSettingModelRef.current = false;
+        }
       }
 
       if (editor.getModel() !== model) {
@@ -738,7 +749,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         editor.focus();
       }
     },
-    [repoPath],
+    [repoPath, isSftp],
   );
 
   // Instantiate or attach Monaco Editor (Stable container mount)
@@ -878,10 +889,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     monaco.editor.setTheme(isDark ? "gitpilot-dark" : "vs");
   }, [wordWrap, minimap, isDark]);
 
-  // Sync Active Tab model into Monaco Editor on activeTabPath change
+  // Sync Active Tab model into Monaco Editor on activeTabPath or content change
   useEffect(() => {
     syncActiveModel(activeTabPath);
-  }, [activeTabPath, syncActiveModel]);
+  }, [activeTabPath, activeTab?.draftContent, syncActiveModel]);
 
   // Clean up closed tab models and view states for the current repo or remote
   useEffect(() => {
@@ -920,7 +931,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         {/* Open Tabs */}
         <div className="flex h-full items-center gap-0.5 overflow-x-auto scrollbar-none">
           {openTabs.map((tab) => {
-            const isActive = tab.path === activeTabPath;
+            const isActive = pathsEqual(tab.path, activeTabPath);
             return (
               <div
                 key={tab.path}
@@ -1211,7 +1222,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           }}
           className="fixed z-50 min-w-[160px] rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
-          {tabContextMenu.path === activeTabPath && editorRef.current && (
+          {pathsEqual(tabContextMenu.path, activeTabPath) && editorRef.current && (
             <button
               onClick={closeTabMenuAnd(() => {
                 if (editorRef.current) {

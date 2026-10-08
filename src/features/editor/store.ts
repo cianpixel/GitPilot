@@ -521,10 +521,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           state.remoteOpenTabs.some((t) => pathsEqual(t.path, path));
 
     if (isRemoteTarget) {
-      set({ activeRemoteTabPath: path });
+      set({ activeRemoteTabPath: path, viewMode: "sftp" });
     } else {
+      const nextViewMode = state.viewMode === "changes" ? "explorer" : state.viewMode;
       set({
         activeTabPath: path,
+        viewMode: nextViewMode,
         tabsByRepo: syncRepoTabs(state, state.openTabs, path),
       });
     }
