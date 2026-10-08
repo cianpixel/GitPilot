@@ -710,6 +710,13 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastHoverNodePathRef = useRef<string | null>(null);
 
+  const clearHoverTimer = () => {
+    if (hoverExpandTimerRef.current) {
+      clearTimeout(hoverExpandTimerRef.current);
+      hoverExpandTimerRef.current = null;
+    }
+  };
+
   // Register native file drop handler for Tauri drag-drop events
   useEffect(() => {
     const handler = async (targetRepo: string, targetFolder: string, droppedPaths: string[]) => {
@@ -762,10 +769,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   };
 
   const handleDragEnd = () => {
-    if (hoverExpandTimerRef.current) {
-      clearTimeout(hoverExpandTimerRef.current);
-      hoverExpandTimerRef.current = null;
-    }
+    clearHoverTimer();
     lastHoverNodePathRef.current = null;
     useDropRoutingStore.getState().setActiveDrag(null);
     useDropRoutingStore.getState().setActiveTarget(null);
@@ -798,10 +802,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         }, 650);
       }
     } else {
-      if (hoverExpandTimerRef.current) {
-        clearTimeout(hoverExpandTimerRef.current);
-        hoverExpandTimerRef.current = null;
-      }
+      clearHoverTimer();
       lastHoverNodePathRef.current = null;
     }
   };
@@ -825,10 +826,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   const handleDragLeaveContainer = (e: React.DragEvent) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-      if (hoverExpandTimerRef.current) {
-        clearTimeout(hoverExpandTimerRef.current);
-        hoverExpandTimerRef.current = null;
-      }
+      clearHoverTimer();
       lastHoverNodePathRef.current = null;
       setDropTargetFolder(null);
     }

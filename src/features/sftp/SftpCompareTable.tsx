@@ -139,6 +139,26 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   } | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const closeMenuAnd = (action: () => void | Promise<void>) => () => {
+    setContextMenu(null);
+    void action();
+  };
+
+  const handleAddToGitignore = async (path: string) => {
+    if (!localBase) return;
+    try {
+      await ipc.repos.ignorePath(localBase, path);
+      notify.success(t("actions.ignoreSuccess", "Added {{pattern}} to .gitignore", { pattern: path }));
+    } catch (e) {
+      notify.error(e);
+    }
+  };
+
+  const handleCopyRelativePath = (path: string) => {
+    void navigator.clipboard.writeText(path);
+    notify.info(t("editor.copiedPath", "Path copied to clipboard"));
+  };
+
   // Close context menu on outside click
   useEffect(() => {
     const handleOutside = () => setContextMenu(null);
@@ -804,10 +824,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
 
           {contextMenu.item.status === "modified" && (
             <button
-              onClick={() => {
-                onOpenDiff(contextMenu.item.relative_path);
-                setContextMenu(null);
-              }}
+              onClick={closeMenuAnd(() => onOpenDiff(contextMenu.item.relative_path))}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
             >
               <Eye className="size-3.5 text-primary" />
@@ -818,11 +835,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           {(contextMenu.item.status === "modified" || contextMenu.item.status === "local_only") && (
             <button
               disabled={isTransferring}
-              onClick={() => {
-                const path = contextMenu.item.relative_path;
-                setContextMenu(null);
-                void uploadSingle(localBase, path);
-              }}
+              onClick={closeMenuAnd(() => uploadSingle(localBase, contextMenu.item.relative_path))}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer disabled:opacity-40"
             >
               <ArrowUpRight className="size-3.5" />
@@ -833,11 +846,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           {(contextMenu.item.status === "modified" || contextMenu.item.status === "remote_only") && (
             <button
               disabled={isTransferring}
-              onClick={() => {
-                const path = contextMenu.item.relative_path;
-                setContextMenu(null);
-                void downloadSingle(localBase, path);
-              }}
+              onClick={closeMenuAnd(() => downloadSingle(localBase, contextMenu.item.relative_path))}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-amber-500 cursor-pointer disabled:opacity-40"
             >
               <ArrowDownLeft className="size-3.5" />
@@ -849,11 +858,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
 
           {/* Add to SFTP Ignore */}
           <button
-            onClick={async () => {
-              const path = contextMenu.item.relative_path;
-              setContextMenu(null);
-              await addIgnorePattern(path);
-            }}
+            onClick={closeMenuAnd(() => addIgnorePattern(contextMenu.item.relative_path))}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
           >
             <FolderMinus className="size-3.5 text-muted-foreground" />
@@ -862,17 +867,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
 
           {/* Add to .gitignore */}
           <button
-            onClick={async () => {
-              const path = contextMenu.item.relative_path;
-              setContextMenu(null);
-              if (!localBase) return;
-              try {
-                await ipc.repos.ignorePath(localBase, path);
-                notify.success(t("actions.ignoreSuccess", "Added {{pattern}} to .gitignore", { pattern: path }));
-              } catch (e) {
-                notify.error(e);
-              }
-            }}
+            onClick={closeMenuAnd(() => handleAddToGitignore(contextMenu.item.relative_path))}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
           >
             <FileX className="size-3.5 text-muted-foreground" />
@@ -881,11 +876,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
 
           {/* Copy Relative Path */}
           <button
-            onClick={() => {
-              void navigator.clipboard.writeText(contextMenu.item.relative_path);
-              notify.info(t("editor.copiedPath", "Path copied to clipboard"));
-              setContextMenu(null);
-            }}
+            onClick={closeMenuAnd(() => handleCopyRelativePath(contextMenu.item.relative_path))}
             className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
           >
             <Copy className="size-3.5 text-muted-foreground" />

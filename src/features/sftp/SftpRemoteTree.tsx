@@ -140,6 +140,11 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   const effectiveDropFolder = dropTargetRemoteFolder ?? routedDropFolder;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
+  const closeMenuAnd = (action: () => void | Promise<void>) => () => {
+    setContextMenu(null);
+    void action();
+  };
+
   const isItemCut = useFileClipboardStore((s) => s.isItemCut);
 
   // Inline creation state (file or folder)
@@ -595,6 +600,38 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     [activeProfileId, selectedRemotePaths, t],
   );
 
+  // Helper to upload a list of local absolute file paths to a remote folder
+  const uploadLocalFilesToRemote = useCallback(
+    async (localFilePaths: string[], targetRemoteDir: string) => {
+      if (!activeProfileId || localFilePaths.length === 0) return;
+      const cleanTarget = cleanPath(targetRemoteDir);
+      try {
+        notify.info(t("sftp.uploading", "Uploading to SFTP..."));
+        for (const localPath of localFilePaths) {
+          const fileName = getFileName(localPath) || "file";
+          const destPath = joinPath(cleanTarget || "/", fileName);
+          await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
+        }
+        notify.success(
+          t("editor.uploadedItems", "Uploaded {{count}} item(s)", {
+            count: localFilePaths.length,
+          }),
+        );
+        if (targetRemoteDir) {
+          setRemoteExpanded(activeProfileId, targetRemoteDir, true);
+        }
+        await loadRemoteDirectory(targetRemoteDir);
+      } catch (err) {
+        notify.error(err);
+      } finally {
+        setTimeout(() => {
+          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+        }, 500);
+      }
+    },
+    [activeProfileId, loadRemoteDirectory, setRemoteExpanded, t],
+  );
+
   // Paste handler
   const handlePaste = useCallback(
     async (targetRemoteDirParam?: string) => {
@@ -655,85 +692,38 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
       // 2. In-app Local items copied from ExplorerPane
       if (clip && clip.sourceType === "local" && clip.repoPath) {
-        try {
-          notify.info(t("sftp.uploading", "Uploading to SFTP..."));
-          for (const relPath of clip.paths) {
-            const fileName = getFileName(relPath) || "file";
-            const localFullPath = joinPath(clip.repoPath, relPath);
-            const destPath = joinPath(cleanTarget || "/", fileName);
-            await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
-          }
-          notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: clip.paths.length }));
-          await loadRemoteDirectory(targetRemoteDir);
-          return;
-        } catch (err) {
-          notify.error(err);
-          return;
-        } finally {
-          setTimeout(() => {
-            useSftpStore.setState({ isTransferring: false, activeTransfer: null });
-          }, 500);
-        }
+        const fullPaths = clip.paths.map((p) => joinPath(clip.repoPath!, p));
+        await uploadLocalFilesToRemote(fullPaths, targetRemoteDir);
+        return;
       }
 
       // 3. OS system clipboard files (copied from Windows Explorer / Desktop)
       try {
         const osFiles = await ipc.clipboard.getFiles();
         if (osFiles && osFiles.length > 0) {
-          try {
-            notify.info(t("sftp.uploading", "Uploading to SFTP..."));
-            for (const localPath of osFiles) {
-              const fileName = getFileName(localPath) || "file";
-              const destPath = joinPath(cleanTarget || "/", fileName);
-              await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
-            }
-            notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: osFiles.length }));
-            await loadRemoteDirectory(targetRemoteDir);
-            return;
-          } finally {
-            setTimeout(() => {
-              useSftpStore.setState({ isTransferring: false, activeTransfer: null });
-            }, 500);
-          }
+          await uploadLocalFilesToRemote(osFiles, targetRemoteDir);
+          return;
         }
       } catch (err) {
         console.warn("Failed to paste OS clipboard files into SFTP:", err);
       }
     },
-    [activeProfileId, rootRemotePath, selectedRemotePaths, dirMap, loadRemoteDirectory, t],
+    [activeProfileId, rootRemotePath, selectedRemotePaths, dirMap, loadRemoteDirectory, t, uploadLocalFilesToRemote],
   );
 
   // Register native file drop handler for Tauri drag-drop events
   useEffect(() => {
     const handler = async (profileId: string, remotePath: string, droppedPaths: string[]) => {
       if (profileId !== activeProfileId || droppedPaths.length === 0) return;
-      try {
-        notify.info(t("sftp.uploading", "Uploading to SFTP..."));
-        const cleanTarget = cleanPath(remotePath);
-        for (const localPath of droppedPaths) {
-          const fileName = getFileName(localPath) || "file";
-          const destPath = joinPath(cleanTarget || "/", fileName);
-          await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
-        }
-        notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: droppedPaths.length }));
-        if (remotePath) {
-          setRemoteExpanded(activeProfileId, remotePath, true);
-        }
-        await loadRemoteDirectory(remotePath);
-      } catch (err) {
-        notify.error(err);
-      } finally {
-        setTimeout(() => {
-          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
-        }, 500);
-      }
+      await uploadLocalFilesToRemote(droppedPaths, remotePath);
     };
 
     useDropRoutingStore.getState().setSftpDropHandler(handler);
     return () => {
       useDropRoutingStore.getState().setSftpDropHandler(null);
     };
-  }, [activeProfileId, loadRemoteDirectory, setRemoteExpanded, t]);
+  }, [activeProfileId, uploadLocalFilesToRemote]);
+
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, item: SftpRemoteItem) => {
@@ -766,11 +756,15 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastHoverPathRef = useRef<string | null>(null);
 
-  const handleDragEnd = () => {
+  const clearHoverTimer = () => {
     if (hoverExpandTimerRef.current) {
       clearTimeout(hoverExpandTimerRef.current);
       hoverExpandTimerRef.current = null;
     }
+  };
+
+  const handleDragEnd = () => {
+    clearHoverTimer();
     lastHoverPathRef.current = null;
     useDropRoutingStore.getState().setActiveDrag(null);
     useDropRoutingStore.getState().setActiveTarget(null);
@@ -805,10 +799,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         }, 650);
       }
     } else {
-      if (hoverExpandTimerRef.current) {
-        clearTimeout(hoverExpandTimerRef.current);
-        hoverExpandTimerRef.current = null;
-      }
+      clearHoverTimer();
       lastHoverPathRef.current = null;
     }
   };
@@ -834,10 +825,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
   const handleDragLeaveContainer = (e: React.DragEvent) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-      if (hoverExpandTimerRef.current) {
-        clearTimeout(hoverExpandTimerRef.current);
-        hoverExpandTimerRef.current = null;
-      }
+      clearHoverTimer();
       lastHoverPathRef.current = null;
       setDropTargetRemoteFolder(null);
     }
@@ -881,24 +869,10 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         notify.error(err);
       }
     } else if (activeDrag.sourceType === "local" && activeDrag.repoPath) {
-      try {
-        notify.info(t("sftp.uploading", "Uploading to SFTP..."));
-        for (const relPath of activeDrag.paths) {
-          const fileName = getFileName(relPath) || "file";
-          const localFullPath = joinPath(activeDrag.repoPath, relPath);
-          const destPath = joinPath(cleanTarget || "/", fileName);
-          await ipc.sftp.uploadFile(activeProfileId, localFullPath, destPath);
-        }
-        notify.success(t("editor.uploadedItems", "Uploaded {{count}} item(s)", { count: activeDrag.paths.length }));
-        await loadRemoteDirectory(targetRemoteDir);
-      } catch (err) {
-        notify.error(err);
-      } finally {
-        setTimeout(() => {
-          useSftpStore.setState({ isTransferring: false, activeTransfer: null });
-        }, 500);
-      }
+      const fullPaths = activeDrag.paths.map((p) => joinPath(activeDrag.repoPath!, p));
+      await uploadLocalFilesToRemote(fullPaths, targetRemoteDir);
     }
+
 
     useDropRoutingStore.getState().setActiveDrag(null);
   };
@@ -1824,24 +1798,22 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
             <>
               {/* Background context menu: New File, New Folder, Paste, Refresh */}
               <button
-                onClick={() => {
+                onClick={closeMenuAnd(() => {
                   setCreatingType("file");
                   setCreatingInDir(rootRemotePath);
                   setCreatingName("");
-                  setContextMenu(null);
-                }}
+                })}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <FilePlus className="size-3.5 text-blue-500" />
                 <span>{t("editor.newFile", "New File...")}</span>
               </button>
               <button
-                onClick={() => {
+                onClick={closeMenuAnd(() => {
                   setCreatingType("folder");
                   setCreatingInDir(rootRemotePath);
                   setCreatingName("");
-                  setContextMenu(null);
-                }}
+                })}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <FolderPlus className="size-3.5 text-amber-500" />
@@ -1849,10 +1821,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
               </button>
               <div className="my-1 border-t border-border/40" />
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handlePaste(rootRemotePath);
-                }}
+                onClick={closeMenuAnd(() => handlePaste(rootRemotePath))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2">
@@ -1863,10 +1832,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
               </button>
               <div className="my-1 border-t border-border/40" />
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleRefreshAll();
-                }}
+                onClick={closeMenuAnd(handleRefreshAll)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <RefreshCw className="size-3.5 text-muted-foreground" />
@@ -1884,10 +1850,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Download Selected */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleBatchDownload();
-                }}
+                onClick={closeMenuAnd(handleBatchDownload)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors text-amber-500 font-medium"
               >
                 <Download className="size-3.5 text-amber-500" />
@@ -1900,10 +1863,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Copy */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleCopy(false);
-                }}
+                onClick={closeMenuAnd(() => handleCopy(false))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2">
@@ -1915,10 +1875,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Cut */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleCopy(true);
-                }}
+                onClick={closeMenuAnd(() => handleCopy(true))}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2">
@@ -1930,10 +1887,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Paste */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handlePaste();
-                }}
+                onClick={closeMenuAnd(() => handlePaste())}
                 className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <div className="flex items-center gap-2">
@@ -1945,12 +1899,11 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Copy Multiple Paths */}
               <button
-                onClick={() => {
+                onClick={closeMenuAnd(() => {
                   const text = Array.from(selectedRemotePaths).join("\n");
                   navigator.clipboard.writeText(text);
                   notify.success(t("common.copied", "Copied: {{text}}", { text: `${selectedRemotePaths.size} paths` }));
-                  setContextMenu(null);
-                }}
+                })}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <Copy className="size-3.5 text-muted-foreground" />
@@ -1961,10 +1914,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Add to SFTP Ignore (batch) */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleBatchAddToSftpIgnore();
-                }}
+                onClick={closeMenuAnd(handleBatchAddToSftpIgnore)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
               >
                 <FolderMinus className="size-3.5 text-amber-500" />
@@ -1974,10 +1924,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
               {/* Add to .gitignore (batch) */}
               {localBase && (
                 <button
-                  onClick={() => {
-                    setContextMenu(null);
-                    void handleBatchAddToGitignore();
-                  }}
+                  onClick={closeMenuAnd(handleBatchAddToGitignore)}
                   className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                 >
                   <FileX className="size-3.5 text-muted-foreground" />
@@ -1989,10 +1936,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
               {/* Batch Delete */}
               <button
-                onClick={() => {
-                  setContextMenu(null);
-                  void handleBatchDelete();
-                }}
+                onClick={closeMenuAnd(handleBatchDelete)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-destructive hover:bg-accent cursor-pointer transition-colors"
               >
                 <Trash2 className="size-3.5" />
@@ -2008,7 +1952,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                   {item.is_dir ? (
                     <>
                       <button
-                        onClick={() => {
+                        onClick={closeMenuAnd(() => {
                           setCreatingType("file");
                           setCreatingInDir(item.path);
                           if (activeProfileId) {
@@ -2018,15 +1962,14 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                             void loadRemoteDirectory(item.path);
                           }
                           setCreatingName("");
-                          setContextMenu(null);
-                        }}
+                        })}
                         className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                       >
                         <FilePlus className="size-3.5 text-blue-500" />
                         <span>{t("editor.newFile", "New File...")}</span>
                       </button>
                       <button
-                        onClick={() => {
+                        onClick={closeMenuAnd(() => {
                           setCreatingType("folder");
                           setCreatingInDir(item.path);
                           if (activeProfileId) {
@@ -2036,8 +1979,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                             void loadRemoteDirectory(item.path);
                           }
                           setCreatingName("");
-                          setContextMenu(null);
-                        }}
+                        })}
                         className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                       >
                         <FolderPlus className="size-3.5 text-amber-500" />
@@ -2048,10 +1990,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                   ) : (
                     <>
                       <button
-                        onClick={() => {
-                          setContextMenu(null);
-                          void handleOpenFile(item);
-                        }}
+                        onClick={closeMenuAnd(() => handleOpenFile(item))}
                         className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                       >
                         <FileCode2 className="size-3.5 text-primary" />
@@ -2062,10 +2001,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Download to Local (for both file and folder) */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      void handleDownloadItem(item);
-                    }}
+                    onClick={closeMenuAnd(() => handleDownloadItem(item))}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <Download className="size-3.5 text-amber-500" />
@@ -2075,10 +2011,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Copy */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      void handleCopy(false, [item.path]);
-                    }}
+                    onClick={closeMenuAnd(() => handleCopy(false, [item.path]))}
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2">
@@ -2090,10 +2023,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Cut */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      void handleCopy(true, [item.path]);
-                    }}
+                    onClick={closeMenuAnd(() => handleCopy(true, [item.path]))}
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2">
@@ -2105,15 +2035,14 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Paste */}
                   <button
-                    onClick={() => {
+                    onClick={closeMenuAnd(() => {
                       const destDir = item.is_dir
                         ? item.path
                         : item.path.includes("/")
                           ? item.path.substring(0, item.path.lastIndexOf("/")) || rootRemotePath
                           : rootRemotePath;
-                      setContextMenu(null);
                       void handlePaste(destDir);
-                    }}
+                    })}
                     className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2">
@@ -2127,10 +2056,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Rename */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      startRenaming(item);
-                    }}
+                    onClick={closeMenuAnd(() => startRenaming(item))}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <Pencil className="size-3.5 text-muted-foreground" />
@@ -2139,10 +2065,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Copy Remote Path */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      handleCopyPath(item.path);
-                    }}
+                    onClick={closeMenuAnd(() => handleCopyPath(item.path))}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <Copy className="size-3.5 text-muted-foreground" />
@@ -2153,10 +2076,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Add to SFTP Ignore */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      void handleAddToSftpIgnore(item.path);
-                    }}
+                    onClick={closeMenuAnd(() => handleAddToSftpIgnore(item.path))}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                   >
                     <FolderMinus className="size-3.5 text-amber-500" />
@@ -2166,10 +2086,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                   {/* Add to .gitignore */}
                   {localBase && (
                     <button
-                      onClick={() => {
-                        setContextMenu(null);
-                        void handleAddToGitignore(item.path);
-                      }}
+                      onClick={closeMenuAnd(() => handleAddToGitignore(item.path))}
                       className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
                     >
                       <FileX className="size-3.5 text-muted-foreground" />
@@ -2179,10 +2096,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
 
                   {/* Delete */}
                   <button
-                    onClick={() => {
-                      setContextMenu(null);
-                      void handleDeleteItem(item);
-                    }}
+                    onClick={closeMenuAnd(() => handleDeleteItem(item))}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-destructive hover:bg-accent cursor-pointer transition-colors"
                   >
                     <Trash2 className="size-3.5" />

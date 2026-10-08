@@ -41,7 +41,6 @@ import { GitIdentityPicker } from "@/features/identities/GitIdentityPicker";
 import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDialog";
 import { cn, pathsEqual, joinPath, getFileName, getFileExt, getDirName } from "@/lib/utils";
 import { notify } from "@/lib/toast";
-import i18next, { t as tr } from "i18next";
 import { useSettingsStore } from "@/app/settings";
 
 
@@ -157,7 +156,7 @@ export function ChangesPane({
   onRefresh,
   onGitRepoStatusChange,
 }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const repo = useRepoStore((s) => s.repos.find((r) => r.id === s.activeRepoId));
   const [status, setStatus] = useState<ipc.WorkingTreeStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -169,13 +168,13 @@ export function ChangesPane({
     setInitting(true);
     try {
       await notify.promise(ipc.repos.init(repo.path), {
-        loading: tr("init.loading", "Initializing…"),
+        loading: t("init.loading", "Initializing…"),
         success: () => {
           setIsGitRepo(true);
           onGitRepoStatusChange?.(true);
-          return tr("init.success", "Git repository initialized");
+          return t("init.success", "Git repository initialized");
         },
-        error: tr("init.error", "Failed to initialize"),
+        error: t("init.error", "Failed to initialize"),
       });
       setIsGitRepo(true);
       onGitRepoStatusChange?.(true);
@@ -506,13 +505,13 @@ export function ChangesPane({
   async function stageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
     await handleStagePaths(paths);
-    notify.success(tr("toast.staged", "Staged {{count}} file", { count: paths.length }));
+    notify.success(t("toast.staged", "Staged {{count}} file", { count: paths.length }));
   }
 
   async function unstageMany(paths: string[]) {
     if (!repo || paths.length === 0) return;
     await handleUnstagePaths(paths);
-    notify.success(tr("toast.unstaged", "Unstaged {{count}} file", { count: paths.length }));
+    notify.success(t("toast.unstaged", "Unstaged {{count}} file", { count: paths.length }));
   }
 
   async function stageAll() {
@@ -774,7 +773,7 @@ export function ChangesPane({
     if (!repo || aiBusy) return;
     if (checkedCount === 0) {
       notify.warning(
-        tr("commit.aiNoDiff", "Select files to summarize first"),
+        t("commit.aiNoDiff", "Select files to summarize first"),
       );
       return;
     }
@@ -819,7 +818,7 @@ export function ChangesPane({
       // Defensive: status says N staged but the libgit2 diff came back
       // empty (rare race / unmerged paths / submodule-only changes).
       notify.error(
-        tr("commit.aiNoDiff", "No staged changes to summarize"),
+        t("commit.aiNoDiff", "No staged changes to summarize"),
       );
       return;
     }
@@ -873,7 +872,7 @@ export function ChangesPane({
         diff,
         branch: branchName,
         recent_commits: recent,
-        locale: i18next.language || "vi",
+        locale: i18n.language || "vi",
         correlation_id: corrId,
       })
       .catch(async (e) => {
@@ -908,13 +907,13 @@ export function ChangesPane({
     if (!repo) return;
     if (checkedCount === 0) {
       notify.warning(
-        tr("commit.noFiles", "Select files to commit first"),
+        t("commit.noFiles", "Select files to commit first"),
       );
       return;
     }
     if (!subject.trim()) {
       notify.warning(
-        tr("commit.noSubject", "Write a commit message first"),
+        t("commit.noSubject", "Write a commit message first"),
       );
       return;
     }
@@ -960,7 +959,7 @@ export function ChangesPane({
       const author = await resolveAuthor();
       if (!author) {
         notify.error(
-          tr(
+          t(
             "commit.noAuthorInline",
             "No git author configured. Set one with `git config user.name/email` or in Settings.",
           ),
@@ -993,7 +992,7 @@ export function ChangesPane({
 
       onCommitted?.(sha);
       notify.success(
-        tr("toast.committed", "Committed {{sha}}", { sha: sha.slice(0, 7) }) + ` (⚡ ${commitMs}ms)`
+        t("toast.committed", "Committed {{sha}}", { sha: sha.slice(0, 7) }) + ` (⚡ ${commitMs}ms)`
       );
       // Focus back to subject for rapid follow-up commits.
       subjectRef.current?.focus();
@@ -1044,7 +1043,7 @@ export function ChangesPane({
               {!isGitRepo && (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shrink-0">
                   <span className="size-1.5 rounded-full bg-amber-500" />
-                  {tr("init.notRepoBadge", "Not a Git Repo")}
+                  {t("init.notRepoBadge", "Not a Git Repo")}
                 </span>
               )}
             </div>
@@ -1106,14 +1105,14 @@ export function ChangesPane({
         <div className="flex items-center justify-between px-3.5 py-1.5 bg-amber-500/8 border-b border-amber-500/20 text-xs select-none">
           <div className="flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300 text-[11px]">
             <FolderPlus className="size-3.5 shrink-0 text-amber-500" />
-            <span className="truncate">{tr("init.hintShort", "Initialize Git to start tracking files")}</span>
+            <span className="truncate">{t("init.hintShort", "Initialize Git to start tracking files")}</span>
           </div>
           <button
             onClick={handleInitGit}
             disabled={initting}
             className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:underline px-1 transition-colors cursor-pointer"
           >
-            {initting ? tr("init.loading", "Initializing…") : tr("init.initNow", "Initialize now →")}
+            {initting ? t("init.loading", "Initializing…") : t("init.initNow", "Initialize now →")}
           </button>
         </div>
       )}
@@ -1256,7 +1255,7 @@ export function ChangesPane({
               ? t("actions.commitWithCount", "Commit ({{count}})", {
                   count: checkedCount,
                 })
-              : tr("init.commitBtn", "Initialize & Commit ({{count}})", {
+              : t("init.commitBtn", "Initialize & Commit ({{count}})", {
                   count: checkedCount,
                 })}
           </button>

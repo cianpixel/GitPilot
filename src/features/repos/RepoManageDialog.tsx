@@ -260,11 +260,13 @@ export function RepoManageDialog({
     if (!repoPath) return;
     const ok = await confirmAction({
       title: t("repoManage.removeRemoteTitle", "Remove Remote"),
-      description: t("repoManage.confirmRemoveRemote", {
-        defaultValue: `Remove remote "${name}"? This only removes it from this repo.`,
-        name,
-      }).replace("{{name}}", name),
+      description: t(
+        "repoManage.confirmRemoveRemote",
+        `Remove remote "${name}"? This only removes it from this repo.`,
+        { name },
+      ),
       confirmText: t("common.remove", "Remove"),
+
       variant: "danger",
     });
     if (!ok) return;
