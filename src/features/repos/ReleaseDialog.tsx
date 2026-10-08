@@ -425,7 +425,7 @@ export function ReleaseDialog({
   const handleDeleteLocalTag = (tagName: string) =>
     runTagAction(async () => {
       await ipc.tags.delete(repoPath, tagName);
-      notify.success(t("toast.refreshed", "Deleted local tag {{tag}}", { tag: tagName }));
+      notify.success(t("release.localTagDeleted", "Deleted local tag {{tag}}", { tag: tagName }));
     });
 
   const handleDeleteRemoteTag = (tagName: string) =>

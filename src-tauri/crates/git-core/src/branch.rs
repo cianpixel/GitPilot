@@ -41,26 +41,7 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
             None
         };
 
-        let upstream = name
-            .as_deref()
-            .and_then(|n| {
-                r.branch_upstream_name(&format!("refs/remotes/{n}_UPSTREAM", n = n))
-                    .ok()
-            })
-            .or_else(|| {
-                name.as_deref()
-                    .and_then(|n| r.branch_upstream_name(&format!("refs/remotes/{n}")).ok())
-            })
-            .map(|buf| String::from_utf8_lossy(&buf).into_owned())
-            .or_else(|| {
-                name.as_deref().and_then(|n| {
-                    let cfg = r.config().ok()?;
-                    let merge = cfg.get_string(&format!("branch.{n}.merge")).ok()?;
-                    let remote = cfg.get_string(&format!("branch.{n}.remote")).ok()?;
-                    let short = merge.strip_prefix("refs/heads/").unwrap_or(&merge);
-                    Some(format!("refs/remotes/{remote}/{short}"))
-                })
-            });
+        let upstream = name.as_deref().and_then(|n| resolve_upstream(r, n));
 
         let (ahead, behind) = match (head.target(), upstream.as_deref()) {
             (Some(local), Some(upstream_ref)) => {
