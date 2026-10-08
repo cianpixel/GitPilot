@@ -874,7 +874,7 @@ pub async fn push(
         set_upstream: false,
     };
     let repo_path = input.repo_path.clone();
-    Ok(tokio::task::spawn_blocking(move || {
+    blocking(move || {
         gc::ops::push_with_progress(
             &handle,
             opts,
@@ -896,7 +896,6 @@ pub async fn push(
         )
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
 #[tauri::command]

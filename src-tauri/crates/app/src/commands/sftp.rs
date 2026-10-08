@@ -1,6 +1,4 @@
-//! SFTP Tauri Commands
-
-use crate::commands::{CommandError, CommandResult};
+use crate::commands::{blocking, CommandError, CommandResult};
 use crate::state::AppState;
 use gitpilot_accounts::KeyringStore;
 use gitpilot_db::{SftpProfileRecord, SftpServerRecord};
@@ -127,29 +125,11 @@ pub async fn sftp_delete_server(state: State<'_, AppState>, id: String) -> Comma
 #[tauri::command]
 pub async fn sftp_test_server(mut server: SftpServerRecord) -> CommandResult<String> {
     hydrate_server_secrets(&mut server);
-    let dummy_profile = SftpProfileRecord {
-        id: server.id.clone(),
-        server_id: server.id.clone(),
-        repo_id: None,
-        name: server.name.clone(),
-        remote_path: "/".to_string(),
-        ignore_patterns: String::new(),
-        created_at: server.created_at,
-        updated_at: server.updated_at,
-        server_name: Some(server.name),
-        host: server.host,
-        port: server.port,
-        username: server.username,
-        auth_type: server.auth_type,
-        key_path: server.key_path,
-        password: server.password,
-        passphrase: server.passphrase,
-    };
-    tokio::task::spawn_blocking(move || {
+    let dummy_profile = server.to_dummy_profile();
+    blocking(move || {
         sftp::test_connection(&dummy_profile).map_err(|e| CommandError::Auth(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 // ----- SFTP Profiles Commands -----
@@ -196,11 +176,10 @@ pub async fn sftp_delete_profile(state: State<'_, AppState>, id: String) -> Comm
 #[tauri::command]
 pub async fn sftp_test_connection(mut profile: SftpProfileRecord) -> CommandResult<String> {
     hydrate_profile_secrets(&mut profile);
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         sftp::test_connection(&profile).map_err(|e| CommandError::Auth(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 fn resolve_profile(state: &AppState, profile_id: &str) -> Result<SftpProfileRecord, CommandError> {
@@ -219,11 +198,7 @@ pub async fn sftp_list_remote(
     let profile = resolve_profile(&state, &profile_id)?;
     let dir = remote_dir.unwrap_or_default();
 
-    tokio::task::spawn_blocking(move || {
-        sftp::list_remote_dir(&profile, &dir).map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::list_remote_dir(&profile, &dir)).await
 }
 
 #[tauri::command]
@@ -244,7 +219,7 @@ pub async fn sftp_compare_workspace(
     let local_path = Path::new(&local_base).to_path_buf();
     let rem_base = remote_base.unwrap_or_default();
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         sftp::compare_workspace(
             &profile,
             &local_path,
@@ -256,10 +231,8 @@ pub async fn sftp_compare_workspace(
             hash_max_size_fallback.as_deref(),
             hash_ignore_exts_fallback.as_deref(),
         )
-        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -279,7 +252,7 @@ pub async fn sftp_compare_single_file(
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         sftp::compare_single_file(
             &profile,
             &local_path,
@@ -291,10 +264,8 @@ pub async fn sftp_compare_single_file(
             hash_max_size_fallback.as_deref(),
             hash_ignore_exts_fallback.as_deref(),
         )
-        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -338,7 +309,7 @@ pub async fn sftp_upload_file(
             .unwrap_or_default();
 
         let cancelled_clone = cancelled.clone();
-        tokio::task::spawn_blocking(move || {
+        blocking(move || {
             let app_clone = app.clone();
             sftp::upload_batch_cancel(
                 &profile,
@@ -364,18 +335,16 @@ pub async fn sftp_upload_file(
                 move || cancelled_clone.load(std::sync::atomic::Ordering::Relaxed),
             )
             .map(|c| c as u64)
-            .map_err(|e| CommandError::Io(e.to_string()))
         })
         .await
-        .map_err(|e| CommandError::Internal(e.to_string()))?
     } else {
-        tokio::task::spawn_blocking(move || {
+        blocking(move || -> CommandResult<u64> {
             let conn = sftp::SftpConnection::connect(&profile)?;
             let mut created_dirs = std::collections::HashSet::new();
             let app_clone = app.clone();
             let file_name_clone = file_name.clone();
 
-            sftp::upload_file_with_progress_cancel(
+            let bytes = sftp::upload_file_with_progress_cancel(
                 &conn.sftp,
                 &local,
                 &remote_path,
@@ -401,11 +370,10 @@ pub async fn sftp_upload_file(
                     );
                 },
                 move || cancelled.load(std::sync::atomic::Ordering::Relaxed),
-            )
-            .map_err(|e| CommandError::Io(e.to_string()))
+            )?;
+            Ok(bytes)
         })
         .await
-        .map_err(|e| CommandError::Internal(e.to_string()))?
     }
 }
 
@@ -441,7 +409,7 @@ pub async fn sftp_upload_batch(
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let app_clone = app.clone();
         sftp::upload_batch_cancel(
             &profile,
@@ -466,10 +434,8 @@ pub async fn sftp_upload_batch(
             },
             move || cancelled.load(std::sync::atomic::Ordering::Relaxed),
         )
-        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -493,12 +459,12 @@ pub async fn sftp_download_file(
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || -> CommandResult<u64> {
         let conn = sftp::SftpConnection::connect(&profile)?;
         let app_clone = app.clone();
         let file_name_clone = file_name.clone();
 
-        sftp::download_file_with_progress_cancel(
+        let bytes = sftp::download_file_with_progress_cancel(
             &conn.sftp,
             &remote_path,
             &local,
@@ -523,11 +489,10 @@ pub async fn sftp_download_file(
                 );
             },
             move || cancelled.load(std::sync::atomic::Ordering::Relaxed),
-        )
-        .map_err(|e| CommandError::Io(e.to_string()))
+        )?;
+        Ok(bytes)
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -551,7 +516,7 @@ pub async fn sftp_download_batch(
     let cancelled = state.sftp_cancelled.clone();
     cancelled.store(false, std::sync::atomic::Ordering::Relaxed);
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let app_clone = app.clone();
         sftp::download_batch_cancel(
             &profile,
@@ -576,10 +541,8 @@ pub async fn sftp_download_batch(
             },
             move || cancelled.load(std::sync::atomic::Ordering::Relaxed),
         )
-        .map_err(|e| CommandError::Io(e.to_string()))
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -589,13 +552,7 @@ pub async fn sftp_read_remote_file(
     remote_path: String,
 ) -> CommandResult<sftp::RemoteFileContent> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::read_remote_file(&profile, &remote_path, None)
-            .map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::read_remote_file(&profile, &remote_path, None)).await
 }
 
 #[tauri::command]
@@ -606,13 +563,7 @@ pub async fn sftp_delete_remote(
     is_dir: bool,
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::delete_remote_item(&profile, &remote_path, is_dir)
-            .map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::delete_remote_item(&profile, &remote_path, is_dir)).await
 }
 
 #[tauri::command]
@@ -622,12 +573,7 @@ pub async fn sftp_create_remote_dir(
     remote_path: String,
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::create_remote_dir(&profile, &remote_path).map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::create_remote_dir(&profile, &remote_path)).await
 }
 
 #[tauri::command]
@@ -638,13 +584,7 @@ pub async fn sftp_rename_remote(
     new_path: String,
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::rename_remote_item(&profile, &old_path, &new_path)
-            .map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::rename_remote_item(&profile, &old_path, &new_path)).await
 }
 
 #[tauri::command]
@@ -656,7 +596,7 @@ pub async fn sftp_copy_remote(
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
 
-    tokio::task::spawn_blocking(move || {
+    blocking(move || -> CommandResult<()> {
         let conn = sftp::SftpConnection::connect(&profile)?;
         let src = Path::new(&src_path);
         let dest = Path::new(&dest_path);
@@ -679,12 +619,10 @@ pub async fn sftp_copy_remote(
             .sftp
             .create(dest)
             .map_err(|e| CommandError::Io(e.to_string()))?;
-        std::io::copy(&mut src_file, &mut dest_file)
-            .map_err(|e| CommandError::Io(e.to_string()))?;
+        std::io::copy(&mut src_file, &mut dest_file)?;
         Ok(())
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -694,17 +632,27 @@ pub async fn sftp_prepare_temp_download(
     remote_path: String,
 ) -> CommandResult<String> {
     let profile = resolve_profile(&state, &profile_id)?;
-    let temp_dir = std::env::temp_dir().join("gitpilot").join("sftp_cache");
-    std::fs::create_dir_all(&temp_dir)?;
-
     let file_name = Path::new(&remote_path)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("file");
 
-    let dest = temp_dir.join(file_name);
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(remote_path.as_bytes());
+    let path_hash = format!("{:x}", hasher.finalize());
+    let short_hash = &path_hash[..12];
 
-    tokio::task::spawn_blocking(move || {
+    let dest_dir = std::env::temp_dir()
+        .join("gitpilot")
+        .join("sftp_cache")
+        .join(&profile_id)
+        .join(short_hash);
+    std::fs::create_dir_all(&dest_dir)?;
+
+    let dest = dest_dir.join(file_name);
+
+    blocking(move || -> CommandResult<String> {
         let conn = sftp::SftpConnection::connect(&profile)?;
         let mut src_file = conn
             .sftp
@@ -715,7 +663,6 @@ pub async fn sftp_prepare_temp_download(
         Ok(dest.to_string_lossy().to_string())
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -725,13 +672,7 @@ pub async fn sftp_create_remote_file(
     remote_path: String,
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::create_remote_file(&profile, &remote_path)
-            .map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::create_remote_file(&profile, &remote_path)).await
 }
 
 #[tauri::command]
@@ -742,13 +683,7 @@ pub async fn sftp_write_remote_file(
     content: String,
 ) -> CommandResult<()> {
     let profile = resolve_profile(&state, &profile_id)?;
-
-    tokio::task::spawn_blocking(move || {
-        sftp::write_remote_file(&profile, &remote_path, &content)
-            .map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::write_remote_file(&profile, &remote_path, &content)).await
 }
 
 #[tauri::command]
@@ -757,12 +692,7 @@ pub async fn sftp_list_remote_with_profile(
     remote_dir: Option<String>,
 ) -> CommandResult<Vec<sftp::RemoteItem>> {
     let dir = remote_dir.unwrap_or_default();
-
-    tokio::task::spawn_blocking(move || {
-        sftp::list_remote_dir(&profile, &dir).map_err(|e| CommandError::Io(e.to_string()))
-    })
-    .await
-    .map_err(|e| CommandError::Internal(e.to_string()))?
+    blocking(move || sftp::list_remote_dir(&profile, &dir)).await
 }
 
 fn strip_json_comments(json_str: &str) -> String {
