@@ -1,7 +1,7 @@
 //! Repository commands: list/add/remove repos; scan status/log/diff; stage,
 //! unstage, commit, clone.
 
-use crate::commands::{CommandError, CommandResult};
+use crate::commands::{blocking, CommandError, CommandResult};
 use crate::state::AppState;
 use gitpilot_accounts::{KeyringStore, Provider};
 use gitpilot_db as db;
@@ -70,20 +70,6 @@ fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Creden
         https_username: Some(username.to_string()),
         https_password: Some(secret.expose_secret().to_string()),
     }
-}
-
-/// Helper to run a blocking operation on Tokio's blocking threadpool and
-/// map task/IO errors to a `CommandResult`.
-async fn blocking<F, R, E>(f: F) -> CommandResult<R>
-where
-    F: FnOnce() -> Result<R, E> + Send + 'static,
-    R: Send + 'static,
-    E: Into<CommandError> + Send + 'static,
-{
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))?
-        .map_err(Into::into)
 }
 
 fn sanitize_relative_path(path: &str) -> String {

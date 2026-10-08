@@ -403,67 +403,47 @@ export function ReleaseDialog({
   }
 
   // Tag Management Actions
-  async function handlePushTag(tagName: string) {
+  const runTagAction = async (action: () => Promise<void>) => {
     if (!repoPath || busy) return;
     setBusy(true);
     try {
+      await action();
+      await loadTags();
+    } catch (e) {
+      notify.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePushTag = (tagName: string) =>
+    runTagAction(async () => {
       const remoteName = await pushTagRef(`refs/tags/${tagName}`);
       notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: tagName, remote: remoteName }));
-      await loadTags();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
-  async function handleDeleteLocalTag(tagName: string) {
-    if (!repoPath || busy) return;
-    setBusy(true);
-    try {
+  const handleDeleteLocalTag = (tagName: string) =>
+    runTagAction(async () => {
       await ipc.tags.delete(repoPath, tagName);
       notify.success(t("toast.refreshed", "Deleted local tag {{tag}}", { tag: tagName }));
-      await loadTags();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
-  async function handleDeleteRemoteTag(tagName: string) {
-    if (!repoPath || busy) return;
-    setBusy(true);
-    try {
+  const handleDeleteRemoteTag = (tagName: string) =>
+    runTagAction(async () => {
       await pushTagRef(`:refs/tags/${tagName}`);
       notify.success(t("release.remoteTagDeleted", "Deleted remote tag {{tag}}", { tag: tagName }));
-      await loadTags();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
-  async function handleDeleteTagEverywhere(tagName: string) {
-    if (!repoPath || busy) return;
-    setBusy(true);
-    try {
+  const handleDeleteTagEverywhere = (tagName: string) =>
+    runTagAction(async () => {
       await ipc.tags.delete(repoPath, tagName).catch(() => {});
       await pushTagRef(`:refs/tags/${tagName}`).catch(() => {});
       notify.success(t("release.tagDeletedEverywhere", "Deleted tag {{tag}} everywhere", { tag: tagName }));
-      await loadTags();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
-  async function handleCreateNewTag() {
-    if (!repoPath || !newTagName.trim() || busy) return;
-    setBusy(true);
-    try {
+  const handleCreateNewTag = () => {
+    if (!newTagName.trim()) return;
+    return runTagAction(async () => {
       const tag = newTagName.trim();
       await ipc.tags.create({
         repo_path: repoPath,
@@ -477,13 +457,8 @@ export function ReleaseDialog({
       setNewTagName("");
       setNewTagMessage("");
       setShowCreateForm(false);
-      await loadTags();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
+  };
 
   const filteredTags = allTags.filter((t) =>
     t.name.toLowerCase().includes(searchQuery.toLowerCase())

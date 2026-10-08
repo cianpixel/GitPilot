@@ -136,19 +136,26 @@ pub async fn ai_settings_set(
 
     if input.make_active {
         db::ai_settings::set_active(&state.db, &input.provider)?;
-        // Rebuild the LLM client for the new active provider. We pull
-        // the key from keyring so the freshly-saved value is in effect
-        // immediately.
-        let key = KeyringStore::new().get(slot).ok();
-        let client = state.build_client(kind, input.model.clone(), input.base_url.clone(), key)?;
-        let mut ai = state.ai.write().await;
-        ai.provider_kind = kind;
-        ai.model = input.model.clone();
-        ai.base_url = input.base_url.clone();
-        ai.client = Some(client);
+        activate_ai_client(&state, kind, input.model.clone(), input.base_url.clone()).await?;
     }
 
     let _ = app.emit("ai://settings-changed", ());
+    Ok(())
+}
+
+async fn activate_ai_client(
+    state: &AppState,
+    kind: ProviderKind,
+    model: String,
+    base_url: Option<String>,
+) -> CommandResult<()> {
+    let key = KeyringStore::new().get(keyring_for(kind)).ok();
+    let client = state.build_client(kind, model.clone(), base_url.clone(), key)?;
+    let mut ai = state.ai.write().await;
+    ai.provider_kind = kind;
+    ai.model = model;
+    ai.base_url = base_url;
+    ai.client = Some(client);
     Ok(())
 }
 
@@ -171,13 +178,7 @@ pub async fn ai_settings_set_active(
         }
     };
     db::ai_settings::set_active(&state.db, &provider)?;
-    let key = KeyringStore::new().get(keyring_for(kind)).ok();
-    let client = state.build_client(kind, row.model.clone(), row.base_url.clone(), key)?;
-    let mut ai = state.ai.write().await;
-    ai.provider_kind = kind;
-    ai.model = row.model;
-    ai.base_url = row.base_url;
-    ai.client = Some(client);
+    activate_ai_client(&state, kind, row.model, row.base_url).await?;
     let _ = app.emit("ai://settings-changed", ());
     Ok(())
 }

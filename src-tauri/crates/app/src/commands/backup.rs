@@ -47,12 +47,7 @@ pub struct BackupExportResponse {
     pub summary: BackupSummary,
 }
 
-fn fetch_ai_key(keyring: &KeyringStore, provider: &str) -> Option<String> {
-    let slots = [
-        keyring_for_id(provider),
-        &format!("gitpilot:ai:{provider}"),
-        &format!("gitpilot:ai_api_key:{provider}"),
-    ];
+fn fetch_first_non_empty_secret(keyring: &KeyringStore, slots: &[&str]) -> Option<String> {
     for slot in slots {
         if let Ok(key) = keyring.get(slot) {
             let s = key.expose_secret();
@@ -64,52 +59,29 @@ fn fetch_ai_key(keyring: &KeyringStore, provider: &str) -> Option<String> {
     None
 }
 
+fn fetch_ai_key(keyring: &KeyringStore, provider: &str) -> Option<String> {
+    let s1 = keyring_for_id(provider);
+    let s2 = format!("gitpilot:ai:{provider}");
+    let s3 = format!("gitpilot:ai_api_key:{provider}");
+    fetch_first_non_empty_secret(keyring, &[s1, &s2, &s3])
+}
+
 fn fetch_sftp_password(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    let slots = [
-        format!("gitpilot:sftp:password:{server_id}"),
-        format!("gitpilot:sftp:{server_id}:password"),
-    ];
-    for slot in &slots {
-        if let Ok(pass) = keyring.get(slot) {
-            let s = pass.expose_secret();
-            if !s.trim().is_empty() {
-                return Some(s.to_string());
-            }
-        }
-    }
-    None
+    let s1 = format!("gitpilot:sftp:password:{server_id}");
+    let s2 = format!("gitpilot:sftp:{server_id}:password");
+    fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
 fn fetch_sftp_passphrase(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    let slots = [
-        format!("gitpilot:sftp:passphrase:{server_id}"),
-        format!("gitpilot:sftp:{server_id}:passphrase"),
-    ];
-    for slot in &slots {
-        if let Ok(phrase) = keyring.get(slot) {
-            let s = phrase.expose_secret();
-            if !s.trim().is_empty() {
-                return Some(s.to_string());
-            }
-        }
-    }
-    None
+    let s1 = format!("gitpilot:sftp:passphrase:{server_id}");
+    let s2 = format!("gitpilot:sftp:{server_id}:passphrase");
+    fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
 fn fetch_account_token(keyring: &KeyringStore, provider: &str, id: &str) -> Option<String> {
-    let slots = [
-        format!("gitpilot:{provider}:{id}"),
-        format!("gitpilot:account_token:{provider}:{id}"),
-    ];
-    for slot in &slots {
-        if let Ok(tok) = keyring.get(slot) {
-            let s = tok.expose_secret();
-            if !s.trim().is_empty() {
-                return Some(s.to_string());
-            }
-        }
-    }
-    None
+    let s1 = format!("gitpilot:{provider}:{id}");
+    let s2 = format!("gitpilot:account_token:{provider}:{id}");
+    fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
 #[tauri::command]
@@ -231,6 +203,20 @@ pub async fn validate_backup_content(
     Ok(summary)
 }
 
+fn restore_secret_if_present(
+    keyring: &KeyringStore,
+    slot: &str,
+    secret: Option<&str>,
+    count: &mut usize,
+) {
+    if let Some(val) = secret {
+        if !val.trim().is_empty() {
+            let _ = keyring.set(slot, SecretString::new(val.to_string().into_boxed_str()));
+            *count += 1;
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn import_backup_data(
     state: State<'_, AppState>,
@@ -258,48 +244,40 @@ pub async fn import_backup_data(
 
     if input.options.include_ai {
         for ai in &backup.ai_settings {
-            if let Some(ref key) = ai.api_key {
-                if !key.trim().is_empty() {
-                    let slot = keyring_for_id(&ai.provider);
-                    let _ = keyring.set(slot, SecretString::new(key.clone().into_boxed_str()));
-                    report.secrets_restored += 1;
-                }
-            }
+            restore_secret_if_present(
+                &keyring,
+                keyring_for_id(&ai.provider),
+                ai.api_key.as_deref(),
+                &mut report.secrets_restored,
+            );
         }
     }
 
     if input.options.include_sftp {
         for sftp in &backup.sftp_servers {
-            if let Some(ref pass) = sftp.password {
-                if !pass.trim().is_empty() {
-                    let _ = keyring.set(
-                        &format!("gitpilot:sftp:password:{}", sftp.id),
-                        SecretString::new(pass.clone().into_boxed_str()),
-                    );
-                    report.secrets_restored += 1;
-                }
-            }
-            if let Some(ref phrase) = sftp.passphrase {
-                if !phrase.trim().is_empty() {
-                    let _ = keyring.set(
-                        &format!("gitpilot:sftp:passphrase:{}", sftp.id),
-                        SecretString::new(phrase.clone().into_boxed_str()),
-                    );
-                    report.secrets_restored += 1;
-                }
-            }
+            restore_secret_if_present(
+                &keyring,
+                &format!("gitpilot:sftp:password:{}", sftp.id),
+                sftp.password.as_deref(),
+                &mut report.secrets_restored,
+            );
+            restore_secret_if_present(
+                &keyring,
+                &format!("gitpilot:sftp:passphrase:{}", sftp.id),
+                sftp.passphrase.as_deref(),
+                &mut report.secrets_restored,
+            );
         }
     }
 
     if input.options.include_accounts {
         for acc in &backup.accounts {
-            if let Some(ref tok) = acc.token {
-                if !tok.trim().is_empty() {
-                    let key = format!("gitpilot:{}:{}", acc.provider, acc.id);
-                    let _ = keyring.set(&key, SecretString::new(tok.clone().into_boxed_str()));
-                    report.secrets_restored += 1;
-                }
-            }
+            restore_secret_if_present(
+                &keyring,
+                &format!("gitpilot:{}:{}", acc.provider, acc.id),
+                acc.token.as_deref(),
+                &mut report.secrets_restored,
+            );
         }
     }
 
