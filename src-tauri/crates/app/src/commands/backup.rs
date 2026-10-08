@@ -66,18 +66,16 @@ fn fetch_ai_key(keyring: &KeyringStore, provider: &str) -> Option<String> {
     fetch_first_non_empty_secret(keyring, &[s1, &s2, &s3])
 }
 
-fn fetch_sftp_secret(keyring: &KeyringStore, server_id: &str, field: &str) -> Option<String> {
-    let s1 = format!("gitpilot:sftp:{field}:{server_id}");
-    let s2 = format!("gitpilot:sftp:{server_id}:{field}");
+fn fetch_sftp_password(keyring: &KeyringStore, server_id: &str) -> Option<String> {
+    let s1 = crate::commands::sftp::sftp_keyring_password_key(server_id);
+    let s2 = format!("gitpilot:sftp:{server_id}:password");
     fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
-fn fetch_sftp_password(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    fetch_sftp_secret(keyring, server_id, "password")
-}
-
 fn fetch_sftp_passphrase(keyring: &KeyringStore, server_id: &str) -> Option<String> {
-    fetch_sftp_secret(keyring, server_id, "passphrase")
+    let s1 = crate::commands::sftp::sftp_keyring_passphrase_key(server_id);
+    let s2 = format!("gitpilot:sftp:{server_id}:passphrase");
+    fetch_first_non_empty_secret(keyring, &[&s1, &s2])
 }
 
 fn fetch_account_token(keyring: &KeyringStore, provider: &str, id: &str) -> Option<String> {
@@ -262,13 +260,13 @@ pub async fn import_backup_data(
         for sftp in &backup.sftp_servers {
             restore_secret_if_present(
                 &keyring,
-                &format!("gitpilot:sftp:password:{}", sftp.id),
+                &crate::commands::sftp::sftp_keyring_password_key(&sftp.id),
                 sftp.password.as_deref(),
                 &mut report.secrets_restored,
             );
             restore_secret_if_present(
                 &keyring,
-                &format!("gitpilot:sftp:passphrase:{}", sftp.id),
+                &crate::commands::sftp::sftp_keyring_passphrase_key(&sftp.id),
                 sftp.passphrase.as_deref(),
                 &mut report.secrets_restored,
             );

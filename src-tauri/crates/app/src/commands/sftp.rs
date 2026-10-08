@@ -9,11 +9,11 @@ use secrecy::{ExposeSecret, SecretString};
 use std::path::Path;
 use tauri::State;
 
-fn sftp_keyring_password_key(server_id: &str) -> String {
+pub(crate) fn sftp_keyring_password_key(server_id: &str) -> String {
     format!("gitpilot:sftp:password:{server_id}")
 }
 
-fn sftp_keyring_passphrase_key(server_id: &str) -> String {
+pub(crate) fn sftp_keyring_passphrase_key(server_id: &str) -> String {
     format!("gitpilot:sftp:passphrase:{server_id}")
 }
 
