@@ -48,15 +48,6 @@ fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Creden
     let secret = match store.get(&acct.keyring_key) {
         Ok(s) => s,
         Err(e) => {
-            // Dual-key fallback (commented out):
-            // let alt_key = if acct.keyring_key.starts_with("gitpilot:") {
-            //     acct.keyring_key.strip_prefix("gitpilot:").unwrap_or(&acct.keyring_key).to_string()
-            // } else {
-            //     format!("gitpilot:{}", acct.keyring_key)
-            // };
-            // if let Ok(s) = store.get(&alt_key) {
-            //     return gc::Credentials { ... };
-            // }
             tracing::error!(
                 "resolve_credentials: keyring lookup failed for key={} (provider={:?}): {e:?}",
                 acct.keyring_key,
@@ -79,6 +70,29 @@ fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Creden
         https_username: Some(username.to_string()),
         https_password: Some(secret.expose_secret().to_string()),
     }
+}
+
+/// Helper to run a blocking operation on Tokio's blocking threadpool and
+/// map task/IO errors to a `CommandResult`.
+async fn blocking<F, R, E>(f: F) -> CommandResult<R>
+where
+    F: FnOnce() -> Result<R, E> + Send + 'static,
+    R: Send + 'static,
+    E: Into<CommandError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))?
+        .map_err(Into::into)
+}
+
+fn sanitize_relative_path(path: &str) -> String {
+    let clean = path.trim().replace('\\', "/");
+    clean.trim_start_matches('/').to_string()
+}
+
+fn resolve_repo_child_path(repo_base: &Path, rel_path: &str) -> PathBuf {
+    repo_base.join(sanitize_relative_path(rel_path))
 }
 
 #[derive(Debug, Deserialize)]
@@ -914,11 +928,7 @@ pub async fn fetch(
         prune: input.prune,
         tags: input.tags,
     };
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::fetch(&handle, opts, &creds))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::fetch(&handle, opts, &creds)).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -942,11 +952,7 @@ pub async fn pull(state: State<'_, AppState>, input: PullInput) -> CommandResult
         branch: input.branch,
         fast_forward: input.fast_forward,
     };
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::pull(&handle, opts, &creds))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::pull(&handle, opts, &creds)).await
 }
 
 // ----- Reset / Clean -----
@@ -954,21 +960,13 @@ pub async fn pull(state: State<'_, AppState>, input: PullInput) -> CommandResult
 #[tauri::command]
 pub async fn reset(input: gc::ResetOptions, repo_path: String) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::reset(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::reset(&handle, input)).await
 }
 
 #[tauri::command]
 pub async fn clean(input: gc::CleanOptions, repo_path: String) -> CommandResult<usize> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::clean(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::clean(&handle, input)).await
 }
 
 // ----- Stash -----
@@ -979,21 +977,13 @@ pub async fn stash_save(
     repo_path: String,
 ) -> CommandResult<Option<gc::StashEntry>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::stash_save(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::stash_save(&handle, input)).await
 }
 
 #[tauri::command]
 pub async fn stash_list(repo_path: String) -> CommandResult<Vec<gc::StashEntry>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::stash_list(&handle))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::stash_list(&handle)).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1005,21 +995,13 @@ pub struct StashIndexInput {
 #[tauri::command]
 pub async fn stash_drop(input: StashIndexInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::stash_drop(&handle, input.index))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::stash_drop(&handle, input.index)).await
 }
 
 #[tauri::command]
 pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::stash_pop(&handle, input.index))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::stash_pop(&handle, input.index)).await
 }
 
 // ----- Branch operations -----
@@ -1027,11 +1009,7 @@ pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
 #[tauri::command]
 pub async fn branch_list(repo_path: String) -> CommandResult<Vec<gc::BranchSummary>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::branch::list(&handle))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::branch::list(&handle)).await
 }
 
 #[tauri::command]
@@ -1040,31 +1018,19 @@ pub async fn branch_create(
     repo_path: String,
 ) -> CommandResult<gc::BranchMutationResult> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::branch::create(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::branch::create(&handle, input)).await
 }
 
 #[tauri::command]
 pub async fn branch_delete(input: gc::DeleteBranchInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::branch::delete_branch(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::branch::delete_branch(&handle, input)).await
 }
 
 #[tauri::command]
 pub async fn branch_rename(input: gc::RenameBranchInput) -> CommandResult<String> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::branch::rename_branch(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::branch::rename_branch(&handle, input)).await
 }
 
 #[tauri::command]
@@ -1083,11 +1049,7 @@ pub async fn set_repo_preferred_account(
 #[tauri::command]
 pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::branch::switch_branch(&handle, input))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::branch::switch_branch(&handle, input)).await
 }
 
 // ----- Tag & Release Commands -----
@@ -1095,9 +1057,7 @@ pub async fn branch_switch(input: gc::SwitchBranchInput) -> CommandResult<()> {
 #[tauri::command]
 pub async fn list_tags(repo_path: String) -> CommandResult<Vec<gc::TagInfo>> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || gc::list_tags(&handle))
-        .await
-        .map_err(|e| CommandError::Internal(e.to_string()))??)
+    blocking(move || gc::list_tags(&handle)).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1113,7 +1073,7 @@ pub struct CreateTagInput {
 #[tauri::command]
 pub async fn create_tag(input: CreateTagInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    Ok(tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let author = match (input.author_name.as_deref(), input.author_email.as_deref()) {
             (Some(n), Some(e)) if !n.is_empty() && !e.is_empty() => Some((n, e)),
             _ => None,
@@ -1127,17 +1087,12 @@ pub async fn create_tag(input: CreateTagInput) -> CommandResult<()> {
         )
     })
     .await
-    .map_err(|e| CommandError::Internal(e.to_string()))??)
 }
 
 #[tauri::command]
 pub async fn delete_tag(repo_path: String, name: String) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::delete_tag(&handle, &name))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::delete_tag(&handle, &name)).await
 }
 
 #[tauri::command]
@@ -1150,11 +1105,7 @@ pub async fn list_remote_tags(
     let handle = gc::RepoHandle::open(&repo_path)?;
     let rname = remote.unwrap_or_else(|| "origin".to_string());
     let creds = resolve_credentials(&state, account_id.as_deref());
-    Ok(
-        tokio::task::spawn_blocking(move || gc::ops::list_remote_tags(&handle, &rname, &creds))
-            .await
-            .map_err(|e| CommandError::Internal(e.to_string()))??,
-    )
+    blocking(move || gc::ops::list_remote_tags(&handle, &rname, &creds)).await
 }
 
 fn update_json_version(content: &str, new_version: &str) -> Option<String> {
@@ -1294,11 +1245,7 @@ pub struct SaveFileInput {
 
 #[tauri::command]
 pub async fn save_file_content(input: SaveFileInput) -> CommandResult<()> {
-    let base = std::path::PathBuf::from(&input.repo_path);
-    let clean_path = input.path.trim().replace('\\', "/");
-    let clean_path = clean_path.trim_start_matches('/');
-    let full_path = base.join(clean_path);
-
+    let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
     if let Some(parent) = full_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1315,11 +1262,7 @@ pub struct CreatePathInput {
 
 #[tauri::command]
 pub async fn create_file_or_dir(input: CreatePathInput) -> CommandResult<()> {
-    let base = std::path::PathBuf::from(&input.repo_path);
-    let clean_path = input.path.trim().replace('\\', "/");
-    let clean_path = clean_path.trim_start_matches('/');
-    let full_path = base.join(clean_path);
-
+    let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
     if input.is_dir {
         std::fs::create_dir_all(&full_path)?;
     } else {
@@ -1342,14 +1285,9 @@ pub struct RenamePathInput {
 
 #[tauri::command]
 pub async fn rename_project_path(input: RenamePathInput) -> CommandResult<()> {
-    let base = std::path::PathBuf::from(&input.repo_path);
-    let old_clean = input.old_path.trim().replace('\\', "/");
-    let old_clean = old_clean.trim_start_matches('/');
-    let old_full = base.join(old_clean);
-
-    let new_clean = input.new_path.trim().replace('\\', "/");
-    let new_clean = new_clean.trim_start_matches('/');
-    let new_full = base.join(new_clean);
+    let repo_base = Path::new(&input.repo_path);
+    let old_full = resolve_repo_child_path(repo_base, &input.old_path);
+    let new_full = resolve_repo_child_path(repo_base, &input.new_path);
 
     if let Some(parent) = new_full.parent() {
         std::fs::create_dir_all(parent)?;
@@ -1412,8 +1350,7 @@ pub struct CopyPathsResult {
 #[tauri::command]
 pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPathsResult> {
     let repo_base = PathBuf::from(&input.repo_path);
-    let clean_target = input.target_dir.trim().replace('\\', "/");
-    let clean_target = clean_target.trim_start_matches('/');
+    let clean_target = sanitize_relative_path(&input.target_dir);
     let target_dir_path = if clean_target.is_empty() {
         repo_base.clone()
     } else {
@@ -1433,9 +1370,7 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
         let src_path = if Path::new(src_raw).is_absolute() {
             PathBuf::from(src_raw)
         } else {
-            let clean_src = src_raw.replace('\\', "/");
-            let clean_src = clean_src.trim_start_matches('/');
-            repo_base.join(clean_src)
+            resolve_repo_child_path(&repo_base, src_raw)
         };
 
         if !src_path.exists() {

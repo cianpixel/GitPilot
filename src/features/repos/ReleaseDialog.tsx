@@ -64,6 +64,14 @@ function compareSemver(a: string, b: string): number {
 
 type BumpKind = "patch" | "minor" | "major" | "custom";
 
+const CONVENTIONAL_COMMIT_CATEGORIES = [
+  { title: "### ✨ New Features", pattern: /^(feat|feature)(\([^)]*\))?:\s*/i, emoji: "✨" },
+  { title: "### 🐛 Bug Fixes", pattern: /^(fix|bugfix|patch)(\([^)]*\))?:\s*/i, emoji: "🐛" },
+  { title: "### ⚡ Performance Improvements", pattern: /^(perf|performance)(\([^)]*\))?:\s*/i, emoji: "⚡" },
+  { title: "### ♻️ Code Refactoring & Improvements", pattern: /^(refactor|style|cleanup)(\([^)]*\))?:\s*/i, emoji: "♻️" },
+  { title: "### 📦 Maintenance & Build", pattern: /^(docs|ci|test|build|chore)(\([^)]*\))?:\s*/i, emoji: "📦" },
+] as const;
+
 function TagBadge({
   tag,
   t,
@@ -239,20 +247,14 @@ export function ReleaseDialog({
         commitsSinceLastTag.length > 0 ? commitsSinceLastTag : log.commits.slice(0, 10);
 
       // 3. Categorize into structured Conventional Commits groups
-      const CATEGORIES = [
-        { title: "### ✨ New Features", pattern: /^(feat|feature)(\([^)]*\))?:\s*/i, emoji: "✨" },
-        { title: "### 🐛 Bug Fixes", pattern: /^(fix|bugfix|patch)(\([^)]*\))?:\s*/i, emoji: "🐛" },
-        { title: "### ⚡ Performance Improvements", pattern: /^(perf|performance)(\([^)]*\))?:\s*/i, emoji: "⚡" },
-        { title: "### ♻️ Code Refactoring & Improvements", pattern: /^(refactor|style|cleanup)(\([^)]*\))?:\s*/i, emoji: "♻️" },
-        { title: "### 📦 Maintenance & Build", pattern: /^(docs|ci|test|build|chore)(\([^)]*\))?:\s*/i, emoji: "📦" },
-      ] as const;
-
       const categorized = new Map<string, string[]>();
       const others: string[] = [];
 
       for (const c of targetCommits) {
         const text = c.summary.trim();
-        const matched = CATEGORIES.find((cat) => cat.pattern.test(text) || text.startsWith(cat.emoji));
+        const matched = CONVENTIONAL_COMMIT_CATEGORIES.find(
+          (cat) => cat.pattern.test(text) || text.startsWith(cat.emoji),
+        );
         if (matched) {
           const list = categorized.get(matched.title) ?? [];
           list.push(text);
@@ -263,7 +265,7 @@ export function ReleaseDialog({
       }
 
       const sections: string[] = [];
-      for (const cat of CATEGORIES) {
+      for (const cat of CONVENTIONAL_COMMIT_CATEGORIES) {
         const items = categorized.get(cat.title);
         if (items && items.length > 0) {
           sections.push(`${cat.title}\n` + items.map((item) => `- ${item}`).join("\n"));

@@ -20,24 +20,17 @@ fn resolve_token(
         .map_err(|_| CommandError::Invalid("invalid account id".into()))?;
     let acct = db::accounts::get(&state.db, id)?.ok_or(CommandError::NotFound)?;
     let store = KeyringStore::new();
-    // Dual-key fallback (commented out):
-    // let secret = match store.get(&acct.keyring_key) {
-    //     Ok(s) => s,
-    //     Err(_) => {
-    //         let alt_key = if acct.keyring_key.starts_with("gitpilot:") {
-    //             acct.keyring_key.strip_prefix("gitpilot:").unwrap_or(&acct.keyring_key).to_string()
-    //         } else {
-    //             format!("gitpilot:{}", acct.keyring_key)
-    //         };
-    //         store
-    //             .get(&alt_key)
-    //             .map_err(|e| CommandError::Auth(format!("keyring error: {e}")))?
-    //     }
-    // };
     let secret = store
         .get(&acct.keyring_key)
         .map_err(|e| CommandError::Auth(format!("keyring error: {e}")))?;
     Ok((acct, secret.expose_secret().to_string()))
+}
+
+fn get_provider(provider: AccountProvider) -> Box<dyn GitProvider> {
+    match provider {
+        AccountProvider::Github => Box::new(gitpilot_git_providers::GitHubProvider::new()),
+        AccountProvider::Gitlab => Box::new(gitpilot_git_providers::GitLabProvider::gitlab_com()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,18 +45,11 @@ pub async fn list_remote_repos(
 ) -> CommandResult<Vec<RemoteRepo>> {
     let (acct, token) = resolve_token(&state, &input.account_id)?;
     let secret = secrecy::SecretString::from(token);
-
-    let result = match acct.provider {
-        AccountProvider::Github => {
-            let provider = gitpilot_git_providers::GitHubProvider::new();
-            provider.list_repos(&secret).await
-        }
-        AccountProvider::Gitlab => {
-            let provider = gitpilot_git_providers::GitLabProvider::gitlab_com();
-            provider.list_repos(&secret).await
-        }
-    };
-    result.map_err(|e| CommandError::Auth(e.to_string()))
+    let provider = get_provider(acct.provider);
+    provider
+        .list_repos(&secret)
+        .await
+        .map_err(|e| CommandError::Auth(e.to_string()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,18 +77,11 @@ pub async fn create_remote_repo(
         description: input.description,
         private: input.private,
     };
-
-    let result = match acct.provider {
-        AccountProvider::Github => {
-            let provider = gitpilot_git_providers::GitHubProvider::new();
-            provider.create_repo(&secret, create_input).await
-        }
-        AccountProvider::Gitlab => {
-            let provider = gitpilot_git_providers::GitLabProvider::gitlab_com();
-            provider.create_repo(&secret, create_input).await
-        }
-    };
-    result.map_err(|e| CommandError::Auth(e.to_string()))
+    let provider = get_provider(acct.provider);
+    provider
+        .create_repo(&secret, create_input)
+        .await
+        .map_err(|e| CommandError::Auth(e.to_string()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,11 +93,6 @@ pub struct ShareRepoInput {
     pub new_repo_description: Option<String>,
     #[serde(default = "default_true")]
     pub new_repo_private: bool,
-}
-
-#[allow(dead_code)]
-fn default_true_share() -> bool {
-    true
 }
 
 #[tauri::command]
@@ -180,18 +154,8 @@ pub async fn share_repo(
     };
 
     // Try to create repo on the provider (if it doesn't already exist)
-    let _ = match acct.provider {
-        AccountProvider::Github => {
-            gitpilot_git_providers::GitHubProvider::new()
-                .create_repo(&secret_for_api, create_input)
-                .await
-        }
-        AccountProvider::Gitlab => {
-            gitpilot_git_providers::GitLabProvider::gitlab_com()
-                .create_repo(&secret_for_api, create_input)
-                .await
-        }
-    };
+    let provider = get_provider(acct.provider);
+    let _ = provider.create_repo(&secret_for_api, create_input).await;
 
     // Construct remote URL
     let remote_url = match acct.provider {
