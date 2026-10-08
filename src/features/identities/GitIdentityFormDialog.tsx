@@ -6,6 +6,8 @@ import * as ipc from "@/lib/ipc";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { useAccountStore } from "@/features/accounts/store";
 
+import { confirmAction } from "@/lib/confirm";
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -57,15 +59,17 @@ export function GitIdentityFormDialog({ open, onClose, editing }: Props) {
 
   async function del() {
     if (!editing) return;
-    if (
-      !confirm(
-        t(
-          "identities.confirmDelete",
-          `Remove identity "${editing.name}"?`,
-        ),
-      )
-    )
-      return;
+    const ok = await confirmAction({
+      title: t("identities.deleteTitle", "Remove Identity"),
+      description: t(
+        "identities.confirmDelete",
+        `Remove identity "${editing.name}"?`,
+        { name: editing.name },
+      ),
+      confirmText: t("actions.delete", "Delete"),
+      variant: "danger",
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await remove(editing.id);

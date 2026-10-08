@@ -185,7 +185,9 @@ export function GitIdentityPicker({
           >
             {implicit && (
               <>
-                <li
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={pickImplicit}
                   className={cn(
                     "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent",
@@ -209,7 +211,7 @@ export function GitIdentityPicker({
                       e.stopPropagation();
                       saveImplicit();
                     }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-background/40"
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] hover:bg-background/40 cursor-pointer"
                     title={t(
                       "identities.saveImplicit",
                       "Save as a curated identity",
@@ -218,7 +220,7 @@ export function GitIdentityPicker({
                     <Bookmark className="size-3" />
                     {t("actions.save", "Save")}
                   </button>
-                </li>
+                </div>
                 <div className="mx-2 my-1 border-b" />
               </>
             )}
@@ -273,11 +275,11 @@ export function GitIdentityPicker({
                 <button
                   type="button"
                   onClick={clear}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
                   title={t("identities.useFallback", "Use current account")}
                 >
                   <X className="size-3" />
-                  {t("identities.useFallback", "Clear")}
+                  {t("common.clear", "Clear")}
                 </button>
               )}
               {onAddNew && (

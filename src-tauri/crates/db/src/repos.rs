@@ -39,27 +39,7 @@ pub struct RepoRecord {
 pub fn list(db: &Db) -> DbResult<Vec<RepoRecord>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare("SELECT id, path, name, settings_json, added_at, last_scanned_at FROM repos ORDER BY name")?;
-        let rows = stmt.query_map([], |row| {
-            let id_str: String = row.get(0)?;
-            let id = Uuid::parse_str(&id_str).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-            })?;
-            let settings_json: String = row.get(3)?;
-            let settings: RepoSettings = serde_json::from_str(&settings_json).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-            })?;
-            let added_at_ts: i64 = row.get(4)?;
-            let last_scanned: Option<i64> = row.get(5)?;
-            Ok(RepoRecord {
-                id,
-                path: row.get(1)?,
-                name: row.get(2)?,
-                settings,
-                added_at: DateTime::<Utc>::from_timestamp(added_at_ts, 0).unwrap_or_else(Utc::now),
-                last_scanned_at: last_scanned
-                    .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-            })
-        })?;
+        let rows = stmt.query_map([], row_to_repo)?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -113,29 +93,31 @@ pub fn get(db: &Db, id: Uuid) -> DbResult<Option<RepoRecord>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare("SELECT id, path, name, settings_json, added_at, last_scanned_at FROM repos WHERE id = ?1")?;
         let row = stmt
-            .query_row(params![id.to_string()], |row| {
-                let id_str: String = row.get(0)?;
-                let id = Uuid::parse_str(&id_str).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-                })?;
-                let settings_json: String = row.get(3)?;
-                let settings: RepoSettings = serde_json::from_str(&settings_json).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
-                })?;
-                let added_at_ts: i64 = row.get(4)?;
-                let last_scanned: Option<i64> = row.get(5)?;
-                Ok(RepoRecord {
-                    id,
-                    path: row.get(1)?,
-                    name: row.get(2)?,
-                    settings,
-                    added_at: DateTime::<Utc>::from_timestamp(added_at_ts, 0).unwrap_or_else(Utc::now),
-                    last_scanned_at: last_scanned
-                        .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-                })
-            })
+            .query_row(params![id.to_string()], row_to_repo)
             .optional()?;
         Ok(row)
+    })
+}
+
+fn row_to_repo(row: &rusqlite::Row<'_>) -> rusqlite::Result<RepoRecord> {
+    let id_str: String = row.get(0)?;
+    let id = Uuid::parse_str(&id_str).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let settings_json: String = row.get(3)?;
+    let settings: RepoSettings = serde_json::from_str(&settings_json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let added_at_ts: i64 = row.get(4)?;
+    let last_scanned: Option<i64> = row.get(5)?;
+    Ok(RepoRecord {
+        id,
+        path: row.get(1)?,
+        name: row.get(2)?,
+        settings,
+        added_at: DateTime::<Utc>::from_timestamp(added_at_ts, 0).unwrap_or_else(Utc::now),
+        last_scanned_at: last_scanned
+            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
     })
 }
 

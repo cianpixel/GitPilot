@@ -594,9 +594,9 @@ export function SftpDiffViewer({
               <div className="flex items-center justify-between border-r border-border/30 pr-3">
                 <div className="flex items-center gap-1.5 min-w-0 text-blue-500">
                   <span className="font-semibold text-foreground/80 truncate">
-                    ◀ Local Workspace
+                    ◀ {t("sftp.localWorkspace", "Local Workspace")}
                   </span>
-                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Original)</span>
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
                 </div>
                 {localLineEnding && (
                   <span className="shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
@@ -607,9 +607,9 @@ export function SftpDiffViewer({
               <div className="flex items-center justify-between pl-3 pr-1">
                 <div className="flex items-center gap-1.5 min-w-0 text-emerald-500">
                   <span className="font-semibold text-foreground/80 truncate">
-                    Remote SFTP Server ▶
+                    {t("sftp.remoteServer", "Remote SFTP Server")} ▶
                   </span>
-                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Modified)</span>
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
                 </div>
                 {remoteLineEnding && (
                   <span
@@ -633,8 +633,8 @@ export function SftpDiffViewer({
           ) : (
             <>
               <div className="flex items-center gap-1.5 text-blue-500">
-                <span className="font-semibold text-foreground/80 truncate">◀ Local Workspace</span>
-                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Original)</span>
+                <span className="font-semibold text-foreground/80 truncate">◀ {t("sftp.localWorkspace", "Local Workspace")}</span>
+                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
                 {localLineEnding && (
                   <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
                     {localLineEnding}
@@ -642,8 +642,8 @@ export function SftpDiffViewer({
                 )}
               </div>
               <div className="flex items-center gap-1.5 text-emerald-500">
-                <span className="font-semibold text-foreground/80 truncate">Remote SFTP Server ▶</span>
-                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">(Modified)</span>
+                <span className="font-semibold text-foreground/80 truncate">{t("sftp.remoteServer", "Remote SFTP Server")} ▶</span>
+                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
                 {remoteLineEnding && (
                   <span
                     className={cn(
@@ -667,12 +667,12 @@ export function SftpDiffViewer({
         {loading ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-6 animate-spin text-primary opacity-80" />
-            <p>Loading diff from SFTP server…</p>
+            <p>{t("sftp.loadingDiffFromServer", "Loading diff from SFTP server…")}</p>
           </div>
         ) : error ? (
           <div className="flex h-full w-full flex-col items-center justify-center p-8 text-center text-xs">
             <AlertCircle className="size-8 text-destructive mb-2 opacity-80" />
-            <p className="font-semibold text-foreground mb-1">Failed to load diff</p>
+            <p className="font-semibold text-foreground mb-1">{t("sftp.failedToLoadDiff", "Failed to load diff")}</p>
             <p className="text-muted-foreground max-w-md font-mono text-[11px] mb-3">{error}</p>
             <button
               type="button"
@@ -680,7 +680,7 @@ export function SftpDiffViewer({
               className="flex items-center gap-1.5 px-3 py-1 rounded-md border border-border bg-background hover:bg-muted text-xs font-medium cursor-pointer"
             >
               <RefreshCw className="size-3.5" />
-              <span>Retry</span>
+              <span>{t("common.retry", "Retry")}</span>
             </button>
           </div>
         ) : isImageFile && (localDataUrl || remoteDataUrl) ? (
@@ -689,8 +689,8 @@ export function SftpDiffViewer({
             modifiedDataUrl={remoteDataUrl}
             originalSize={localSize}
             modifiedSize={remoteSize}
-            baseLabel="Local Workspace"
-            modifiedLabel="Remote SFTP Server"
+            baseLabel={t("sftp.localWorkspace", "Local Workspace")}
+            modifiedLabel={t("sftp.remoteServer", "Remote SFTP Server")}
           />
         ) : isBinaryFile ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">

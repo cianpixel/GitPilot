@@ -18,6 +18,7 @@ export default {
     noChanges: "Thư mục làm việc sạch sẽ (không có thay đổi)",
     destHint: "Vui lòng chọn thư mục trước",
     cloneHint: "Cần nhập URL và thư mục đích",
+    noMatchingFiles: "Không có tệp nào phù hợp",
   },
   confirm: {
     removeRepo: 'Xóa "{{name}}" khỏi GitPilot?',
@@ -158,6 +159,9 @@ export default {
     untrackedHint: "Tập tin chưa theo dõi (tạo mới)",
     returnWorkingTree: "Quay lại diff thư mục làm việc",
     copyPath: "Sao chép đường dẫn",
+    loadingDiff: "Đang tải diff…",
+    stagedSuccess: "Đã stage {{path}}",
+    unstagedSuccess: "Đã unstage {{path}}",
   },
   imageDiff: {
     zoomOut: "Thu nhỏ",
@@ -196,6 +200,8 @@ export default {
     copySha: "Sao chép SHA",
     copyFullSha: "Sao chép SHA đầy đủ",
     copyPath: "Sao chép đường dẫn file",
+    pathCopied: "Đã sao chép đường dẫn: {{path}}",
+    filterFiles: "Lọc tệp thay đổi…",
     resetBranch: "Reset nhánh về commit này",
     detail: {
       loading: "Đang tải commit…",
@@ -306,6 +312,9 @@ export default {
     expandAll: "Mở rộng tất cả",
     collapseAll: "Thu gọn tất cả",
     clearSearch: "Xóa bộ lọc",
+    clear: "Xóa",
+    copyFailed: "Sao chép thất bại",
+    copiedPath: "Đã sao chép đường dẫn: {{path}}",
   },
   err: {
     notGitRepo: "Thư mục này không phải là Git repository. Nhấn \"Khởi tạo Git Repository\" trong mục Thay đổi để bắt đầu theo dõi.",
