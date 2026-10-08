@@ -120,14 +120,38 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
     }
   }
 
-  async function pushOrigin(branchName: string, successMessage?: string) {
+function AccountPushingBanner({
+  account,
+  t,
+}: {
+  account?: ipc.AccountView | null;
+  t: (key: string, fallback: string) => string;
+}) {
+  if (!account) return null;
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <span>{t("share.pushingWith", "Pushing with")}:</span>
+      <span className="font-medium text-foreground">
+        {account.display_name} ({account.provider})
+      </span>
+    </div>
+  );
+}
+
+  async function pushOrigin(successMessage?: string, branchName?: string) {
     useRepoStore.getState().setIsPushing(true);
     try {
+      let branch = branchName;
+      if (!branch) {
+        const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
+        branch = branchInfo?.name || "main";
+      }
+
       await notify.promise(
         ipc.remote.push({
           repo_path: effectiveRepoPath,
           remote: "origin",
-          branch: branchName,
+          branch,
           force: false,
           account_id: selectedAccountId,
         }),
@@ -164,10 +188,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       : `${repo.html_url}.git`;
 
     await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
-    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
-    const branchName = branchInfo?.name || "main";
-
-    await pushOrigin(branchName, t("share.pushed", `Pushed to ${repo.full_name}`));
+    await pushOrigin(t("share.pushed", `Pushed to ${repo.full_name}`));
   }
 
   async function handleCreateAndPush() {
@@ -207,21 +228,15 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         : `https://github.com/${account?.username || ""}/${repoName}.git`;
 
     await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
-    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
-    const branchName = branchInfo?.name || "main";
-
-    await pushOrigin(branchName);
+    await pushOrigin();
   }
 
   async function handlePushExisting() {
     if (!selectedAccountId) return;
     onClose();
-
-    const branchInfo = await ipc.repos.branchInfo(effectiveRepoPath).catch(() => null);
-    const branchName = branchInfo?.name || "main";
-
-    await pushOrigin(branchName);
+    await pushOrigin();
   }
+
 
   const account = accounts.find((a) => a.id === selectedAccountId);
 
@@ -326,14 +341,8 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
               {/* Create new repo form */}
               {step === "create" && (
                 <div className="space-y-4">
-                  {account && (
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>{t("share.pushingWith", "Pushing with")}:</span>
-                      <span className="font-medium text-foreground">
-                        {account.display_name} ({account.provider})
-                      </span>
-                    </div>
-                  )}
+                  <AccountPushingBanner account={account} t={t} />
+
 
                   <div className="space-y-2">
                     <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -407,14 +416,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
               {/* Select existing repo */}
               {step === "select" && (
                 <div className="space-y-4">
-                  {account && (
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>{t("share.pushingWith", "Pushing with")}:</span>
-                      <span className="font-medium text-foreground">
-                        {account.display_name} ({account.provider})
-                      </span>
-                    </div>
-                  )}
+                  <AccountPushingBanner account={account} t={t} />
 
                   {/* Search */}
                   <div className="relative">
@@ -496,16 +498,10 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
                     </div>
                   </div>
 
-                  {account && (
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>{t("share.pushingWith", "Pushing with")}:</span>
-                      <span className="font-medium text-foreground">
-                        {account.display_name} ({account.provider})
-                      </span>
-                    </div>
-                  )}
+                  <AccountPushingBanner account={account} t={t} />
                 </div>
               )}
+
 
               {/* No account */}
               {step === "account" && !currentAccount && (

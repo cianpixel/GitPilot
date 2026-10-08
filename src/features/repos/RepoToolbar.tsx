@@ -171,7 +171,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         }),
         {
           loading: tr("toolbar.pushing", { defaultValue: "Pushing…" }),
-          success: tr("toolbar.pushed", { defaultValue: "Pushed to {{remote}}", remote }).replace("{{remote}}", remote),
+          success: tr("toolbar.pushed", { defaultValue: "Pushed to {{remote}}", remote }),
           error: tr("toolbar.pushFailed", { defaultValue: "Push failed" }),
         },
         (updateLoading) =>

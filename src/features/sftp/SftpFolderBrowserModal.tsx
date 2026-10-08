@@ -25,6 +25,12 @@ interface SftpFolderBrowserModalProps {
   onSelect: (selectedPath: string) => void;
 }
 
+function normalizeRemotePath(p: string): string {
+  const clean = cleanPath(p);
+  if (!clean) return "/";
+  return clean.startsWith("/") ? clean : `/${clean}`;
+}
+
 export function SftpFolderBrowserModal({
   isOpen,
   profile,
@@ -40,19 +46,13 @@ export function SftpFolderBrowserModal({
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const normalizePath = (p: string) => {
-    const clean = cleanPath(p);
-    if (!clean) return "/";
-    return clean.startsWith("/") ? clean : `/${clean}`;
-  };
-
   const loadDirectory = useCallback(
     async (dirPath: string) => {
       setIsLoading(true);
       setError(null);
       setSearchQuery("");
       try {
-        const norm = normalizePath(dirPath);
+        const norm = normalizeRemotePath(dirPath);
         const result = await sftp.listRemoteWithProfile(profile, norm);
         // Only keep directories and sort alphabetically
         const dirs = (result as SftpRemoteItem[])

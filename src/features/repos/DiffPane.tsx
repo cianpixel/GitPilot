@@ -41,6 +41,38 @@ export interface CommitDiffContext {
   focusFile: string;
 }
 
+const STATUS_CONFIG: Record<string, { bg: string; icon: typeof FileCode }> = {
+  added: {
+    bg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+    icon: FilePlus,
+  },
+  deleted: {
+    bg: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30",
+    icon: FileX,
+  },
+  modified: {
+    bg: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+    icon: FileCode,
+  },
+  renamed: {
+    bg: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
+    icon: FileCode,
+  },
+  copied: {
+    bg: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
+    icon: FileCode,
+  },
+  untracked: {
+    bg: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/30",
+    icon: FileQuestion,
+  },
+};
+
+const DEFAULT_STATUS_CONFIG = {
+  bg: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/30",
+  icon: FileQuestion,
+};
+
 interface Props {
   repoPath: string;
   refreshKey: number;
@@ -513,36 +545,11 @@ export function DiffPane({
   };
 
   const statusBadge = useMemo(() => {
-    const status = activeFileDiff?.status;
-    switch (status) {
-      case "added":
-        return {
-          bg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-          icon: isImageFile ? ImageIcon : FilePlus,
-        };
-      case "deleted":
-        return {
-          bg: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30",
-          icon: isImageFile ? ImageIcon : FileX,
-        };
-      case "modified":
-        return {
-          bg: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-          icon: isImageFile ? ImageIcon : FileCode,
-        };
-      case "renamed":
-      case "copied":
-        return {
-          bg: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/30",
-          icon: isImageFile ? ImageIcon : FileCode,
-        };
-      case "untracked":
-      default:
-        return {
-          bg: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/30",
-          icon: isImageFile ? ImageIcon : FileQuestion,
-        };
-    }
+    const config = STATUS_CONFIG[activeFileDiff?.status ?? ""] ?? DEFAULT_STATUS_CONFIG;
+    return {
+      bg: config.bg,
+      icon: isImageFile ? ImageIcon : config.icon,
+    };
   }, [activeFileDiff?.status, isImageFile]);
 
   const baseLabel = useMemo(() => {

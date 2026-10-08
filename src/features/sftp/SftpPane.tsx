@@ -97,15 +97,29 @@ export function SftpPane() {
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
 
-  const stats = {
-    modified: compareResults.filter((r) => r.status === "modified" && !r.is_dir).length,
-    localOnly: compareResults.filter((r) => r.status === "local_only" && !r.is_dir).length,
-    remoteOnly: compareResults.filter((r) => r.status === "remote_only" && !r.is_dir).length,
-    synced: compareResults.filter((r) => r.status === "synced" && !r.is_dir).length,
-  };
+  const { stats, totalFiles } = useMemo(() => {
+    let modified = 0;
+    let localOnly = 0;
+    let remoteOnly = 0;
+    let synced = 0;
+    let totalFiles = 0;
+
+    for (const r of compareResults) {
+      if (r.is_dir) continue;
+      totalFiles++;
+      if (r.status === "modified") modified++;
+      else if (r.status === "local_only") localOnly++;
+      else if (r.status === "remote_only") remoteOnly++;
+      else if (r.status === "synced") synced++;
+    }
+
+    return {
+      stats: { modified, localOnly, remoteOnly, synced },
+      totalFiles,
+    };
+  }, [compareResults]);
 
   const totalChanges = stats.modified + stats.localOnly + stats.remoteOnly;
-  const totalFiles = compareResults.filter((r) => !r.is_dir).length;
   const hasUpChanges = stats.modified > 0 || stats.localOnly > 0;
   const hasDownChanges = stats.modified > 0 || stats.remoteOnly > 0;
 

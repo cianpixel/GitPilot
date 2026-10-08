@@ -128,11 +128,6 @@ export function AddRepoDialog({
     }
   }, [open, selectedAccountId, accounts, globalCurrent?.id]);
 
-  const selectedAccount = useMemo(
-    () => accounts.find((a) => a.id === selectedAccountId) ?? null,
-    [accounts, selectedAccountId],
-  );
-
   // Fetch remote repos for the active account
   const fetchRemoteRepos = useCallback(
     async (accountId: string, force = false) => {
@@ -243,6 +238,27 @@ export function AddRepoDialog({
     }
   }
 
+  function handleExistingRepo(existing: (typeof repos)[number]) {
+    notify.warning(
+      t(
+        "addRepo.alreadyExists",
+        "Repository '{{name}}' is already in your list",
+        { name: existing.name },
+      ),
+    );
+    selectRepo(existing.id);
+    onClose();
+    setDest("");
+  }
+
+  async function associateAccountWithRepo(repoId?: string, accountId?: string | null) {
+    if (!repoId || !accountId) return;
+    const account = accounts.find((a) => a.id === accountId);
+    if (account) {
+      await useAccountStore.getState().setForRepo(repoId, account);
+    }
+  }
+
   // Action handlers
   async function addLocal() {
     const raw = dest.trim();
@@ -262,19 +278,11 @@ export function AddRepoDialog({
     if (paths.length === 1) {
       const existing = existingMap.get(normalizePath(paths[0]!));
       if (existing) {
-        notify.warning(
-          t(
-            "addRepo.alreadyExists",
-            "Repository '{{name}}' is already in your list",
-            { name: existing.name },
-          ),
-        );
-        selectRepo(existing.id);
-        onClose();
-        setDest("");
+        handleExistingRepo(existing);
         return;
       }
     } else if (paths.length > 1) {
+
       const newPaths: string[] = [];
       const alreadyPresent: typeof repos = [];
       for (const p of paths) {
@@ -351,15 +359,7 @@ export function AddRepoDialog({
     const cleanDest = cleanPath(dest);
     const existing = repos.find((r) => pathsEqual(r.path, cleanDest));
     if (existing) {
-      notify.warning(
-        t(
-          "addRepo.alreadyExists",
-          "Repository '{{name}}' is already in your list",
-          { name: existing.name },
-        ),
-      );
-      selectRepo(existing.id);
-      onClose();
+      handleExistingRepo(existing);
       return;
     }
 
@@ -379,12 +379,7 @@ export function AddRepoDialog({
       successToastParams: rawName ? { name: rawName } : undefined,
       onSuccess: async (finalDest) => {
         const record = await addRepo(finalDest);
-        if (cloneUrlAccountId && record?.id) {
-          const account = accounts.find((a) => a.id === cloneUrlAccountId);
-          if (account) {
-            await useAccountStore.getState().setForRepo(record.id, account);
-          }
-        }
+        await associateAccountWithRepo(record?.id, cloneUrlAccountId);
         setUrl("");
         setDest("");
       },
@@ -407,17 +402,10 @@ export function AddRepoDialog({
     }
     const existing = repos.find((r) => pathsEqual(r.path, finalDest));
     if (existing) {
-      notify.warning(
-        t(
-          "addRepo.alreadyExists",
-          "Repository '{{name}}' is already in your list",
-          { name: existing.name },
-        ),
-      );
-      selectRepo(existing.id);
-      onClose();
+      handleExistingRepo(existing);
       return;
     }
+
 
     const cloneUrl = selectedRepo.html_url.endsWith(".git")
       ? selectedRepo.html_url
@@ -432,10 +420,8 @@ export function AddRepoDialog({
       successToastParams: { name: selectedRepo.name },
       onSuccess: async (d) => {
         const record = await addRepo(d);
-        if (setAsPreferred && selectedAccountId && record?.id) {
-          if (selectedAccount) {
-            await useAccountStore.getState().setForRepo(record.id, selectedAccount);
-          }
+        if (setAsPreferred) {
+          await associateAccountWithRepo(record?.id, selectedAccountId);
         }
       },
     });
