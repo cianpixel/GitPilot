@@ -98,3 +98,17 @@ impl From<anyhow::Error> for CommandError {
 }
 
 pub type CommandResult<T> = Result<T, CommandError>;
+
+/// Helper to run a blocking closure on Tokio's blocking threadpool and
+/// map task/IO errors to a `CommandResult`.
+pub async fn blocking<F, R, E>(f: F) -> CommandResult<R>
+where
+    F: FnOnce() -> Result<R, E> + Send + 'static,
+    R: Send + 'static,
+    E: Into<CommandError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| CommandError::Internal(e.to_string()))?
+        .map_err(Into::into)
+}
