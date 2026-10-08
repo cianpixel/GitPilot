@@ -771,8 +771,7 @@ pub async fn sftp_detect_vscode_config(
         .map_err(|e| CommandError::Io(format!("Failed to read .vscode/sftp.json: {}", e)))?;
 
     let clean_json = strip_json_comments(&raw_content);
-    let parsed: serde_json::Value = serde_json::from_str(&clean_json)
-        .map_err(|e| CommandError::Internal(format!("Failed to parse .vscode/sftp.json: {}", e)))?;
+    let parsed: serde_json::Value = serde_json::from_str(&clean_json)?;
 
     let now = chrono::Utc::now();
     let mut profiles = Vec::new();

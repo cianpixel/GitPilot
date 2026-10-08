@@ -2416,7 +2416,7 @@ function ContextMenu({
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
-    notify.success(`${label} copied`);
+    notify.success(t("common.copiedLabel", "{{label}} copied", { label }));
     onClose();
   };
 

@@ -230,13 +230,12 @@ pub async fn generate_commit_message(
     state: State<'_, AppState>,
     input: GenerateInput,
 ) -> CommandResult<CommitMessageResult> {
-    // Borrow the client for the duration of the call; no clone needed.
-    let has_client = state.ai.read().await.client.is_some();
-    if !has_client {
-        return Err(crate::commands::CommandError::Ai(
-            "AI provider not configured yet".into(),
-        ));
+    let client = {
+        let ai = state.ai.read().await;
+        ai.client.clone()
     }
+    .ok_or_else(|| crate::commands::CommandError::Ai("AI provider not configured yet".into()))?;
+
     let (style_learning_enabled, max_diff_chars) = db::ai_settings::get_active(&state.db)
         .ok()
         .flatten()
@@ -272,16 +271,6 @@ pub async fn generate_commit_message(
     let app_clone = app.clone();
     let correlation_clone = correlation.clone();
 
-    // Temporarily take the client out so we can call its (async, consuming
-    // by ref) method without holding the read lock across await points.
-    let client = state
-        .ai
-        .write()
-        .await
-        .client
-        .take()
-        .ok_or_else(|| crate::commands::CommandError::Ai("AI provider missing".into()))?;
-
     let result = client
         .generate(&req, &mut move |chunk: CommitMessageChunk| {
             let _ = app_clone.emit(
@@ -293,9 +282,6 @@ pub async fn generate_commit_message(
             );
         })
         .await;
-
-    // Put the client back.
-    state.ai.write().await.client = Some(client);
 
     Ok(result?)
 }

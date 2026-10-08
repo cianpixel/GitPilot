@@ -3,7 +3,7 @@
 
 use crate::commands::{blocking, CommandError, CommandResult};
 use crate::state::AppState;
-use gitpilot_accounts::{KeyringStore, Provider};
+use gitpilot_accounts::KeyringStore;
 use gitpilot_db as db;
 use gitpilot_git_core as gc;
 use secrecy::ExposeSecret;
@@ -56,10 +56,7 @@ fn resolve_credentials(state: &AppState, account_id: Option<&str>) -> gc::Creden
             return gc::Credentials::default();
         }
     };
-    let username = match acct.provider {
-        Provider::Github => "x-access-token",
-        Provider::Gitlab => "oauth2",
-    };
+    let username = acct.provider.https_username();
     tracing::debug!(
         "resolve_credentials: using {username} for provider {:?}",
         acct.provider
@@ -355,34 +352,37 @@ pub struct DeleteFilesInput {
 
 #[tauri::command]
 pub async fn delete_files(input: DeleteFilesInput) -> CommandResult<()> {
-    let base = if let Ok(handle) = gc::RepoHandle::open(&input.repo_path) {
-        handle
-            .with(|r| Ok(r.workdir().map(|p| p.to_path_buf())))
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| std::path::PathBuf::from(&input.repo_path))
-    } else {
-        std::path::PathBuf::from(&input.repo_path)
-    };
-
-    for p in &input.paths {
-        let clean_path = sanitize_relative_path(p);
-        let p_buf = std::path::PathBuf::from(&clean_path);
-        let full = if p_buf.is_absolute() {
-            p_buf
+    blocking(move || -> CommandResult<()> {
+        let base = if let Ok(handle) = gc::RepoHandle::open(&input.repo_path) {
+            handle
+                .with(|r| Ok(r.workdir().map(|p| p.to_path_buf())))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| std::path::PathBuf::from(&input.repo_path))
         } else {
-            base.join(clean_path)
+            std::path::PathBuf::from(&input.repo_path)
         };
 
-        if full.exists() && trash::delete(&full).is_err() {
-            if full.is_dir() {
-                let _ = std::fs::remove_dir_all(&full);
+        for p in &input.paths {
+            let clean_path = sanitize_relative_path(p);
+            let p_buf = std::path::PathBuf::from(&clean_path);
+            let full = if p_buf.is_absolute() {
+                p_buf
             } else {
-                let _ = std::fs::remove_file(&full);
+                base.join(clean_path)
+            };
+
+            if full.exists() && trash::delete(&full).is_err() {
+                if full.is_dir() {
+                    let _ = std::fs::remove_dir_all(&full);
+                } else {
+                    let _ = std::fs::remove_file(&full);
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -395,7 +395,7 @@ pub struct OpenFileManagerInput {
 pub async fn open_in_file_manager(input: OpenFileManagerInput) -> CommandResult<()> {
     let base = PathBuf::from(&input.repo_path);
     let mut target = match input.rel_path.as_deref() {
-        Some(rel) if !rel.is_empty() => base.join(rel),
+        Some(rel) if !rel.is_empty() => resolve_repo_child_path(&base, rel),
         _ => base.clone(),
     };
 
@@ -465,7 +465,7 @@ pub struct OpenEditorInput {
 
 #[tauri::command]
 pub async fn open_in_editor(input: OpenEditorInput) -> CommandResult<()> {
-    let full = PathBuf::from(&input.repo_path).join(&input.rel_path);
+    let full = resolve_repo_child_path(Path::new(&input.repo_path), &input.rel_path);
     #[cfg(target_os = "windows")]
     {
         let clean_path = full.to_string_lossy().replace('/', "\\");
@@ -1167,80 +1167,83 @@ pub async fn bump_project_version(
     repo_path: String,
     new_version: String,
 ) -> CommandResult<Vec<String>> {
-    let repo_dir = std::path::Path::new(&repo_path);
-    let mut modified = Vec::new();
+    blocking(move || -> CommandResult<Vec<String>> {
+        let repo_dir = std::path::Path::new(&repo_path);
+        let mut modified = Vec::new();
 
-    // 1. package.json
-    let pkg = repo_dir.join("package.json");
-    if pkg.exists() {
-        if let Ok(c) = std::fs::read_to_string(&pkg) {
-            if let Some(new_c) = update_json_version(&c, &new_version) {
-                if std::fs::write(&pkg, new_c).is_ok() {
-                    modified.push("package.json".to_string());
-                }
-            }
-        }
-    }
-
-    // 2. tauri.conf.json
-    let tauri_paths = [
-        repo_dir.join("tauri.conf.json"),
-        repo_dir.join("src-tauri").join("tauri.conf.json"),
-        repo_dir
-            .join("src-tauri")
-            .join("crates")
-            .join("app")
-            .join("tauri.conf.json"),
-    ];
-    for tp in tauri_paths {
-        if tp.exists() {
-            if let Ok(c) = std::fs::read_to_string(&tp) {
+        // 1. package.json
+        let pkg = repo_dir.join("package.json");
+        if pkg.exists() {
+            if let Ok(c) = std::fs::read_to_string(&pkg) {
                 if let Some(new_c) = update_json_version(&c, &new_version) {
-                    if std::fs::write(&tp, new_c).is_ok() {
-                        let rel = tp
-                            .strip_prefix(repo_dir)
-                            .unwrap_or(&tp)
-                            .display()
-                            .to_string();
-                        if !modified.contains(&rel) {
-                            modified.push(rel);
+                    if std::fs::write(&pkg, new_c).is_ok() {
+                        modified.push("package.json".to_string());
+                    }
+                }
+            }
+        }
+
+        // 2. tauri.conf.json
+        let tauri_paths = [
+            repo_dir.join("tauri.conf.json"),
+            repo_dir.join("src-tauri").join("tauri.conf.json"),
+            repo_dir
+                .join("src-tauri")
+                .join("crates")
+                .join("app")
+                .join("tauri.conf.json"),
+        ];
+        for tp in tauri_paths {
+            if tp.exists() {
+                if let Ok(c) = std::fs::read_to_string(&tp) {
+                    if let Some(new_c) = update_json_version(&c, &new_version) {
+                        if std::fs::write(&tp, new_c).is_ok() {
+                            let rel = tp
+                                .strip_prefix(repo_dir)
+                                .unwrap_or(&tp)
+                                .display()
+                                .to_string();
+                            if !modified.contains(&rel) {
+                                modified.push(rel);
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    // 3. Cargo.toml
-    let cargo_paths = [
-        repo_dir.join("Cargo.toml"),
-        repo_dir.join("src-tauri").join("Cargo.toml"),
-        repo_dir
-            .join("src-tauri")
-            .join("crates")
-            .join("app")
-            .join("Cargo.toml"),
-    ];
-    for cp in cargo_paths {
-        if cp.exists() {
-            if let Ok(c) = std::fs::read_to_string(&cp) {
-                if let Some(new_c) = update_cargo_version(&c, &new_version) {
-                    if std::fs::write(&cp, new_c).is_ok() {
-                        let rel = cp
-                            .strip_prefix(repo_dir)
-                            .unwrap_or(&cp)
-                            .display()
-                            .to_string();
-                        if !modified.contains(&rel) {
-                            modified.push(rel);
+        // 3. Cargo.toml
+        let cargo_paths = [
+            repo_dir.join("Cargo.toml"),
+            repo_dir.join("src-tauri").join("Cargo.toml"),
+            repo_dir
+                .join("src-tauri")
+                .join("crates")
+                .join("app")
+                .join("Cargo.toml"),
+        ];
+        for cp in cargo_paths {
+            if cp.exists() {
+                if let Ok(c) = std::fs::read_to_string(&cp) {
+                    if let Some(new_c) = update_cargo_version(&c, &new_version) {
+                        if std::fs::write(&cp, new_c).is_ok() {
+                            let rel = cp
+                                .strip_prefix(repo_dir)
+                                .unwrap_or(&cp)
+                                .display()
+                                .to_string();
+                            if !modified.contains(&rel) {
+                                modified.push(rel);
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    Ok(modified)
+        Ok(modified)
+    })
+    .await
 }
 
 // ----- Workspace File Explorer & Code Editor Commands -----
@@ -1274,18 +1277,21 @@ pub struct CreatePathInput {
 
 #[tauri::command]
 pub async fn create_file_or_dir(input: CreatePathInput) -> CommandResult<()> {
-    let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
-    if input.is_dir {
-        std::fs::create_dir_all(&full_path)?;
-    } else {
-        if let Some(parent) = full_path.parent() {
-            std::fs::create_dir_all(parent)?;
+    blocking(move || -> CommandResult<()> {
+        let full_path = resolve_repo_child_path(Path::new(&input.repo_path), &input.path);
+        if input.is_dir {
+            std::fs::create_dir_all(&full_path)?;
+        } else {
+            if let Some(parent) = full_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            if !full_path.exists() {
+                std::fs::write(&full_path, b"")?;
+            }
         }
-        if !full_path.exists() {
-            std::fs::write(&full_path, b"")?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1297,15 +1303,18 @@ pub struct RenamePathInput {
 
 #[tauri::command]
 pub async fn rename_project_path(input: RenamePathInput) -> CommandResult<()> {
-    let repo_base = Path::new(&input.repo_path);
-    let old_full = resolve_repo_child_path(repo_base, &input.old_path);
-    let new_full = resolve_repo_child_path(repo_base, &input.new_path);
+    blocking(move || -> CommandResult<()> {
+        let repo_base = Path::new(&input.repo_path);
+        let old_full = resolve_repo_child_path(repo_base, &input.old_path);
+        let new_full = resolve_repo_child_path(repo_base, &input.new_path);
 
-    if let Some(parent) = new_full.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::rename(&old_full, &new_full)?;
-    Ok(())
+        if let Some(parent) = new_full.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(&old_full, &new_full)?;
+        Ok(())
+    })
+    .await
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -1361,85 +1370,88 @@ pub struct CopyPathsResult {
 
 #[tauri::command]
 pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPathsResult> {
-    let repo_base = PathBuf::from(&input.repo_path);
-    let clean_target = sanitize_relative_path(&input.target_dir);
-    let target_dir_path = if clean_target.is_empty() {
-        repo_base.clone()
-    } else {
-        repo_base.join(clean_target)
-    };
-
-    std::fs::create_dir_all(&target_dir_path)?;
-
-    let mut affected_paths = Vec::new();
-
-    for src_raw in input.sources {
-        let src_raw = src_raw.trim();
-        if src_raw.is_empty() {
-            continue;
-        }
-
-        let src_path = if Path::new(src_raw).is_absolute() {
-            PathBuf::from(src_raw)
+    blocking(move || -> CommandResult<CopyPathsResult> {
+        let repo_base = PathBuf::from(&input.repo_path);
+        let clean_target = sanitize_relative_path(&input.target_dir);
+        let target_dir_path = if clean_target.is_empty() {
+            repo_base.clone()
         } else {
-            resolve_repo_child_path(&repo_base, src_raw)
+            repo_base.join(clean_target)
         };
 
-        if !src_path.exists() {
-            continue;
-        }
+        std::fs::create_dir_all(&target_dir_path)?;
 
-        let file_name = match src_path.file_name() {
-            Some(n) => n,
-            None => continue,
-        };
+        let mut affected_paths = Vec::new();
 
-        let is_dir = src_path.is_dir();
-        let direct_dest = target_dir_path.join(file_name);
-
-        if input.is_cut {
-            if src_path == direct_dest {
+        for src_raw in input.sources {
+            let src_raw = src_raw.trim();
+            if src_raw.is_empty() {
                 continue;
             }
-            let final_dest = if direct_dest.exists() {
-                get_non_conflicting_dest(&direct_dest)
+
+            let src_path = if Path::new(src_raw).is_absolute() {
+                PathBuf::from(src_raw)
             } else {
-                direct_dest
+                resolve_repo_child_path(&repo_base, src_raw)
             };
 
-            if std::fs::rename(&src_path, &final_dest).is_err() {
+            if !src_path.exists() {
+                continue;
+            }
+
+            let file_name = match src_path.file_name() {
+                Some(n) => n,
+                None => continue,
+            };
+
+            let is_dir = src_path.is_dir();
+            let direct_dest = target_dir_path.join(file_name);
+
+            if input.is_cut {
+                if src_path == direct_dest {
+                    continue;
+                }
+                let final_dest = if direct_dest.exists() {
+                    get_non_conflicting_dest(&direct_dest)
+                } else {
+                    direct_dest
+                };
+
+                if std::fs::rename(&src_path, &final_dest).is_err() {
+                    if is_dir {
+                        copy_dir_all(&src_path, &final_dest)?;
+                        let _ = std::fs::remove_dir_all(&src_path);
+                    } else {
+                        std::fs::copy(&src_path, &final_dest)?;
+                        let _ = std::fs::remove_file(&src_path);
+                    }
+                }
+
+                if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
+                    affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            } else {
+                let final_dest = get_non_conflicting_dest(&direct_dest);
                 if is_dir {
                     copy_dir_all(&src_path, &final_dest)?;
-                    let _ = std::fs::remove_dir_all(&src_path);
                 } else {
                     std::fs::copy(&src_path, &final_dest)?;
-                    let _ = std::fs::remove_file(&src_path);
+                }
+
+                if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
+                    affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
                 }
             }
-
-            if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
-                affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
-            }
-        } else {
-            let final_dest = get_non_conflicting_dest(&direct_dest);
-            if is_dir {
-                copy_dir_all(&src_path, &final_dest)?;
-            } else {
-                std::fs::copy(&src_path, &final_dest)?;
-            }
-
-            if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
-                affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
-            }
         }
-    }
 
-    Ok(CopyPathsResult { affected_paths })
+        Ok(CopyPathsResult { affected_paths })
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn scan_project_tree(repo_path: String) -> CommandResult<Vec<gc::ProjectFileEntry>> {
-    Ok(gc::scan_project_tree(&repo_path)?)
+    blocking(move || -> CommandResult<_> { Ok(gc::scan_project_tree(&repo_path)?) }).await
 }
 
 #[tauri::command]
@@ -1447,10 +1459,10 @@ pub async fn read_project_directory(
     repo_path: String,
     relative_path: Option<String>,
 ) -> CommandResult<Vec<gc::ProjectFileEntry>> {
-    Ok(gc::read_project_directory(
-        &repo_path,
-        relative_path.as_deref(),
-    )?)
+    blocking(move || -> CommandResult<_> {
+        Ok(gc::read_project_directory(&repo_path, relative_path.as_deref())?)
+    })
+    .await
 }
 
 #[tauri::command]

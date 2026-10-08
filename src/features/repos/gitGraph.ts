@@ -38,13 +38,18 @@ export interface GraphRowData {
   maxLane: number;
 }
 
+export interface CommitGraphResult {
+  graphMap: Map<string, GraphRowData>;
+  totalMaxLanes: number;
+}
+
 /**
  * Computes topological lane assignments and connection paths for a chronological
  * list of commits (from newest to oldest), with IntelliJ-style unpushed commit differentiation.
  */
-export function computeCommitGraph(commits: ipc.CommitInfo[]): Map<string, GraphRowData> {
+export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult {
   const result = new Map<string, GraphRowData>();
-  if (commits.length === 0) return result;
+  if (commits.length === 0) return { graphMap: result, totalMaxLanes: 0 };
 
   // 1. Identify pushed commits by finding remote tracking refs and tracing their ancestors
   const remoteCommitIds = new Set<string>();
@@ -221,5 +226,5 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): Map<string, Graph
     });
   }
 
-  return result;
+  return { graphMap: result, totalMaxLanes: globalMaxLane };
 }

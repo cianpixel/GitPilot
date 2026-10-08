@@ -160,6 +160,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   currentRepoPathRef.current = repoPath;
   const prevRepoPathRef = useRef(repoPath);
   const inFlightDirsRef = useRef<Set<string>>(new Set());
+  const projectTreeCacheRef = useRef<{ repo: string; list: ipc.ProjectFileEntry[] } | null>(null);
 
   // Load a single folder on demand (< 1ms)
   const loadDirectory = useCallback(
@@ -217,6 +218,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
     if (repoChanged) {
       inFlightDirsRef.current.clear();
+      projectTreeCacheRef.current = null;
       setFolderLimits({});
       setSearchMatches(null);
       setSearchQuery("");
@@ -267,6 +269,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             const folder = lastSlash >= 0 ? p.substring(0, lastSlash) : "";
             affectedFolders.add(folder);
           }
+
+          // Invalidate tree scan cache on fs changes
+          projectTreeCacheRef.current = null;
 
           // Only reload affected folder if it is root or currently expanded
           for (const f of affectedFolders) {
@@ -364,7 +369,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     expandAllFolders(allExpanded);
   }, [dirMap, expandAllFolders]);
 
-  // Search on-demand
+  // Search on-demand with in-memory cache to avoid repeated disk traversals
   useEffect(() => {
     if (!searchQuery.trim() || !repoPath) {
       setSearchMatches(null);
@@ -376,7 +381,14 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     const timer = setTimeout(async () => {
       const t0 = performance.now();
       try {
-        const list = await ipc.editor.scanProjectTree(repoPath);
+        let list: ipc.ProjectFileEntry[];
+        if (projectTreeCacheRef.current && projectTreeCacheRef.current.repo === repoPath) {
+          list = projectTreeCacheRef.current.list;
+        } else {
+          list = await ipc.editor.scanProjectTree(repoPath);
+          projectTreeCacheRef.current = { repo: repoPath, list };
+        }
+
         const matches = list.filter((e) => e.path.toLowerCase().includes(q));
         const elapsed = performance.now() - t0;
         console.log(
@@ -1114,7 +1126,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         profile.remote_path,
         paths,
       );
-      notify.success(`Uploaded ${count} file(s) to server.`);
+      notify.success(
+        t("sftp.uploadedCount", "Uploaded {{count}} file(s) to server.", { count }),
+      );
       void useSftpStore.getState().markPendingRemoteTabReloads(repoPath, paths);
     } catch (err: unknown) {
       const msg = notify.fromError(err);

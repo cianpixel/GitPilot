@@ -143,9 +143,7 @@ pub async fn export_backup_data(
         .map(|p| !p.trim().is_empty())
         .unwrap_or(false);
 
-    let json_str = serde_json::to_string_pretty(&backup).map_err(|e| {
-        crate::commands::CommandError::Internal(format!("JSON serialization error: {e}"))
-    })?;
+    let json_str = serde_json::to_string_pretty(&backup)?;
 
     if is_pwd_provided {
         let pwd = password.unwrap();
@@ -237,8 +235,7 @@ pub async fn import_backup_data(
         input.content.clone()
     };
 
-    let backup: BackupDataV1 = serde_json::from_str(&json_str)
-        .map_err(|e| crate::commands::CommandError::Internal(format!("JSON parse error: {e}")))?;
+    let backup: BackupDataV1 = serde_json::from_str(&json_str)?;
 
     let mut report = import_backup(&state.db, backup.clone(), input.mode, input.options.clone())?;
 

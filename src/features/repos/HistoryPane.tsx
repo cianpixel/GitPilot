@@ -231,14 +231,10 @@ export function HistoryPane({
   }, [log, filter]);
 
   // Compute graph lanes and lines for the commit history
-  const graphMap = useMemo(() => computeCommitGraph(filtered), [filtered]);
-  const totalMaxLanes = useMemo(() => {
-    let max = 0;
-    for (const item of graphMap.values()) {
-      if (item.maxLane > max) max = item.maxLane;
-    }
-    return max;
-  }, [graphMap]);
+  const { graphMap, totalMaxLanes } = useMemo(
+    () => computeCommitGraph(filtered),
+    [filtered],
+  );
 
   // Virtual slicing calculations for bottom mode
   const totalBottomHeight = filtered.length * BOTTOM_ROW_HEIGHT;
@@ -259,8 +255,10 @@ export function HistoryPane({
   function copySha(sha: string) {
     navigator.clipboard
       .writeText(sha)
-      .then(() => notify.success(`Copied ${sha.slice(0, 7)}`))
-      .catch(() => notify.error("Copy failed"));
+      .then(() =>
+        notify.success(t("history.copiedSha", "Copied {{sha}}", { sha: sha.slice(0, 7) })),
+      )
+      .catch(() => notify.error(t("common.copyFailed", "Copy failed")));
   }
 
   if (!repo) return null;
@@ -896,7 +894,7 @@ function CommitDetailPanel({
         setTimeout(() => setCopiedSha(false), 1800);
         notify.success(t("history.detail.copySha", "Copied full SHA"));
       })
-      .catch(() => notify.error("Copy failed"));
+      .catch(() => notify.error(t("common.copyFailed", "Copy failed")));
   }
 
   async function checkoutFile(path: string) {

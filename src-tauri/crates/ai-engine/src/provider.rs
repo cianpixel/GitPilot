@@ -72,13 +72,16 @@ pub trait LlmProvider: Send + Sync {
 /// Runtime container: holds the currently selected provider behind a trait
 /// object so we can swap implementations without leaking generics through the
 /// Tauri command layer.
+#[derive(Clone)]
 pub struct LlmClient {
-    inner: Box<dyn LlmProvider>,
+    inner: std::sync::Arc<dyn LlmProvider>,
 }
 
 impl LlmClient {
     pub fn new(provider: Box<dyn LlmProvider>) -> Self {
-        Self { inner: provider }
+        Self {
+            inner: std::sync::Arc::from(provider),
+        }
     }
 
     pub fn provider_name(&self) -> &'static str {

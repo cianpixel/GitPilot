@@ -880,7 +880,7 @@ export function DiffPane({
           {contentLoading && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 backdrop-blur-[1px] text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary mr-2" />
-              <span>Loading diff…</span>
+              <span>{t("diff.loadingDiff", "Loading diff…")}</span>
             </div>
           )}
           <div ref={setEditorContainer} className="h-full w-full overflow-hidden" />
