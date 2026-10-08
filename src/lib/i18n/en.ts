@@ -18,6 +18,7 @@ export default {
     noChanges: "Working tree clean",
     destHint: "Pick a folder first",
     cloneHint: "URL and destination are required",
+    noMatchingFiles: "No matching files",
   },
   actions: {
     add: "Add",
@@ -151,6 +152,9 @@ export default {
     untrackedHint: "Untracked file (newly created)",
     returnWorkingTree: "Return to Working Tree diff",
     copyPath: "Copy path",
+    loadingDiff: "Loading diff…",
+    stagedSuccess: "Staged {{path}}",
+    unstagedSuccess: "Unstaged {{path}}",
   },
   imageDiff: {
     zoomOut: "Zoom out",
@@ -189,6 +193,8 @@ export default {
     copySha: "Copy SHA",
     copyFullSha: "Copy full SHA",
     copyPath: "Copy relative file path",
+    pathCopied: "Copied path: {{path}}",
+    filterFiles: "Filter changed files…",
     resetBranch: "Reset branch to this commit",
     detail: {
       loading: "Loading commit…",
@@ -299,6 +305,9 @@ export default {
     expandAll: "Expand all",
     collapseAll: "Collapse all",
     clearSearch: "Clear search",
+    clear: "Clear",
+    copyFailed: "Copy failed",
+    copiedPath: "Copied path: {{path}}",
   },
   err: {
     notGitRepo: "This folder is not a Git repository. Click \"Initialize Git Repository\" in the Changes pane to start tracking changes.",

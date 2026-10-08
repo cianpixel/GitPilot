@@ -1480,9 +1480,9 @@ function FileGroupList({
       .then(() => {
         setCopiedPath(p);
         setTimeout(() => setCopiedPath(null), 1500);
-        notify.success(`Copied path: ${p}`);
+        notify.success(t("history.pathCopied", "Copied path: {{path}}", { path: p }));
       })
-      .catch(() => notify.error("Copy failed"));
+      .catch(() => notify.error(t("common.copyFailed", "Copy failed")));
   }
 
   return (
@@ -1579,7 +1579,7 @@ function FileGroupList({
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter changed files…"
+              placeholder={t("history.filterFiles", "Filter changed files…")}
               className="h-5.5 w-full rounded border border-border/50 bg-background pl-5 pr-5 text-[11px] outline-none ring-primary/40 focus:ring-1"
             />
             {filter && (
@@ -1602,7 +1602,7 @@ function FileGroupList({
       >
         {filteredFiles.length === 0 ? (
           <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-            No matching files
+            {t("empty.noMatchingFiles", "No matching files")}
           </div>
         ) : viewMode === "tree" ? (
           <div className="p-1 flex flex-col gap-0.5">

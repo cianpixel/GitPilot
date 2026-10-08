@@ -129,7 +129,7 @@ export function SftpFolderBrowserModal({
             <button
               onClick={() => loadDirectory("/")}
               className="p-1.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              title="Root (/)"
+              title={t("sftp.rootPath", "Root (/)")}
             >
               <Home className="size-3.5" />
             </button>
@@ -137,7 +137,7 @@ export function SftpFolderBrowserModal({
               onClick={navigateUp}
               disabled={currentDir === "/" || isLoading}
               className="p-1.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors cursor-pointer"
-              title="Up one level"
+              title={t("sftp.upOneLevel", "Up one level")}
             >
               <ArrowUp className="size-3.5" />
             </button>
@@ -145,7 +145,7 @@ export function SftpFolderBrowserModal({
               onClick={() => loadDirectory(currentDir)}
               disabled={isLoading}
               className="p-1.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              title="Refresh"
+              title={t("actions.refresh", "Refresh")}
             >
               <RefreshCw className={cn("size-3.5", isLoading && "animate-spin")} />
             </button>
@@ -194,7 +194,7 @@ export function SftpFolderBrowserModal({
                 type="button"
                 onClick={() => setSearchQuery("")}
                 className="absolute right-2 p-0.5 rounded-full hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
-                title="Clear search"
+                title={t("sftp.clearSearch", "Clear search")}
               >
                 <X className="size-3" />
               </button>
@@ -225,7 +225,7 @@ export function SftpFolderBrowserModal({
               <Folder className="size-8 stroke-1 text-muted-foreground/40 mb-1" />
               <p className="text-xs">{t("sftp.noSubfolders", "No subdirectories in this folder")}</p>
               <p className="text-[11px] text-muted-foreground/70 mt-1">
-                You can select this folder as your target remote path.
+                {t("sftp.canSelectFolderHint", "You can select this folder as your target remote path.")}
               </p>
             </div>
           ) : filteredItems.length === 0 ? (
@@ -269,9 +269,9 @@ export function SftpFolderBrowserModal({
                         loadDirectory(dir.path);
                       }}
                       className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground text-[11px] flex items-center gap-0.5 cursor-pointer"
-                      title="Open folder"
+                      title={t("sftp.openFolder", "Open folder")}
                     >
-                      <span>Open</span>
+                      <span>{t("common.open", "Open")}</span>
                       <ChevronRight className="size-3" />
                     </button>
                   </div>

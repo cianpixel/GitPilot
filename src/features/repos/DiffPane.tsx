@@ -341,11 +341,11 @@ export function DiffPane({
     try {
       if (isStageAction) {
         await ipc.repos.stage(repoPath, [path]);
-        notify.success(`+ ${path}`);
+        notify.success(t("diff.stagedSuccess", "Staged {{path}}", { path }));
         onTargetChange?.("index_vs_head");
       } else {
         await ipc.repos.unstage(repoPath, [path]);
-        notify.success(`- ${path}`);
+        notify.success(t("diff.unstagedSuccess", "Unstaged {{path}}", { path }));
         onTargetChange?.("working_tree_vs_index");
       }
       onRefresh?.();
@@ -363,8 +363,11 @@ export function DiffPane({
       .then(() => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
+        notify.success(t("history.pathCopied", "Copied path: {{path}}", { path: activeFileDiff.path }));
       })
-      .catch(() => { });
+      .catch(() => {
+        notify.error(t("common.copyFailed", "Copy failed"));
+      });
   }
 
   const isStaged = target === "index_vs_head";
