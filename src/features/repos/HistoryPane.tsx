@@ -139,7 +139,7 @@ export function HistoryPane({
     try {
       const l = await ipc.repos.commitLog(repo.path, 300, null, allRefs);
       setLog(l.commits);
-      notify.success(t("toast.refreshed", "Refreshed"));
+      notify.success(t("common.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(e);
     } finally {

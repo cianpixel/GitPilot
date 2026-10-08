@@ -314,7 +314,7 @@ export function AddRepoDialog({
         const added = await addRepos(newPaths);
         if (added.length > 0) {
           notify.success(
-            t("toast.multipleReposAdded", `Added ${added.length} repositories`),
+            t("repos.multipleAddedSuccess", "Added {{count}} repositories", { count: added.length }),
           );
         }
         if (alreadyPresent.length > 0) {
@@ -340,7 +340,7 @@ export function AddRepoDialog({
     setBusy(true);
     try {
       await addRepo(paths[0]!);
-      notify.success(t("toast.repoAdded", "Repository added"));
+      notify.success(t("repos.addedSuccess", "Repository added"));
       onAdded?.();
       onClose();
       setDest("");
@@ -372,7 +372,7 @@ export function AddRepoDialog({
       url: url.trim(),
       dest: dest.trim(),
       accountId: cloneUrlAccountId || undefined,
-      successToastKey: rawName ? "addRepo.cloneSuccess" : "toast.repoCloned",
+      successToastKey: rawName ? "addRepo.cloneSuccess" : "repos.clonedSuccess",
       successToastFallback: rawName
         ? `Repository '${rawName}' cloned successfully`
         : "Repository cloned",
