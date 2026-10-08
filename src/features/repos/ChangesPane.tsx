@@ -533,18 +533,22 @@ export function ChangesPane({
   const totalChanges = status?.entries.length ?? 0;
   const checkedCount = checked.size;
 
-  const handleStagePaths = async (paths: string[]) => {
+  const handleStageOrUnstage = async (paths: string[], isStage: boolean) => {
     if (!repo || paths.length === 0) return;
     const effectivePaths = compressPaths(paths);
+    const actionLabel = isStage ? "Stage" : "Unstage";
 
-    console.group(`[GitPilot FE] 🚀 Stage Action (${paths.length} input paths)`);
+    console.group(`[GitPilot FE] 🚀 ${actionLabel} Action (${paths.length} input paths)`);
     console.log("Input paths:", paths);
     console.log("Effective payload sent to Rust BE:", effectivePaths);
 
     setBusyPaths((prev) => {
       const next = new Set(prev);
       if (effectivePaths[0] === "*") {
-        for (const e of [...grouped.unstaged, ...grouped.untracked]) next.add(e.path);
+        const targetGroup = isStage
+          ? [...grouped.unstaged, ...grouped.untracked]
+          : grouped.staged;
+        for (const e of targetGroup) next.add(e.path);
       } else {
         for (const p of effectivePaths) {
           if (p.endsWith("/*")) {
@@ -562,86 +566,38 @@ export function ChangesPane({
 
     try {
       const tStart = performance.now();
-      await ipc.repos.stage(repo.path, effectivePaths);
-      const stageMs = Math.round(performance.now() - tStart);
-
-      const tRef = performance.now();
-      await refresh();
-      const refreshMs = Math.round(performance.now() - tRef);
-
-      console.log(`[GitPilot FE] ✅ Stage IPC completed in ${stageMs}ms`);
-      console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
-      console.groupEnd();
-
-      notify.success(`⚡ Stage: ${stageMs}ms | Refresh: ${refreshMs}ms`);
-
-      if (selectedFile && (effectivePaths[0] === "*" || paths.includes(selectedFile))) {
-        onDiffTargetChange?.("index_vs_head");
-      }
-      onRefresh?.();
-    } catch (e) {
-      console.error("[GitPilot FE] ❌ Stage Error:", e);
-      console.groupEnd();
-      notify.error(e);
-    } finally {
-      setBusyPaths(new Set());
-    }
-  };
-
-  const handleUnstagePaths = async (paths: string[]) => {
-    if (!repo || paths.length === 0) return;
-    const effectivePaths = compressPaths(paths);
-
-    console.group(`[GitPilot FE] 🚀 Unstage Action (${paths.length} input paths)`);
-    console.log("Input paths:", paths);
-    console.log("Effective payload sent to Rust BE:", effectivePaths);
-
-    setBusyPaths((prev) => {
-      const next = new Set(prev);
-      if (effectivePaths[0] === "*") {
-        for (const e of grouped.staged) next.add(e.path);
+      if (isStage) {
+        await ipc.repos.stage(repo.path, effectivePaths);
       } else {
-        for (const p of effectivePaths) {
-          if (p.endsWith("/*")) {
-            const prefix = p.slice(0, -1);
-            for (const e of status?.entries ?? []) {
-              if (e.path.startsWith(prefix)) next.add(e.path);
-            }
-          } else {
-            next.add(p);
-          }
-        }
+        await ipc.repos.unstage(repo.path, effectivePaths);
       }
-      return next;
-    });
-
-    try {
-      const tStart = performance.now();
-      await ipc.repos.unstage(repo.path, effectivePaths);
-      const unstageMs = Math.round(performance.now() - tStart);
+      const actionMs = Math.round(performance.now() - tStart);
 
       const tRef = performance.now();
       await refresh();
       const refreshMs = Math.round(performance.now() - tRef);
 
-      console.log(`[GitPilot FE] ✅ Unstage IPC completed in ${unstageMs}ms`);
+      console.log(`[GitPilot FE] ✅ ${actionLabel} IPC completed in ${actionMs}ms`);
       console.log(`[GitPilot FE] ✅ Status Refresh completed in ${refreshMs}ms`);
       console.groupEnd();
 
-      notify.success(`⚡ Unstage: ${unstageMs}ms | Refresh: ${refreshMs}ms`);
+      notify.success(`⚡ ${actionLabel}: ${actionMs}ms | Refresh: ${refreshMs}ms`);
 
       if (selectedFile && (effectivePaths[0] === "*" || paths.includes(selectedFile))) {
-        onDiffTargetChange?.("working_tree_vs_index");
+        onDiffTargetChange?.(isStage ? "index_vs_head" : "working_tree_vs_index");
       }
       onRefresh?.();
     } catch (e) {
-      console.error("[GitPilot FE] ❌ Unstage Error:", e);
+      console.error(`[GitPilot FE] ❌ ${actionLabel} Error:`, e);
       console.groupEnd();
       notify.error(e);
     } finally {
       setBusyPaths(new Set());
     }
   };
+
+  const handleStagePaths = (paths: string[]) => handleStageOrUnstage(paths, true);
+  const handleUnstagePaths = (paths: string[]) => handleStageOrUnstage(paths, false);
 
   const handleDiscardPaths = async (paths: string[], isStaged = false) => {
     if (!repo || paths.length === 0) return;
