@@ -891,7 +891,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                             <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 flex items-center justify-between">
                               <span>{t("settings.identities.savedList", "Saved Profiles")}</span>
                               <span className="text-xs font-normal">
-                                {identityCount} {identityCount === 1 ? "profile" : "profiles"}
+                                {t("identities.count", "{{count}} identity", { count: identityCount })}
                               </span>
                             </div>
 
@@ -917,7 +917,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                         <span className="truncate">{id.name}</span>
                                         {id.is_default && (
                                           <span className="rounded bg-primary/10 px-1 py-0.2 text-[9px] font-semibold text-primary">
-                                            Default
+                                            {t("identities.defaultBadge", "Default")}
                                           </span>
                                         )}
                                       </div>
@@ -938,7 +938,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                             <span>{t("settings.identities.tipTitle", "Why use Git Identities?")}</span>
                           </div>
                           <p>
-                            Switch smoothly between your work and personal GitHub / GitLab / Bitbucket accounts without manually configuring <code className="rounded bg-muted px-1 py-0.5 text-[10px] font-mono">git config user.name</code> for each repo.
+                            {t("settings.identities.tipDesc", "Switch smoothly between your work and personal GitHub / GitLab / Bitbucket accounts without manually configuring git config user.name for each repo.")}
                           </p>
                         </div>
                       </motion.div>
@@ -997,7 +997,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                           : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                                       )}
                                     >
-                                      Free
+                                      {t("settings.ai.freeBadge", "Free")}
                                     </span>
                                   )}
                                 </div>
@@ -1120,7 +1120,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 {t("settings.ai.maxDiff", "Max diff context size")}
                               </span>
                               <span className="text-[11px] text-muted-foreground">
-                                Limit diff length sent to the LLM to prevent context overflow.
+                                {t("settings.ai.maxDiffHint", "Limit diff length sent to the LLM to prevent context overflow.")}
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
@@ -1133,7 +1133,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 value={maxDiffChars}
                                 onChange={(e) => setMaxDiffChars(Number(e.target.value))}
                               />
-                              <span className="text-xs text-muted-foreground">chars</span>
+                              <span className="text-xs text-muted-foreground">{t("settings.ai.charsUnit", "chars")}</span>
                             </div>
                           </div>
                         </div>
@@ -1160,7 +1160,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                             {saving
                               ? t("common.saving", "Saving…")
                               : justSaved
-                                ? t("actions.saved", "Saved ✓")
+                                ? t("common.saved", "Saved")
                                 : t("actions.save", "Save Changes")}
                           </button>
                         </div>

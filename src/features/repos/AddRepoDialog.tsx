@@ -682,7 +682,7 @@ export function AddRepoDialog({
                         <label className="text-xs font-medium text-muted-foreground flex items-center justify-between">
                           <span>
                             {t("addRepo.authAccount", "Authentication account")}{" "}
-                            ({t("optional", "optional")})
+                            ({t("common.optional", "optional")})
                           </span>
                         </label>
                         <select

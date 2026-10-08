@@ -393,12 +393,16 @@ export default {
     preferencesSubtitle: "Tùy chọn GitPilot",
     ai: {
       title: "AI commit message",
+      subtitle: "Nhà cung cấp LLM, model & API key",
       provider: "Nhà cung cấp",
       model: "Model",
       apiKey: "API key (lưu trong OS keyring)",
       baseUrl: "Base URL (tuỳ chọn)",
       styleLearning: "Học style từ các commit gần đây",
       maxDiff: "Giới hạn diff (ký tự)",
+      maxDiffHint: "Giới hạn độ dài diff gửi lên LLM để tránh tràn context.",
+      charsUnit: "ký tự",
+      freeBadge: "Miễn phí",
       saved: "Đã lưu cài đặt AI.",
     },
     appearance: {
@@ -425,7 +429,11 @@ export default {
       title: "Git identities",
       manage: "Quản lý git identity",
       manageHint: "Chuyển tác giả nhanh cho commit và repo.",
+      openManager: "Mở Quản lý",
+      savedList: "Hồ sơ đã lưu",
       count: "{{count}} đã lưu",
+      tipTitle: "Tại sao nên dùng Git Identities?",
+      tipDesc: "Chuyển đổi liền mạch giữa tài khoản công việc và cá nhân mà không cần cấu hình thủ công git config user.name cho từng repo.",
     },
     backup: {
       sectionTitle: "Sao lưu & Khôi phục dữ liệu",

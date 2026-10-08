@@ -47,7 +47,11 @@ fn hydrate_server_secrets(server: &mut SftpServerRecord) {
 }
 
 fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
-    hydrate_creds(&mut profile.password, &mut profile.passphrase, &profile.server_id);
+    hydrate_creds(
+        &mut profile.password,
+        &mut profile.passphrase,
+        &profile.server_id,
+    );
 }
 
 fn sync_keyring_secret(store: &KeyringStore, key: &str, secret: Option<&str>) {
@@ -176,10 +180,8 @@ pub async fn sftp_delete_profile(state: State<'_, AppState>, id: String) -> Comm
 #[tauri::command]
 pub async fn sftp_test_connection(mut profile: SftpProfileRecord) -> CommandResult<String> {
     hydrate_profile_secrets(&mut profile);
-    blocking(move || {
-        sftp::test_connection(&profile).map_err(|e| CommandError::Auth(e.to_string()))
-    })
-    .await
+    blocking(move || sftp::test_connection(&profile).map_err(|e| CommandError::Auth(e.to_string())))
+        .await
 }
 
 fn resolve_profile(state: &AppState, profile_id: &str) -> Result<SftpProfileRecord, CommandError> {
