@@ -20,6 +20,29 @@ pub struct SftpServerRecord {
     pub updated_at: DateTime<Utc>,
 }
 
+impl SftpServerRecord {
+    pub fn to_dummy_profile(&self) -> SftpProfileRecord {
+        SftpProfileRecord {
+            id: self.id.clone(),
+            server_id: self.id.clone(),
+            repo_id: None,
+            name: self.name.clone(),
+            remote_path: "/".to_string(),
+            ignore_patterns: String::new(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            server_name: Some(self.name.clone()),
+            host: self.host.clone(),
+            port: self.port,
+            username: self.username.clone(),
+            auth_type: self.auth_type.clone(),
+            key_path: self.key_path.clone(),
+            password: self.password.clone(),
+            passphrase: self.passphrase.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpProfileRecord {
     pub id: String,
