@@ -449,6 +449,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         .openTabs.find((t) => pathsEqual(t.path, node.path));
       if (existingTab) {
         useEditorStore.getState().setActiveTab(existingTab.path);
+        useEditorStore.getState().setViewMode("explorer");
         return;
       }
 
