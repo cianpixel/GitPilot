@@ -157,7 +157,7 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         }),
         {
           loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
-          success: successMessage ?? t("toolbar.pushed", { defaultValue: "Pushed to origin" }),
+          success: successMessage ?? t("toolbar.pushed", { remote: "origin", defaultValue: "Pushed to origin" }),
           error: (err) =>
             `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
         },
@@ -188,7 +188,12 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
       : `${repo.html_url}.git`;
 
     await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
-    await pushOrigin(t("share.pushed", `Pushed to ${repo.full_name}`));
+    await pushOrigin(
+      t("share.pushed", {
+        name: repo.full_name,
+        defaultValue: `Pushed to ${repo.full_name}`,
+      }),
+    );
   }
 
   async function handleCreateAndPush() {
@@ -208,9 +213,18 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
           private: newRepoPrivate,
         }),
         {
-          loading: t("share.creatingRepo", `Creating repository '${repoName}' on ${providerLabel}...`),
-          success: t("share.createdRepoSuccess", `Repository '${repoName}' created on ${providerLabel}`),
-          error: (err) => `${t("share.createRepoFailed", "Failed to create repository")}: ${notify.getErrorMessage(err)}`,
+          loading: t("share.creatingRepo", {
+            name: repoName,
+            provider: providerLabel,
+            defaultValue: `Creating repository '${repoName}' on ${providerLabel}...`,
+          }),
+          success: t("share.createdRepoSuccess", {
+            name: repoName,
+            provider: providerLabel,
+            defaultValue: `Repository '${repoName}' created on ${providerLabel}`,
+          }),
+          error: (err) =>
+            `${t("share.createRepoFailed", { defaultValue: "Failed to create repository" })}: ${notify.getErrorMessage(err)}`,
         },
       );
     } catch {
@@ -228,13 +242,24 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         : `https://github.com/${account?.username || ""}/${repoName}.git`;
 
     await setOrAddOriginRemote(effectiveRepoPath, remoteUrl);
-    await pushOrigin();
+    const targetRepoLabel = account?.username ? `${account.username}/${repoName}` : repoName;
+    await pushOrigin(
+      t("share.pushed", {
+        name: targetRepoLabel,
+        defaultValue: `Pushed to ${targetRepoLabel}`,
+      }),
+    );
   }
 
   async function handlePushExisting() {
     if (!selectedAccountId) return;
     onClose();
-    await pushOrigin();
+    await pushOrigin(
+      t("toolbar.pushed", {
+        remote: "origin",
+        defaultValue: "Pushed to origin",
+      }),
+    );
   }
 
 
