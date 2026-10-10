@@ -344,6 +344,8 @@ export default {
     clonedSuccess: "Đã clone repository",
     removedSuccess: "Đã xoá",
     allRemovedSuccess: "Đã xoá tất cả repository",
+    dropToAdd: "Thả thư mục vào đây để thêm repository",
+    dropOnSidebarHint: "Để thêm kho lưu trữ, vui lòng kéo thư mục vào danh sách Repo ở thanh bên trái.",
   },
   share: {
     checkingRepo: "Đang kiểm tra tên repository...",
@@ -848,6 +850,8 @@ export default {
     rootFolder: "Thư mục gốc",
     remoteTarget: "SFTP",
     dropCopiedSuccess: "Đã thêm {{count}} mục vào {{folder}}",
+    dropToRootTitle: "Sao chép vào thư mục gốc",
+    dropToRootHint: "Thả tệp hoặc thư mục để thêm vào {{name}}",
     saveHint: "Lưu file (Ctrl+S / ⌘S)",
     fileSaved: "Đã lưu {{name}}",
     unsaved: "Chưa lưu",
