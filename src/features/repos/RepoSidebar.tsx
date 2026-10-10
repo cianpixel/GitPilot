@@ -21,6 +21,7 @@ import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
 import { RepoManageDialog } from "@/features/repos/RepoManageDialog";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
+import { useDropRoutingStore } from "@/lib/dropRouting";
 
 
 interface Props {
@@ -44,6 +45,7 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [manageFor, setManageFor] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const isReposDropActive = useDropRoutingStore((s) => s.activeTarget?.type === "repos");
 
   const listContainerRef = useRef<HTMLUListElement | null>(null);
   const hasScrolledInitialRef = useRef(false);
@@ -191,7 +193,25 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
   }
 
   return (
-    <aside data-drop-zone="sidebar" className="flex h-full w-full flex-col bg-card/40">
+    <aside
+      data-drop-zone="repos"
+      data-drop-zone-sidebar="true"
+      onDragOver={(e) => {
+        e.preventDefault();
+        useDropRoutingStore.getState().setActiveTarget({ type: "repos" });
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          if (useDropRoutingStore.getState().activeTarget?.type === "repos") {
+            useDropRoutingStore.getState().setActiveTarget(null);
+          }
+        }
+      }}
+      className={cn(
+        "relative flex h-full w-full flex-col bg-card/40 transition-colors",
+        isReposDropActive && "ring-2 ring-primary ring-inset bg-primary/5",
+      )}
+    >
       <header className="flex items-center justify-between border-b px-4 py-3 shrink-0">
         <div className="flex items-center gap-1.5">
           <h2 className="text-sm font-semibold">{t("nav.repos")}</h2>
@@ -440,6 +460,22 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
         repoName={manageRepo?.name ?? null}
         onMutated={onRepoMutated}
       />
+
+      {/* Visual indicator when dragging folder over Repos Sidebar */}
+      <AnimatePresence>
+        {isReposDropActive && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="pointer-events-none absolute inset-x-3 bottom-3 z-30 flex items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/95 px-3 py-2 text-xs font-semibold text-primary shadow-lg backdrop-blur-xs"
+          >
+            <FolderGit2 className="size-4 animate-bounce shrink-0" />
+            <span className="truncate">{t("repos.dropToAdd", "Drop folder to add repository")}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </aside>
   );
 }

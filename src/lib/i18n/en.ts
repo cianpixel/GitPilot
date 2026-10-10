@@ -337,6 +337,8 @@ export default {
     clonedSuccess: "Repository cloned",
     removedSuccess: "Removed",
     allRemovedSuccess: "All repositories removed",
+    dropToAdd: "Drop folder to add repository",
+    dropOnSidebarHint: "To add a repository, please drop folders into the Repos sidebar on the left.",
   },
   share: {
     checkingRepo: "Checking repository availability...",
@@ -848,6 +850,8 @@ export default {
     rootFolder: "Root",
     remoteTarget: "SFTP",
     dropCopiedSuccess: "Added {{count}} item(s) to {{folder}}",
+    dropToRootTitle: "Copy into project root",
+    dropToRootHint: "Drop files or folders to add into {{name}}",
     saveHint: "Save file (Ctrl+S / ⌘S)",
     fileSaved: "Saved {{name}}",
     unsaved: "Unsaved",

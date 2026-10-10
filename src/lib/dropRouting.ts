@@ -4,6 +4,7 @@ export interface ExplorerDropTarget {
   type: "explorer";
   repoPath: string;
   folderPath: string; // relative to repoPath, or "" for root
+  isWorkspaceDrop?: boolean; // true if dropped onto the editor/diff workspace
 }
 
 export interface SftpDropTarget {
@@ -12,7 +13,11 @@ export interface SftpDropTarget {
   remotePath: string; // full remote path
 }
 
-export type DropTarget = ExplorerDropTarget | SftpDropTarget;
+export interface ReposDropTarget {
+  type: "repos";
+}
+
+export type DropTarget = ExplorerDropTarget | SftpDropTarget | ReposDropTarget;
 
 export interface InAppDragPayload {
   sourceType: "local" | "sftp";

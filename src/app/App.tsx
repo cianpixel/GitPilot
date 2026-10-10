@@ -15,6 +15,7 @@ import {
   FolderTree,
   GitBranch,
   Server,
+  FolderPlus,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
@@ -34,7 +35,7 @@ import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { ShareDialog } from "@/features/repos/ShareDialog";
-import { useDropRoutingStore } from "@/lib/dropRouting";
+import { useDropRoutingStore, type DropTarget } from "@/lib/dropRouting";
 import { CommandPalette } from "@/app/CommandPalette";
 import { ConfirmModal } from "@/features/confirm/ConfirmModal";
 import { useShortcuts } from "@/app/useShortcuts";
@@ -89,6 +90,9 @@ export default function App() {
   const openFile = useEditorStore((s) => s.openFile);
 
   const [dragOver, setDragOver] = useState(false);
+  const isWorkspaceEditorDropActive = useDropRoutingStore(
+    (s) => s.activeTarget?.type === "explorer" && s.activeTarget.isWorkspaceDrop === true,
+  );
   const [shareOpen, setShareOpen] = useState(false);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
   const [hasGitCli, setHasGitCli] = useState<boolean | null>(null);
@@ -154,9 +158,19 @@ export default function App() {
       };
     };
 
-    const getTargetFromCoords = (clientX: number, clientY: number) => {
+    const getTargetFromCoords = (clientX: number, clientY: number): DropTarget | null => {
       const el = document.elementFromPoint(clientX, clientY);
       if (!el) return null;
+
+      // 1. Repo Sidebar drop zone -> Always treat as repository management
+      if (
+        el.closest("[data-drop-zone='repos']") ||
+        el.closest("[data-drop-zone='sidebar']")
+      ) {
+        return {
+          type: "repos" as const,
+        };
+      }
 
       const rowWithFolder = el.closest("[data-folder-path]");
       if (rowWithFolder) {
@@ -204,6 +218,24 @@ export default function App() {
             profileId: profId,
             remotePath: prof?.remote_path || "/",
           };
+        }
+      }
+
+      // 5. Workspace Editor / Diff pane (Only active when in Explorer mode)
+      if (el.closest("[data-drop-zone='workspace-editor']")) {
+        const currentViewMode = useEditorStore.getState().viewMode;
+        if (currentViewMode === "explorer") {
+          const currentActiveRepo = useRepoStore
+            .getState()
+            .repos.find((r) => r.id === useRepoStore.getState().activeRepoId);
+          if (currentActiveRepo) {
+            return {
+              type: "explorer" as const,
+              repoPath: currentActiveRepo.path,
+              folderPath: "",
+              isWorkspaceDrop: true,
+            };
+          }
         }
       }
 
@@ -302,32 +334,49 @@ export default function App() {
                 })()
               : null;
 
-            if (!target) {
+            // Direct check if cursor was over the sidebar, which always overrides any stale recent target
+            const isOverSidebar = position
+              ? (() => {
+                  const { x, y } = toClientCoords(position);
+                  const el = document.elementFromPoint(x, y);
+                  return Boolean(
+                    el?.closest("[data-drop-zone='repos']") ||
+                      el?.closest("[data-drop-zone='sidebar']")
+                  );
+                })()
+              : false;
+
+            if (isOverSidebar) {
+              target = { type: "repos" };
+            } else if (!target) {
               target = useDropRoutingStore.getState().getActiveOrRecentTarget(1500);
             }
 
             // 3. Fallback when user is in explorer or sftp view and drops onto the workspace
+            // Note: If target is "repos" or cursor was over sidebar, NEVER fallback to explorer!
             const currentActiveRepo = useRepoStore
               .getState()
               .repos.find((r) => r.id === useRepoStore.getState().activeRepoId);
             const currentViewMode = useEditorStore.getState().viewMode;
 
-            if (!target && currentViewMode === "explorer" && currentActiveRepo) {
-              target = {
-                type: "explorer",
-                repoPath: currentActiveRepo.path,
-                folderPath: "",
-              };
-            } else if (!target && currentViewMode === "sftp") {
-              const sftpState = useSftpStore.getState();
-              const profId = sftpState.activeProfileId;
-              if (profId) {
-                const prof = sftpState.profiles.find((p) => p.id === profId);
+            if (target?.type !== "repos" && !isOverSidebar) {
+              if (!target && currentViewMode === "explorer" && currentActiveRepo) {
                 target = {
-                  type: "sftp",
-                  profileId: profId,
-                  remotePath: prof?.remote_path || "/",
+                  type: "explorer",
+                  repoPath: currentActiveRepo.path,
+                  folderPath: "",
                 };
+              } else if (!target && currentViewMode === "sftp") {
+                const sftpState = useSftpStore.getState();
+                const profId = sftpState.activeProfileId;
+                if (profId) {
+                  const prof = sftpState.profiles.find((p) => p.id === profId);
+                  target = {
+                    type: "sftp",
+                    profileId: profId,
+                    remotePath: prof?.remote_path || "/",
+                  };
+                }
               }
             }
 
@@ -361,7 +410,22 @@ export default function App() {
               }
             }
 
-            // 6. Otherwise: Dropped onto Repos sidebar or empty window
+            const currentRepos = useRepoStore.getState().repos;
+
+            // 6. Target is Repos sidebar or empty window (no repos loaded yet)
+            // If repositories already exist, ONLY add repository if explicitly dropped onto Repos sidebar!
+            if (currentRepos.length > 0 && target?.type !== "repos") {
+              if (folderPaths.length > 0) {
+                notify.info(
+                  t(
+                    "repos.dropOnSidebarHint",
+                    "To add a repository, please drop folders into the Repos sidebar on the left.",
+                  ),
+                );
+              }
+              return;
+            }
+
             // Only folders can be added as repositories!
             if (folderPaths.length === 0) {
               notify.warning(
@@ -373,7 +437,6 @@ export default function App() {
               return;
             }
 
-            const currentRepos = useRepoStore.getState().repos;
             const existingMap = new Map(
               currentRepos.map((r) => [normalizePath(r.path), r]),
             );
@@ -929,7 +992,59 @@ export default function App() {
                 />
 
                 {/* Pane 2: Diff Pane / Code Editor Pane */}
-                <div style={diffGridStyle} className="flex h-full min-h-0 min-w-[280px] flex-col overflow-hidden">
+                <div
+                  style={diffGridStyle}
+                  data-drop-zone={viewMode === "explorer" ? "workspace-editor" : undefined}
+                  onDragOver={(e) => {
+                    if (viewMode === "explorer" && activeRepo?.path) {
+                      e.preventDefault();
+                      useDropRoutingStore.getState().setActiveTarget({
+                        type: "explorer",
+                        repoPath: activeRepo.path,
+                        folderPath: "",
+                        isWorkspaceDrop: true,
+                      });
+                    }
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      const cur = useDropRoutingStore.getState().activeTarget;
+                      if (cur?.type === "explorer" && cur.isWorkspaceDrop) {
+                        useDropRoutingStore.getState().setActiveTarget(null);
+                      }
+                    }
+                  }}
+                  className="relative flex h-full min-h-0 min-w-[280px] flex-col overflow-hidden"
+                >
+                  {/* Drop Overlay when dragging files over Editor Workspace */}
+                  <AnimatePresence>
+                    {viewMode === "explorer" && isWorkspaceEditorDropActive && (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.98 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.98 }}
+                        transition={{ duration: 0.15 }}
+                        className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-background/90 p-6 text-center shadow-2xl backdrop-blur-sm"
+                      >
+                        <div className="flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                          <FolderPlus className="size-8 animate-bounce" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-semibold text-foreground">
+                            {t("editor.dropToRootTitle", "Sao chép vào thư mục gốc")}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {t(
+                              "editor.dropToRootHint",
+                              "Thả tệp hoặc thư mục để thêm vào {{name}}",
+                              { name: activeRepo?.name ?? "" },
+                            )}
+                          </p>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
                   {viewMode === "changes" ? (
                     <DiffPane
                       repoPath={activeRepo?.path ?? ""}
