@@ -10,6 +10,7 @@ pub mod diff;
 pub mod history_ops;
 pub mod log;
 pub mod ops;
+pub mod search;
 pub mod show;
 pub mod status;
 
@@ -35,6 +36,12 @@ pub use ops::{
     Credentials, FetchOpts, FetchProgress, FetchResult, PullOptions, PullResult, PushOpts,
     PushResult, RefUpdate, ResetKind, ResetOptions, StashEntry, StashSaveOptions, TagInfo,
     UpdatedRef,
+};
+pub use search::{
+    preview_replace_file, replace_in_project, replace_single_match, search_in_project,
+    PreviewReplaceInput, PreviewReplaceResult, ReplaceProjectInput, ReplaceResult,
+    ReplaceSingleMatchInput, SearchFileResult, SearchMatch, SearchProjectInput,
+    SearchProjectResult,
 };
 pub use show::{show as show_commit, CommitDetail};
 pub use status::{
@@ -84,6 +91,9 @@ pub enum GitError {
 
     #[error("push failed: {0}")]
     Push(String),
+
+    #[error("{0}")]
+    Generic(String),
 }
 
 pub type GitResult<T> = Result<T, GitError>;

@@ -198,8 +198,55 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const viewStatesRef = useRef<Map<string, monaco.editor.ICodeEditorViewState>>(new Map());
+
+  const pendingReveal = useEditorStore((s) => s.pendingReveal);
+  const clearPendingReveal = useEditorStore((s) => s.clearPendingReveal);
+
   const currentModelKeyRef = useRef<string | null>(null);
   const loadedPathsRef = useRef<Set<string>>(new Set());
+
+  const tryExecutePendingReveal = useCallback(() => {
+    const pr = useEditorStore.getState().pendingReveal;
+    if (!pr) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+
+    const curPath = activeTabPathRef.current;
+    if (!curPath || !pathsEqual(curPath, pr.path)) return;
+
+    const model = editor.getModel();
+    if (!model || model.isDisposed()) return;
+
+    const lineCount = model.getLineCount();
+    // If the file is still loading and has fewer lines than target, wait for load completion
+    const curModelKey = currentModelKeyRef.current ?? "";
+    if (lineCount < pr.line && !loadedPathsRef.current.has(curModelKey)) {
+      return;
+    }
+
+    const targetLine = Math.min(lineCount, Math.max(1, pr.line));
+    editor.revealLineInCenter(targetLine);
+    editor.setPosition({
+      lineNumber: targetLine,
+      column: pr.column || 1,
+    });
+    editor.focus();
+    clearPendingReveal();
+  }, [clearPendingReveal]);
+
+  const tryExecutePendingRevealRef = useRef(tryExecutePendingReveal);
+  tryExecutePendingRevealRef.current = tryExecutePendingReveal;
+
+  useEffect(() => {
+    if (!pendingReveal) return;
+    tryExecutePendingReveal();
+    const t1 = setTimeout(() => tryExecutePendingRevealRef.current(), 60);
+    const t2 = setTimeout(() => tryExecutePendingRevealRef.current(), 180);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [pendingReveal, activeTabPath, tryExecutePendingReveal]);
   const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
   const promptingPathsRef = useRef<Set<string>>(new Set());
   const isSettingModelRef = useRef(false);
@@ -535,6 +582,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
                 isSettingModelRef.current = false;
               }
             }
+            tryExecutePendingRevealRef.current();
           } else {
             // Check if content on disk actually changed compared to the last known disk version
             const lastKnownDisk = lastKnownDiskContentRef.current.get(modelKey);
@@ -753,6 +801,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         if (savedViewState) {
           editor.restoreViewState(savedViewState);
         }
+        tryExecutePendingRevealRef.current();
       }
       if (document.activeElement?.closest("[data-editor-pane]")) {
         editor.focus();
