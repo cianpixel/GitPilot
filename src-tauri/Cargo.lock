@@ -1550,6 +1550,7 @@ dependencies = [
  "chrono",
  "git2",
  "ignore",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

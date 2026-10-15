@@ -1510,3 +1510,27 @@ pub async fn unwatch_repo(
     }
     Ok(())
 }
+
+#[tauri::command]
+pub async fn search_project(
+    input: gc::SearchProjectInput,
+) -> CommandResult<gc::SearchProjectResult> {
+    blocking(move || -> CommandResult<_> { Ok(gc::search_in_project(input)?) }).await
+}
+
+#[tauri::command]
+pub async fn replace_project(input: gc::ReplaceProjectInput) -> CommandResult<gc::ReplaceResult> {
+    blocking(move || -> CommandResult<_> { Ok(gc::replace_in_project(input)?) }).await
+}
+
+#[tauri::command]
+pub async fn replace_single_match(input: gc::ReplaceSingleMatchInput) -> CommandResult<bool> {
+    blocking(move || -> CommandResult<_> { Ok(gc::replace_single_match(input)?) }).await
+}
+
+#[tauri::command]
+pub async fn preview_replace(
+    input: gc::PreviewReplaceInput,
+) -> CommandResult<gc::PreviewReplaceResult> {
+    blocking(move || -> CommandResult<_> { Ok(gc::preview_replace_file(input)?) }).await
+}

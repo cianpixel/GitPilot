@@ -25,7 +25,7 @@ export interface EditorTab {
   isDiff?: boolean;
 }
 
-export type WorkspaceViewMode = "changes" | "explorer" | "sftp";
+export type WorkspaceViewMode = "changes" | "explorer" | "search" | "sftp";
 
 interface RepoEditorState {
   openTabs: EditorTab[];
@@ -87,6 +87,11 @@ interface EditorState {
   reloadTabWithContent: (path: string, newContent: string) => void;
   renameTabPath: (oldPath: string, newPath: string) => void;
   resetAll: () => void;
+
+  // Jump to location (e.g. from Search in Project)
+  pendingReveal: { path: string; line: number; column?: number } | null;
+  revealLocation: (path: string, line: number, column?: number) => void;
+  clearPendingReveal: () => void;
 }
 
 export { isRemotePath };
@@ -352,6 +357,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   remoteOpenTabs: [],
   activeRemoteTabPath: null,
   expandedFolders: {},
+
+  pendingReveal: null,
+  revealLocation: (path, line, column) =>
+    set({ pendingReveal: { path, line, column } }),
+  clearPendingReveal: () => set({ pendingReveal: null }),
 
   setRepoPath: (repoPath) => {
     set((state) => {

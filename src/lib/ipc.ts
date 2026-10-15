@@ -932,6 +932,93 @@ export const editor = {
     }),
 };
 
+// ----- Project Search & Replace -----
+
+export interface SearchMatch {
+  line_number: number;
+  line_content: string;
+  match_start: number;
+  match_end: number;
+}
+
+export interface SearchFileResult {
+  path: string;
+  matches: SearchMatch[];
+}
+
+export interface SearchProjectResult {
+  files: SearchFileResult[];
+  total_matches: number;
+  total_files: number;
+  truncated: boolean;
+  duration_ms: number;
+}
+
+export interface SearchProjectInput {
+  repo_path: string;
+  query: string;
+  is_regex?: boolean;
+  match_case?: boolean;
+  match_whole_word?: boolean;
+  include_pattern?: string | null;
+  exclude_pattern?: string | null;
+  max_results?: number | null;
+  target_directory?: string | null;
+  open_files_only?: string[] | null;
+}
+
+export interface ReplaceProjectInput {
+  repo_path: string;
+  query: string;
+  replacement: string;
+  is_regex?: boolean;
+  match_case?: boolean;
+  match_whole_word?: boolean;
+  files?: string[] | null;
+}
+
+export interface ReplaceSingleMatchInput {
+  repo_path: string;
+  relative_path: string;
+  line_number: number;
+  match_start: number;
+  match_end: number;
+  replacement: string;
+}
+
+export interface ReplaceResult {
+  files_modified: string[];
+  total_replacements: number;
+}
+
+export interface PreviewReplaceInput {
+  repo_path: string;
+  relative_path: string;
+  query: string;
+  replacement: string;
+  is_regex?: boolean;
+  match_case?: boolean;
+  match_whole_word?: boolean;
+}
+
+export interface PreviewReplaceResult {
+  path: string;
+  original_content: string;
+  modified_content: string;
+  replacement_count: number;
+}
+
+export const search = {
+  searchProject: (input: SearchProjectInput) =>
+    tauriInvoke<SearchProjectResult>("search_project", { input }),
+  replaceProject: (input: ReplaceProjectInput) =>
+    tauriInvoke<ReplaceResult>("replace_project", { input }),
+  replaceSingleMatch: (input: ReplaceSingleMatchInput) =>
+    tauriInvoke<boolean>("replace_single_match", { input }),
+  previewReplace: (input: PreviewReplaceInput) =>
+    tauriInvoke<PreviewReplaceResult>("preview_replace", { input }),
+};
+
 // ----- SFTP -----
 
 export type SftpAuthType = "password" | "private_key";

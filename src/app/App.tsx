@@ -26,6 +26,8 @@ import { HistoryPane } from "@/features/repos/HistoryPane";
 import { DiffPane, type CommitDiffContext } from "@/features/repos/DiffPane";
 import { ExplorerPane } from "@/features/editor/ExplorerPane";
 import { EditorPane } from "@/features/editor/EditorPane";
+import { SearchPane } from "@/features/search/SearchPane";
+import { useSearchStore } from "@/features/search/store";
 import { SftpPane } from "@/features/sftp/SftpPane";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
@@ -762,8 +764,24 @@ export default function App() {
         {/* Right: Actions */}
         <div className="flex items-center gap-1">
           <button
+            onClick={() => {
+              setViewMode("search");
+              useSearchStore.getState().triggerFocus();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+            title={t("search.title", "Search in Workspace (⌘/Ctrl+Shift+F)")}
+          >
+            <Search className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">
+              {t("search.findBtn", "Search")}
+            </span>
+            <kbd className="rounded bg-muted px-1 font-mono text-[10px]">
+              ⌘⇧F
+            </kbd>
+          </button>
+          <button
             onClick={() => setPaletteOpen(true)}
-            className="inline-flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
             title={t("palette.tooltip", "Command Palette (⌘/Ctrl+K)")}
           >
             <Search className="size-3.5" />
@@ -929,6 +947,18 @@ export default function App() {
                         <span>{t("workspace.explorer", "Explorer")}</span>
                       </button>
                       <button
+                        onClick={() => setViewMode("search")}
+                        className={cn(
+                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
+                          viewMode === "search"
+                            ? "bg-background text-foreground shadow-xs font-semibold"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <Search className="size-3 text-sky-500" />
+                        <span>{t("workspace.search", "Search")}</span>
+                      </button>
+                      <button
                         onClick={() => setViewMode("sftp")}
                         className={cn(
                           "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
@@ -973,6 +1003,11 @@ export default function App() {
                           setFocusFile(p);
                           setViewMode("changes");
                         }}
+                      />
+                    ) : viewMode === "search" ? (
+                      <SearchPane
+                        key={activeRepoId ?? "no-repo"}
+                        repoPath={activeRepo?.path ?? ""}
                       />
                     ) : (
                       <SftpPane key={activeRepoId ?? "no-repo"} />

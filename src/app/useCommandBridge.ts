@@ -5,6 +5,7 @@ import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { useThemeStore } from "@/app/theme";
 import { useEditorStore } from "@/features/editor/store";
+import { useSearchStore } from "@/features/search/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -58,6 +59,16 @@ export function useCommandBridge() {
         group: "Workspace",
         shortcut: "⌘2",
         perform: () => useEditorStore.getState().setViewMode("explorer"),
+      }),
+      register({
+        id: "workspace.viewSearch",
+        label: tr("workspace.viewSearch", "Search in Files"),
+        group: "Workspace",
+        shortcut: "⌘⇧F",
+        perform: () => {
+          useEditorStore.getState().setViewMode("search");
+          useSearchStore.getState().triggerFocus();
+        },
       }),
       register({
         id: "editor.closeActiveTab",
