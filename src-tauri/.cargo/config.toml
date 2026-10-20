@@ -1,5 +1,26 @@
 [build]
+# sccache caches rustc invocations across runs. With a warm cache, even
+# cold builds of the workspace only re-compile crates that actually changed.
 rustc-wrapper = "sccache"
 
+# Codegen runs much faster with parallel LLVM threads. Cargo picks a safe
+# default; on 16-core machines we can comfortably use all of them.
+jobs = 16
+
+# Suppress embedding debug info into object files and skip incremental
+# PDB generation; the dev profile then links in a fraction of the time.
+# These flags are passed to *every* rustc invocation under this target.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+rustflags = "-C link-arg=/DEBUG:NONE -C link-arg=/INCREMENTAL:NO"
+
+# Many small codegen units give the linker less to do per crate and let
+# sccache reuse more aggressively across edits.
+[target.x86_64-pc-windows-msvc.dev]
+rustflags = "-C link-arg=/DEBUG:NONE -C link-arg=/INCREMENTAL:NO -C codegen-units=256"
+
+[target.x86_64-pc-windows-msvc.test]
+rustflags = "-C link-arg=/DEBUG:NONE -C link-arg=/INCREMENTAL:NO -C codegen-units=256"
+
+[target.x86_64-pc-windows-msvc.dev-fast]
+rustflags = "-C link-arg=/DEBUG:NONE -C link-arg=/INCREMENTAL:NO -C codegen-units=256"
