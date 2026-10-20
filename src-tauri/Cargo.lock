@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-accounts"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "keyring",
@@ -1468,7 +1468,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-ai-engine"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "futures",
@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-app"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-db"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-git-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-git-providers"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-sftp"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "gitpilot-workspace"
-version = "0.1.7"
+version = "0.1.8"
 
 [[package]]
 name = "glib"
