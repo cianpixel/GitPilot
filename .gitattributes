@@ -1,0 +1,7 @@
+# Normalize line endings for SQL migration files.
+#
+# Refinery hashes the raw bytes of each migration file, so the checksum of an
+# already-applied migration changes if git rewrites LF <-> CRLF on checkout.
+# That makes refinery report a "divergent version" and abort the whole
+# migration chain. Pin these files to LF so the checksum is stable.
+src-tauri/crates/db/migrations/*.sql text eol=lf

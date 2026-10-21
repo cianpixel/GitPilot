@@ -188,8 +188,29 @@ export function SettingsDialog({ open, onClose }: Props) {
   const [showKeyByProvider, setShowKeyByProvider] = useState<
     Record<string, boolean>
   >({});
-  const [maxDiffChars, setMaxDiffChars] = useState<number>(8192);
+  const [maxDiffChars, setMaxDiffChars] = useState<number>(16384);
   const [styleLearningEnabled, setStyleLearningEnabled] = useState(true);
+  // Seeded from the backend's `defaults` block the moment settings load,
+  // so the initial render matches what Rust will actually use.
+  const [styleHistoryCount, setStyleHistoryCount] = useState<number>(0);
+  const [styleHistoryBounds, setStyleHistoryBounds] = useState<{
+    min: number;
+    max: number;
+  }>({ min: 1, max: 50 });
+  const [styleIncludeBodies, setStyleIncludeBodies] = useState(true);
+  // Diff payload shape. `diffContextLines` = unchanged lines kept around
+  // each change (0 = changed lines only). `diffMaxNewFileLines` caps how
+  // much of a brand-new file is dumped into the prompt (0 = no cap).
+  const [diffContextLines, setDiffContextLines] = useState<number>(0);
+  const [diffContextBounds, setDiffContextBounds] = useState<{
+    min: number;
+    max: number;
+  }>({ min: 0, max: 20 });
+  const [diffMaxNewFileLines, setDiffMaxNewFileLines] = useState<number>(0);
+  const [diffMaxNewFileLinesMax, setDiffMaxNewFileLinesMax] = useState(5000);
+  const [commitMessageLanguage, setCommitMessageLanguage] = useState<string>(
+    "auto",
+  );
   const [saving, setSaving] = useState(false);
   const [justSavedByProvider, setJustSavedByProvider] = useState<
     Record<string, boolean>
@@ -234,12 +255,40 @@ export function SettingsDialog({ open, onClose }: Props) {
       }
       setProvider(initialProvider);
       setFormByProvider(next);
+      // The backend owns the canonical bounds and default. Adopt them
+      // before touching any per-field fallback below so the two can never
+      // disagree.
+      const fallbackHistory = bundle.defaults?.style_history_count ?? 5;
+      setStyleHistoryBounds({
+        min: bundle.defaults?.style_history_min ?? 1,
+        max: bundle.defaults?.style_history_max ?? 50,
+      });
+      const fallbackContext = bundle.defaults?.diff_context_lines ?? 3;
+      setDiffContextBounds({
+        min: bundle.defaults?.diff_context_lines_min ?? 0,
+        max: bundle.defaults?.diff_context_lines_max ?? 20,
+      });
+      setDiffMaxNewFileLinesMax(
+        bundle.defaults?.diff_max_new_file_lines_max ?? 5000,
+      );
       const activeRow = bundle.providers.find(
         (r) => r.provider === initialProvider,
       );
       if (activeRow) {
         setMaxDiffChars(activeRow.max_diff_chars);
         setStyleLearningEnabled(activeRow.style_learning_enabled);
+        setStyleHistoryCount(activeRow.style_history_count ?? fallbackHistory);
+        setStyleIncludeBodies(activeRow.style_include_bodies ?? true);
+        setDiffContextLines(activeRow.diff_context_lines ?? fallbackContext);
+        setDiffMaxNewFileLines(
+          activeRow.diff_max_new_file_lines ??
+            bundle.defaults?.diff_max_new_file_lines ??
+            0,
+        );
+        setCommitMessageLanguage(activeRow.commit_message_language ?? "auto");
+      } else {
+        setStyleHistoryCount(fallbackHistory);
+        setDiffContextLines(fallbackContext);
       }
       setLoaded(true);
     } catch (e) {
@@ -351,6 +400,12 @@ export function SettingsDialog({ open, onClose }: Props) {
         api_key: trimmedKey || null,
         style_learning_enabled: styleLearningEnabled,
         max_diff_chars: maxDiffChars,
+        style_history_count: styleHistoryCount,
+        style_include_bodies: styleIncludeBodies,
+        diff_context_lines: diffContextLines,
+        diff_max_new_file_lines: diffMaxNewFileLines,
+        commit_message_language:
+          commitMessageLanguage === "auto" ? null : commitMessageLanguage,
         make_active: true,
       });
       notify.success(t("settings.ai.saved", "AI settings saved"));
@@ -1108,11 +1163,205 @@ export function SettingsDialog({ open, onClose }: Props) {
                               <span className="text-muted-foreground text-[11px]">
                                 {t(
                                   "settings.styleLearningHint",
-                                  "Extracts patterns from your last 5 commits to match tone and conventions.",
+                                  "Extracts patterns from your recent commits (subject and body) to match tone and conventions.",
                                 )}
                               </span>
                             </div>
                           </label>
+
+                          {/* Style sample size + body policy. Both only
+                              matter when style learning is on, so they
+                              stay disabled until the toggle is active. */}
+                          {styleLearningEnabled && (
+                            <div className="pl-7 space-y-3">
+                              <div className="flex items-center justify-between gap-4">
+                                <div className="min-w-0">
+                                  <span className="text-xs font-medium text-foreground block">
+                                    {t(
+                                      "settings.ai.styleHistoryCount",
+                                      "Commits sampled for style",
+                                    )}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {t(
+                                      "settings.ai.styleHistoryHint",
+                                      "How many recent commits are sent to the LLM. More gives a better sense of convention but costs tokens.",
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <input
+                                    type="number"
+                                    min={styleHistoryBounds.min}
+                                    max={styleHistoryBounds.max}
+                                    step={1}
+                                    className="w-16 rounded-lg border border-input bg-background px-2 py-1 text-xs text-right font-mono"
+                                    value={styleHistoryCount}
+                                    onChange={(e) =>
+                                      setStyleHistoryCount(
+                                        Math.min(
+                                          Math.max(
+                                            Number(e.target.value) ||
+                                              styleHistoryBounds.min,
+                                            styleHistoryBounds.min,
+                                          ),
+                                          styleHistoryBounds.max,
+                                        ),
+                                      )
+                                    }
+                                  />
+                                  <span className="text-xs text-muted-foreground">
+                                    {t("settings.ai.commitsUnit", "commits")}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-4">
+                                <div className="min-w-0">
+                                  <span className="text-xs font-medium text-foreground block">
+                                    {t(
+                                      "settings.ai.styleIncludeBodies",
+                                      "Include commit bodies",
+                                    )}
+                                  </span>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {t(
+                                      "settings.ai.styleIncludeBodiesHint",
+                                      "Bodies teach how this repo explains changes, but cost the most tokens. Turn off for subject-only style learning.",
+                                    )}
+                                  </span>
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  className="shrink-0 rounded border-border accent-foreground cursor-pointer"
+                                  checked={styleIncludeBodies}
+                                  onChange={(e) =>
+                                    setStyleIncludeBodies(e.target.checked)
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Diff payload shape. These two knobs control how
+                              much of the diff actually reaches the model —
+                              the dominant token cost in most generations. */}
+                          <div className="pl-7 space-y-3">
+                            <div className="flex items-center justify-between gap-4">
+                              <div className="min-w-0">
+                                <span className="text-xs font-medium text-foreground block">
+                                  {t(
+                                    "settings.ai.diffContextLines",
+                                    "Diff context lines",
+                                  )}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t(
+                                    "settings.ai.diffContextLinesHint",
+                                    "Unchanged lines kept around each change. 0 = only the changed lines. Git defaults to 3; 1 usually keeps the model accurate while roughly halving the diff.",
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="number"
+                                  min={diffContextBounds.min}
+                                  max={diffContextBounds.max}
+                                  step={1}
+                                  className="w-16 rounded-lg border border-input bg-background px-2 py-1 text-xs text-right font-mono"
+                                  value={diffContextLines}
+                                  onChange={(e) =>
+                                    setDiffContextLines(
+                                      Math.min(
+                                        Math.max(
+                                          Number(e.target.value) || 0,
+                                          diffContextBounds.min,
+                                        ),
+                                        diffContextBounds.max,
+                                      ),
+                                    )
+                                  }
+                                />
+                                <span className="text-xs text-muted-foreground">
+                                  {t("settings.ai.linesUnit", "lines")}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-4">
+                              <div className="min-w-0">
+                                <span className="text-xs font-medium text-foreground block">
+                                  {t(
+                                    "settings.ai.diffMaxNewFileLines",
+                                    "New file line cap",
+                                  )}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t(
+                                    "settings.ai.diffMaxNewFileLinesHint",
+                                    "How many lines of a brand-new file to show. 0 = the whole file. A new 500-line file becomes 500 prompt lines, so a cap is the single biggest saving here.",
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={diffMaxNewFileLinesMax}
+                                  step={10}
+                                  className="w-20 rounded-lg border border-input bg-background px-2 py-1 text-xs text-right font-mono"
+                                  value={diffMaxNewFileLines}
+                                  onChange={(e) =>
+                                    setDiffMaxNewFileLines(
+                                      Math.min(
+                                        Math.max(Number(e.target.value) || 0, 0),
+                                        diffMaxNewFileLinesMax,
+                                      ),
+                                    )
+                                  }
+                                />
+                                <span className="text-xs text-muted-foreground">
+                                  {t("settings.ai.linesUnit", "lines")}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Commit message language */}
+                          <div className="flex items-center justify-between gap-4">
+                            <div className="min-w-0">
+                              <span className="text-xs font-medium text-foreground block">
+                                {t("settings.ai.commitLanguage", "Commit message language")}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {t(
+                                  "settings.ai.commitLanguageHint",
+                                  "Language for generated commit messages. Independent of the interface language.",
+                                )}
+                              </span>
+                            </div>
+                            <select
+                              className="rounded-lg border border-input bg-background px-2 py-1 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none"
+                              value={commitMessageLanguage}
+                              onChange={(e) =>
+                                setCommitMessageLanguage(e.target.value)
+                              }
+                            >
+                              <option value="auto">
+                                {t("settings.ai.commitLanguageAuto", "Auto (match repo)")}
+                              </option>
+                              <option value="en">English</option>
+                              <option value="vi">Tiếng Việt</option>
+                              <option value="zh">中文</option>
+                              <option value="ja">日本語</option>
+                              <option value="ko">한국어</option>
+                              <option value="fr">Français</option>
+                              <option value="de">Deutsch</option>
+                              <option value="es">Español</option>
+                              <option value="pt">Português</option>
+                              <option value="ru">Русский</option>
+                            </select>
+                          </div>
 
                           <div className="flex items-center justify-between gap-4">
                             <div>
@@ -1120,14 +1369,14 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 {t("settings.ai.maxDiff", "Max diff context size")}
                               </span>
                               <span className="text-[11px] text-muted-foreground">
-                                {t("settings.ai.maxDiffHint", "Limit diff length sent to the LLM to prevent context overflow.")}
+                                {t("settings.ai.maxDiffHint", "Limit diff length sent to the LLM to prevent context overflow. Whole files are dropped when the budget is exceeded.")}
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="number"
                                 min={1024}
-                                max={65536}
+                                max={262144}
                                 step={1024}
                                 className="w-24 rounded-lg border border-input bg-background px-2.5 py-1 text-xs text-right font-mono"
                                 value={maxDiffChars}

@@ -20,6 +20,9 @@ use crate::{LlmError, LlmResult};
 pub const DEFAULT_MODEL: &str = "qwen2.5-coder:7b";
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434";
 
+/// Upper bound on generated tokens.
+const MAX_TOKENS: u32 = 1024;
+
 #[derive(Debug, Clone)]
 pub struct OllamaProvider {
     model: String,
@@ -67,6 +70,20 @@ struct ChatRequest<'a> {
     model: &'a str,
     stream: bool,
     messages: Vec<ChatMessage<'a>>,
+    /// Cap on generated tokens.
+    max_tokens: u32,
+    /// Low temperature keeps the output deterministic and on-format.
+    temperature: f32,
+    /// Ask the server to stop after a newline-heavy body — Ollama supports
+    /// stop sequences natively, but we don't need one here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<OllamaOptions>,
+}
+
+#[derive(Debug, Serialize)]
+struct OllamaOptions {
+    temperature: f32,
+    num_predict: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -107,6 +124,16 @@ impl LlmProvider for OllamaProvider {
         on_chunk: &mut (dyn FnMut(CommitMessageChunk) + Send),
     ) -> LlmResult<CommitMessageResult> {
         let messages = build_messages(req);
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            model = %self.model,
+            base_url = %self.base_url,
+            message_chunks = messages.len(),
+            diff_chars = req.diff.len(),
+            recent_commits = req.recent_commits.len(),
+            "ollama: building request",
+        );
         let body = ChatRequest {
             model: &self.model,
             stream: true,
@@ -117,11 +144,24 @@ impl LlmProvider for OllamaProvider {
                     content: content.as_str(),
                 })
                 .collect(),
+            max_tokens: MAX_TOKENS,
+            temperature: 0.2,
+            options: Some(OllamaOptions {
+                temperature: 0.2,
+                num_predict: MAX_TOKENS,
+            }),
         };
 
         let url = format!("{}/api/chat", self.base_url.trim_end_matches('/'));
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            url = %url,
+            "ollama: POST /api/chat",
+        );
 
         let resp = self
             .http
@@ -130,9 +170,24 @@ impl LlmProvider for OllamaProvider {
             .json(&body)
             .send()
             .await?;
+        let status = resp.status();
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            status = status.as_u16(),
+            success = status.is_success(),
+            "ollama: HTTP response received",
+        );
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                status = status.as_u16(),
+                body = %body.chars().take(2_000).collect::<String>(),
+                "ollama: non-success response",
+            );
             return Err(LlmError::Provider(format!(
                 "ollama returned {status}: {body}; is the server running on {}?",
                 self.base_url
@@ -142,6 +197,14 @@ impl LlmProvider for OllamaProvider {
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
         let mut full = String::new();
+        let mut lines = 0usize;
+        let mut deltas = 0usize;
+
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            "ollama: stream started",
+        );
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res?;
@@ -153,11 +216,17 @@ impl LlmProvider for OllamaProvider {
                 if line.is_empty() {
                     continue;
                 }
+                lines += 1;
 
                 let parsed: StreamChunk = match serde_json::from_str(line) {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!(target: "ai_engine", "skip malformed NDJSON: {e}");
+                        tracing::warn!(
+                            target: "ai_engine",
+                            provider = self.name(),
+                            lines,
+                            "skip malformed NDJSON: {e}",
+                        );
                         continue;
                     }
                 };
@@ -170,10 +239,19 @@ impl LlmProvider for OllamaProvider {
                     }
                 }) {
                     full.push_str(&text);
+                    deltas += 1;
                     on_chunk(CommitMessageChunk::Delta { text });
                 }
 
                 if parsed.done {
+                    tracing::info!(
+                        target: "ai_engine",
+                        provider = self.name(),
+                        lines,
+                        deltas,
+                        chars = full.len(),
+                        "ollama: stream received done=true",
+                    );
                     let result = parse_commit_message(&full);
                     on_chunk(CommitMessageChunk::Done {
                         full_text: full.clone(),
@@ -183,6 +261,23 @@ impl LlmProvider for OllamaProvider {
             }
         }
 
+        if full.is_empty() {
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                lines,
+                "ollama: stream produced no content",
+            );
+        } else {
+            tracing::warn!(
+                target: "ai_engine",
+                provider = self.name(),
+                lines,
+                deltas,
+                chars = full.len(),
+                "ollama: stream ended without done=true",
+            );
+        }
         let result = parse_commit_message(&full);
         on_chunk(CommitMessageChunk::Done {
             full_text: full.clone(),

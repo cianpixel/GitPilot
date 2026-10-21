@@ -56,6 +56,26 @@ pub struct BackupAiSettingItem {
     pub base_url: Option<String>,
     pub style_learning_enabled: bool,
     pub max_diff_chars: i64,
+    /// Number of recent commits used for style learning. `None` = the
+    /// receiver's default (used when importing a backup written before
+    /// this setting existed).
+    #[serde(default)]
+    pub style_history_count: Option<i64>,
+    /// Whether commit bodies accompany the subjects for style learning.
+    /// `None` = the receiver's default (bodies included).
+    #[serde(default)]
+    pub style_include_bodies: Option<bool>,
+    /// How many unchanged context lines the diff payload keeps around
+    /// each change. `None` = the receiver's default.
+    #[serde(default)]
+    pub diff_context_lines: Option<i64>,
+    /// Cap on newly added / untracked file lines in the diff payload.
+    /// `None` = the receiver's default.
+    #[serde(default)]
+    pub diff_max_new_file_lines: Option<i64>,
+    /// Language the generated commit message should use. `None` = auto.
+    #[serde(default)]
+    pub commit_message_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
 }
@@ -264,7 +284,7 @@ pub fn decrypt_backup_json(encrypted_json: &str, password: &str) -> DbResult<Str
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let decrypted = cipher.decrypt(nonce, ciphertext.as_ref()).map_err(|_| {
-        DbError::Migration("Mật khẩu giải mã không chính xác hoặc dữ liệu bị lỗi".to_string())
+        DbError::Migration("M\u{1EAD}t kh\u{1EA9}u gi\u{1EA3}i m\u{E3} kh\u{F4}ng ch\u{ED}nh x\u{E1}c ho\u{1EB7}c d\u{1EEF} li\u{1EC7}u b\u{1ECB} l\u{1ED7}i".to_string())
     })?;
 
     String::from_utf8(decrypted)
@@ -329,6 +349,15 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
             base_url: a.base_url,
             style_learning_enabled: a.style_learning_enabled != 0,
             max_diff_chars: a.max_diff_chars,
+            style_history_count: Some(ai_settings::sanitise_history_count(a.style_history_count)),
+            style_include_bodies: Some(a.style_include_bodies != 0),
+            diff_context_lines: Some(ai_settings::sanitise_diff_context_lines(
+                a.diff_context_lines,
+            )),
+            diff_max_new_file_lines: Some(ai_settings::sanitise_diff_max_new_file_lines(
+                a.diff_max_new_file_lines,
+            )),
+            commit_message_language: a.commit_message_language.clone(),
             api_key: None,
         })
         .collect();
@@ -595,13 +624,18 @@ pub fn import_backup(
             }
 
             let mut insert_ai_stmt = tx.prepare(
-                "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(provider) DO UPDATE SET
                     model = excluded.model,
                     base_url = excluded.base_url,
                     style_learning_enabled = excluded.style_learning_enabled,
                     max_diff_chars = excluded.max_diff_chars,
+                    commit_message_language = excluded.commit_message_language,
+                    style_history_count = excluded.style_history_count,
+                    style_include_bodies = excluded.style_include_bodies,
+                    diff_context_lines = excluded.diff_context_lines,
+                    diff_max_new_file_lines = excluded.diff_max_new_file_lines,
                     updated_at = excluded.updated_at",
             )?;
 
@@ -612,6 +646,21 @@ pub fn import_backup(
                     a.base_url,
                     if a.style_learning_enabled { 1 } else { 0 },
                     a.max_diff_chars,
+                    a.commit_message_language,
+                    // Older backups predate these columns; fall back to the
+                    // receiver's defaults rather than guessing a value.
+                    ai_settings::sanitise_history_count(
+                        a.style_history_count.unwrap_or(ai_settings::DEFAULT_STYLE_HISTORY_COUNT),
+                    ),
+                    if a.style_include_bodies.unwrap_or(true) { 1 } else { 0 },
+                    ai_settings::sanitise_diff_context_lines(
+                        a.diff_context_lines
+                            .unwrap_or(ai_settings::DEFAULT_DIFF_CONTEXT_LINES),
+                    ),
+                    ai_settings::sanitise_diff_max_new_file_lines(
+                        a.diff_max_new_file_lines
+                            .unwrap_or(ai_settings::DEFAULT_DIFF_MAX_NEW_FILE_LINES),
+                    ),
                     now
                 ])?;
                 report.ai_settings_imported += 1;
@@ -769,6 +818,11 @@ mod tests {
             base_url: None,
             style_learning_enabled: true,
             max_diff_chars: 5000,
+            style_history_count: Some(12),
+            style_include_bodies: Some(true),
+            diff_context_lines: Some(3),
+            diff_max_new_file_lines: Some(0),
+            commit_message_language: Some("en".to_string()),
             api_key: Some("sk-secret-12345".to_string()),
         });
 

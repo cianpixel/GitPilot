@@ -34,6 +34,9 @@ use crate::{LlmError, LlmResult};
 /// commit-message generation. Users can override via settings.
 pub const DEFAULT_MODEL: &str = "gemini-2.0-flash";
 
+/// Upper bound on generated tokens.
+const MAX_TOKENS: u32 = 1024;
+
 #[derive(Debug, Clone)]
 pub struct GeminiProvider {
     api_key: SecretString,
@@ -102,6 +105,8 @@ struct TextPart<'a> {
 struct GenerationConfig {
     /// Cap output length — matches the Anthropic provider's default.
     max_output_tokens: u32,
+    /// Low temperature keeps the output deterministic and on-format.
+    temperature: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +152,15 @@ impl LlmProvider for GeminiProvider {
         on_chunk: &mut (dyn FnMut(CommitMessageChunk) + Send),
     ) -> LlmResult<CommitMessageResult> {
         let messages = build_messages(req);
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            model = %self.model,
+            message_chunks = messages.len(),
+            diff_chars = req.diff.len(),
+            recent_commits = req.recent_commits.len(),
+            "gemini: building request",
+        );
         // Split out the system prompt — Gemini takes it out-of-band.
         let mut system_instruction: Option<SystemInstruction<'_>> = None;
         let mut contents: Vec<Content<'_>> = Vec::with_capacity(messages.len());
@@ -179,7 +193,8 @@ impl LlmProvider for GeminiProvider {
             system_instruction,
             contents,
             generation_config: Some(GenerationConfig {
-                max_output_tokens: 1024,
+                max_output_tokens: MAX_TOKENS,
+                temperature: 0.2,
             }),
         };
 
@@ -195,6 +210,13 @@ impl LlmProvider for GeminiProvider {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            url = %url.split('?').next().unwrap_or(&url),
+            "gemini: POST streamGenerateContent",
+        );
+
         let resp = self
             .http
             .post(&url)
@@ -202,10 +224,25 @@ impl LlmProvider for GeminiProvider {
             .json(&body)
             .send()
             .await?;
+        let status = resp.status();
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            status = status.as_u16(),
+            success = status.is_success(),
+            "gemini: HTTP response received",
+        );
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                status = status.as_u16(),
+                body = %body.chars().take(2_000).collect::<String>(),
+                "gemini: non-success response",
+            );
             return Err(LlmError::Provider(format!(
                 "gemini returned {status}: {body}"
             )));
@@ -215,6 +252,14 @@ impl LlmProvider for GeminiProvider {
         let mut buf: Vec<u8> = Vec::new();
         let mut full = String::new();
         let mut saw_finish = false;
+        let mut frames = 0usize;
+        let mut deltas = 0usize;
+
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            "gemini: stream started",
+        );
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res?;
@@ -224,6 +269,7 @@ impl LlmProvider for GeminiProvider {
             // may itself contain a `data: ` prefix that we strip below.
             while let Some(pos) = find_double_newline(&buf) {
                 let event: Vec<u8> = buf.drain(..=pos + 1).collect();
+                frames += 1;
                 let text = match std::str::from_utf8(&event) {
                     Ok(s) => s,
                     Err(_) => continue,
@@ -253,13 +299,23 @@ impl LlmProvider for GeminiProvider {
                                 if let Some(text) = part.text {
                                     if !text.is_empty() {
                                         full.push_str(&text);
+                                        deltas += 1;
                                         on_chunk(CommitMessageChunk::Delta { text });
                                     }
                                 }
                             }
                         }
-                        if candidate.finish_reason.is_some() {
+                        if let Some(reason) = candidate.finish_reason.clone() {
                             saw_finish = true;
+                            tracing::info!(
+                                target: "ai_engine",
+                                provider = self.name(),
+                                finish_reason = %reason,
+                                frames,
+                                deltas,
+                                chars = full.len(),
+                                "gemini: stream reported finish_reason",
+                            );
                         }
                     }
                 }
@@ -274,7 +330,24 @@ impl LlmProvider for GeminiProvider {
             }
         }
 
-        // Stream closed without an explicit finish — flush what we have.
+        if full.is_empty() {
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                frames,
+                "gemini: stream produced no content",
+            );
+        } else {
+            tracing::warn!(
+                target: "ai_engine",
+                provider = self.name(),
+                frames,
+                deltas,
+                chars = full.len(),
+                saw_finish,
+                "gemini: stream ended without finish_reason",
+            );
+        }
         let result = parse_commit_message(&full);
         on_chunk(CommitMessageChunk::Done {
             full_text: full.clone(),

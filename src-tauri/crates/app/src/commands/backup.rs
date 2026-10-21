@@ -114,6 +114,13 @@ pub async fn export_backup_data(
                         base_url: None,
                         style_learning_enabled: true,
                         max_diff_chars: 5000,
+                        // No stored row for this provider, so use the
+                        // app defaults rather than inventing a budget.
+                        style_history_count: None,
+                        style_include_bodies: None,
+                        diff_context_lines: None,
+                        diff_max_new_file_lines: None,
+                        commit_message_language: None,
                         api_key: Some(key),
                     });
                 }

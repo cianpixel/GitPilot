@@ -4,6 +4,10 @@
 //!   * System prompt is a top-level `system` field, not a `messages` entry.
 //!   * SSE events use named event types (`message_start`, `content_block_delta`,
 //!     `message_stop`) instead of a single JSON blob per chunk.
+//!   * The wire format is `event: <name>\ndata: <json>\n\n` — the `data:`
+//!     prefix MUST be stripped before the JSON can be parsed. Getting this
+//!     wrong silently yields an empty message, so it is handled explicitly
+//!     below.
 
 use std::time::Duration;
 
@@ -21,6 +25,10 @@ use crate::provider::{
 use crate::{LlmError, LlmResult};
 
 pub const DEFAULT_MODEL: &str = "claude-3-5-sonnet-latest";
+
+/// Upper bound on generated tokens. Commit messages are short, but a body
+/// with several bullets plus a long subject can exceed 512 tokens.
+const MAX_TOKENS: u32 = 1024;
 
 #[derive(Debug, Clone)]
 pub struct AnthropicProvider {
@@ -63,6 +71,8 @@ struct MessagesRequest<'a> {
     system: Option<&'a str>,
     messages: Vec<ChatMessage<'a>>,
     stream: bool,
+    /// Low temperature keeps the output deterministic and on-format.
+    temperature: f32,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +120,15 @@ impl LlmProvider for AnthropicProvider {
         on_chunk: &mut (dyn FnMut(CommitMessageChunk) + Send),
     ) -> LlmResult<CommitMessageResult> {
         let messages = build_messages(req);
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            model = %self.model,
+            message_chunks = messages.len(),
+            diff_chars = req.diff.len(),
+            recent_commits = req.recent_commits.len(),
+            "anthropic: building request",
+        );
         let (system, convo): (Option<&str>, Vec<ChatMessage<'_>>) = {
             let mut sys: Option<&str> = None;
             let mut out = Vec::with_capacity(messages.len());
@@ -127,10 +146,11 @@ impl LlmProvider for AnthropicProvider {
 
         let body = MessagesRequest {
             model: &self.model,
-            max_tokens: 1024,
+            max_tokens: MAX_TOKENS,
             system,
             messages: convo,
             stream: true,
+            temperature: 0.2,
         };
 
         let url = format!("{}/messages", self.base_url.trim_end_matches('/'));
@@ -143,6 +163,13 @@ impl LlmProvider for AnthropicProvider {
         );
         headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
 
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            url = %url,
+            "anthropic: POST messages",
+        );
+
         let resp = self
             .http
             .post(&url)
@@ -150,9 +177,24 @@ impl LlmProvider for AnthropicProvider {
             .json(&body)
             .send()
             .await?;
+        let status = resp.status();
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            status = status.as_u16(),
+            success = status.is_success(),
+            "anthropic: HTTP response received",
+        );
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                status = status.as_u16(),
+                body = %body.chars().take(2_000).collect::<String>(),
+                "anthropic: non-success response",
+            );
             return Err(LlmError::Provider(format!(
                 "anthropic returned {status}: {body}"
             )));
@@ -161,29 +203,54 @@ impl LlmProvider for AnthropicProvider {
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
         let mut full = String::new();
+        let mut frames = 0usize;
+        let mut deltas = 0usize;
+        let mut ended_due_to_stop = false;
+
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            "anthropic: stream started",
+        );
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res?;
             buf.extend_from_slice(&chunk);
 
-            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = buf.drain(..=pos).collect();
-                let line = std::str::from_utf8(&line).unwrap_or("");
-                let line = line.trim();
+            // Anthropic SSE frames are separated by a blank line. We process
+            // complete frames rather than individual lines so we can pair
+            // the `event:` name with its `data:` payload.
+            while let Some(pos) = find_double_newline(&buf) {
+                let frame: Vec<u8> = buf.drain(..=pos + 1).collect();
+                let frame = String::from_utf8_lossy(&frame).to_string();
 
-                if line.is_empty() {
+                // Extract the JSON payload from `data: {...}` lines.
+                let payload = frame
+                    .lines()
+                    .find_map(|l| l.strip_prefix("data:"))
+                    .map(|d| d.trim())
+                    .unwrap_or("");
+
+                if payload.is_empty() {
                     continue;
                 }
+                frames += 1;
 
-                let evt: StreamEvent = match serde_json::from_str(line) {
+                let evt: StreamEvent = match serde_json::from_str(payload) {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!(target: "ai_engine", "skip malformed SSE: {e}");
+                        tracing::warn!(target: "ai_engine", frame = frames, "skip malformed SSE: {e}");
                         continue;
                     }
                 };
 
                 if let Some(err) = evt.error {
+                    tracing::error!(
+                        target: "ai_engine",
+                        provider = self.name(),
+                        message = %err.message,
+                        "anthropic: stream reported error event",
+                    );
                     return Err(LlmError::Provider(err.message));
                 }
                 if evt.kind == "content_block_delta" {
@@ -191,12 +258,25 @@ impl LlmProvider for AnthropicProvider {
                         if let Some(text) = d.text {
                             if !text.is_empty() {
                                 full.push_str(&text);
+                                deltas += 1;
                                 on_chunk(CommitMessageChunk::Delta { text });
                             }
                         }
                     }
                 }
                 if evt.kind == "message_stop" {
+                    #[allow(unused_assignments)]
+                    {
+                        ended_due_to_stop = true;
+                    }
+                    tracing::info!(
+                        target: "ai_engine",
+                        provider = self.name(),
+                        frames,
+                        deltas,
+                        chars = full.len(),
+                        "anthropic: stream received message_stop",
+                    );
                     let result = parse_commit_message(&full);
                     on_chunk(CommitMessageChunk::Done {
                         full_text: full.clone(),
@@ -206,10 +286,71 @@ impl LlmProvider for AnthropicProvider {
             }
         }
 
+        // Stream ended without `message_stop` — provider either timed out
+        // or the response was truncated.
+        if full.is_empty() {
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                frames,
+                "anthropic: stream produced no content",
+            );
+        } else {
+            tracing::warn!(
+                target: "ai_engine",
+                provider = self.name(),
+                frames,
+                deltas,
+                chars = full.len(),
+                ended_due_to_stop,
+                "anthropic: stream ended without message_stop",
+            );
+        }
+        // Flush whatever we accumulated. The caller may still get a
+        // useful (if truncated) message.
         let result = parse_commit_message(&full);
         on_chunk(CommitMessageChunk::Done {
             full_text: full.clone(),
         });
         Ok(result)
+    }
+}
+
+/// Locate the first `\n\n` boundary inside `buf`. Returns the byte index of
+/// the first `\n` so callers can drain through `pos + 1` to swallow both
+/// newlines.
+fn find_double_newline(buf: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i + 1 < buf.len() {
+        if buf[i] == b'\n' && buf[i + 1] == b'\n' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_double_newline() {
+        assert_eq!(find_double_newline(b"a\n\nb"), Some(1));
+        assert_eq!(find_double_newline(b"a\nb\n"), None);
+        assert_eq!(find_double_newline(b""), None);
+    }
+
+    #[test]
+    fn strips_data_prefix() {
+        // Mirrors the parsing performed in `generate`.
+        let frame = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\"}\n";
+        let payload = frame
+            .lines()
+            .find_map(|l| l.strip_prefix("data:"))
+            .map(|d| d.trim())
+            .unwrap_or("");
+        let evt: StreamEvent = serde_json::from_str(payload).unwrap();
+        assert_eq!(evt.kind, "content_block_delta");
     }
 }

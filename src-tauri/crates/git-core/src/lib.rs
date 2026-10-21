@@ -4,6 +4,7 @@
 //! leaking). It exposes synchronous operations that the `app` crate can run
 //! inside a Tokio blocking pool.
 
+pub mod ai_diff;
 pub mod branch;
 pub mod config_remote;
 pub mod diff;
@@ -14,6 +15,7 @@ pub mod search;
 pub mod show;
 pub mod status;
 
+pub use ai_diff::{build_ai_diff, build_ai_diff_with_options, AiDiffPayload};
 pub use branch::{
     BranchInfo, BranchMutationResult, BranchSummary, CreateBranchInput, DeleteBranchInput,
     RenameBranchInput, SwitchBranchInput,

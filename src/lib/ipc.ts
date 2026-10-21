@@ -640,18 +640,57 @@ export interface AiSettingsView {
   base_url: string | null;
   style_learning_enabled: boolean;
   max_diff_chars: number;
+  /** How many recent commits are sent for style learning. */
+  style_history_count: number;
+  /** Whether commit bodies accompany those subjects. */
+  style_include_bodies: boolean;
+  /**
+   * How many unchanged lines the diff payload keeps around each change.
+   * `0` = changed lines only.
+   */
+  diff_context_lines: number;
+  /**
+   * Cap on how many lines of a newly added / untracked file are shown
+   * in the diff. `0` = no cap (the whole file is dumped).
+   */
+  diff_max_new_file_lines: number;
+  /** Language for generated commit messages. `null` = auto. */
+  commit_message_language: string | null;
   has_api_key: boolean;
 }
 
 /**
+ * Factory defaults for settings the user has never explicitly changed.
+ *
+ * These are served by the backend rather than hard-coded in TypeScript:
+ * the Rust `gitpilot-db` crate owns the canonical constants, and both
+ * sides previously duplicated the same literal, which is exactly how the
+ * style-history default drifted between the dialog and the generator.
+ * Treat this object as read-only and always prefer it over a local
+ * fallback — including the `undefined` case, since the backend
+ * guarantees the value is present.
+ */
+export interface AiSettingsDefaults {
+  style_history_count: number;
+  style_history_min: number;
+  style_history_max: number;
+  diff_context_lines: number;
+  diff_context_lines_min: number;
+  diff_context_lines_max: number;
+  diff_max_new_file_lines: number;
+  diff_max_new_file_lines_max: number;
+}
+
+/**
  * Aggregate view returned by `ai_settings_list`. Every persisted
- * provider row plus the active provider id. The frontend uses this on
- * dialog open to seed its per-tab cache so switching tabs preserves
- * saved values across sessions.
+ * provider row plus the active provider id and the backend's factory
+ * defaults. The frontend uses this on dialog open to seed its per-tab
+ * cache so switching tabs preserves saved values across sessions.
  */
 export interface AiSettingsBundleView {
   active_provider: string | null;
   providers: AiSettingsView[];
+  defaults: AiSettingsDefaults;
 }
 
 export const ai = {
@@ -682,6 +721,21 @@ export const ai = {
     api_key: string | null;
     style_learning_enabled: boolean;
     max_diff_chars: number;
+    /** How many recent commits to send for style learning. */
+    style_history_count?: number;
+    /** Whether commit bodies accompany those subjects. */
+    style_include_bodies?: boolean;
+    /**
+     * How many unchanged lines the diff payload keeps around each
+     * change. `0` = changed lines only.
+     */
+    diff_context_lines?: number;
+    /**
+     * Cap on how many lines of a newly added / untracked file are shown
+     * in the diff. `0` = no cap.
+     */
+    diff_max_new_file_lines?: number;
+    commit_message_language?: string | null;
     make_active?: boolean;
   }) => tauriInvoke<void>("ai_settings_set", { input }),
   /**
@@ -697,8 +751,18 @@ export const ai = {
    */
   deleteSettings: (provider: string) =>
     tauriInvoke<void>("ai_settings_delete", { provider }),
+  /**
+   * Ask the backend to generate a commit message.
+   *
+   * The backend builds the diff itself (with real hunks) from `repo_path`
+   * + `paths`, so the model actually sees the changed code. `diff` is only
+   * a fallback for non-git folders.
+   */
   generateCommitMessage: (input: {
-    diff: string;
+    repo_path?: string | null;
+    paths?: string[] | null;
+    target?: DiffTarget | null;
+    diff?: string | null;
     branch: string | null;
     recent_commits: string[];
     locale: string | null;
@@ -802,6 +866,7 @@ export interface BackupAiSettingItem {
   base_url: string | null;
   style_learning_enabled: boolean;
   max_diff_chars: number;
+  commit_message_language?: string | null;
 }
 
 export interface BackupDataV1 {
