@@ -729,8 +729,15 @@ export function ChangesPane({
       );
       return;
     }
-    // Build a flat diff string with changed files overview from checked files
-    let diff = "";
+
+    // The backend builds the diff itself so the model receives the actual
+    // changed lines (with `@@` hunk headers). We only pass the list of
+    // selected paths — the old frontend-built diff had empty hunks, which
+    // left the model guessing what changed from file names alone.
+    const selectedPaths = Array.from(checked);
+
+    // Fallback diff for non-git folders, where the backend cannot build one.
+    let fallbackDiff = "";
     try {
       const files = await ipc.repos.diff(repo.path, "working_tree_vs_head");
       const selectedFiles = files.filter(
@@ -761,24 +768,45 @@ export function ChangesPane({
         })
         .join("\n");
 
-      diff = `# Changed Files Overview:\n${fileListOverview}\n\n# Code Changes Diff:\n${hunksText}`;
-    } catch (e) {
-      notify.error(e);
-      return;
+      fallbackDiff = `# Changed Files Overview:\n${fileListOverview}\n\n# Code Changes Diff:\n${hunksText}`;
+    } catch {
+      /* ignore — the backend path is authoritative for git repos */
     }
-    if (!diff.trim()) {
-      // Defensive: status says N staged but the libgit2 diff came back
-      // empty (rare race / unmerged paths / submodule-only changes).
+
+    if (!fallbackDiff.trim() && selectedPaths.length === 0) {
       notify.error(
         t("commit.aiNoDiff", "No staged changes to summarize"),
       );
       return;
     }
 
+    // Style learning: the sample size and whether bodies are included are
+    // user-configurable (Settings -> AI). We read the budget from the
+    // active provider's row so the git log fetch matches what the prompt
+    // will actually use — the backend re-applies the same cap, so this
+    // is an optimisation, not the enforcement point.
     let recent: string[] = [];
     try {
-      const log = await ipc.repos.commitLog(repo.path, 5, null);
-      recent = log.commits.map((c) => c.summary);
+      const settings = await ipc.ai.listSettings();
+      const activeId = settings.active_provider ?? settings.providers[0]?.provider;
+      const row = settings.providers.find((r) => r.provider === activeId);
+      // Pull the canonical bounds + default from the backend so this
+      // optimisation can never quietly disagree with the prompt builder.
+      const min = settings.defaults?.style_history_min ?? 1;
+      const max = settings.defaults?.style_history_max ?? 50;
+      const defaultCount = settings.defaults?.style_history_count ?? 5;
+      const requested = row?.style_history_count ?? defaultCount;
+      const count = Math.min(Math.max(requested, min), max);
+      const includeBodies = row?.style_include_bodies ?? true;
+
+      const log = await ipc.repos.commitLog(repo.path, count, null);
+      recent = log.commits
+        .map((c) =>
+          includeBodies && c.body && c.body.trim()
+            ? `${c.summary}\n\n${c.body}`
+            : c.summary,
+        )
+        .filter((s) => s.trim().length > 0);
     } catch {
       /* ignore */
     }
@@ -821,7 +849,10 @@ export function ChangesPane({
 
     ipc.ai
       .generateCommitMessage({
-        diff,
+        repo_path: repo.path,
+        paths: selectedPaths,
+        target: "working_tree_vs_head",
+        diff: fallbackDiff,
         branch: branchName,
         recent_commits: recent,
         locale: i18n.language || "vi",
@@ -835,10 +866,15 @@ export function ChangesPane({
     // Helper: re-render the buffered text into subject/body.
     function applyAiBuffer() {
       const txt = aiBufferRef.current;
-      // Split subject vs body: first blank line separates them.
-      const m = /^(.*?)(?:\n\n([\s\S]*))?$/.exec(txt);
-      const subj = (m?.[1] ?? txt).trim();
-      const bd = (m?.[2] ?? "").trim();
+      // Split subject vs body. The backend normalises the final text the
+      // same way: the first line is the subject, everything after it (with
+      // leading blank lines removed) is the body. Matching that behaviour
+      // here keeps the live preview consistent with the committed result.
+      const lines = txt.split(/\r?\n/);
+      const subj = (lines[0] ?? "").trim();
+      const rest = lines.slice(1);
+      while (rest.length > 0 && rest[0].trim() === "") rest.shift();
+      const bd = rest.join("\n").trim();
       setSubject(subj);
       setBody(bd);
       if (bd) setShowBody(true);

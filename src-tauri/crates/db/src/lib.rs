@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod ai_settings;
 pub mod backup;
 pub mod git_identities;
+pub mod migration_checksum;
 pub mod migrations;
 pub mod repos;
 pub mod sftp;
@@ -63,7 +64,23 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
 
         // Run migrations synchronously; we have exclusive access right now.
-        let report = migrations::run(&mut conn).map_err(|e| DbError::Migration(e.to_string()))?;
+        //
+        // Surface *everything* the migrator returns, not just its display
+        // form. The common failure (DivergentVersion) reports only
+        // "opening database" upstream and leaves the user guessing — they
+        // have to be told whether it is a checksum mismatch (== file
+        // edited after being applied) or a missing column (== the binary
+        // is older than the DB), because the fix is completely different.
+        let report = migrations::run(&mut conn);
+        if let Err(ref e) = report {
+            tracing::error!(
+                target: "db",
+                db_path = %path.display(),
+                error = %e,
+                "refinery migration failed at startup",
+            );
+        }
+        let report = report.map_err(|e| DbError::Migration(e.to_string()))?;
         if !report.applied_migrations().is_empty() {
             tracing::info!(target: "db", "applied migrations: {:?}", report.applied_migrations());
         }

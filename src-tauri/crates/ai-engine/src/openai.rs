@@ -23,6 +23,9 @@ use crate::{LlmError, LlmResult};
 /// Default model. Users can override via settings.
 pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
 
+/// Upper bound on generated tokens.
+const MAX_TOKENS: u32 = 1024;
+
 #[derive(Debug, Clone)]
 pub struct OpenAiProvider {
     api_key: SecretString,
@@ -61,6 +64,11 @@ struct ChatRequest<'a> {
     model: &'a str,
     stream: bool,
     messages: Vec<ChatMessage<'a>>,
+    /// Cap on generated tokens — commit messages are short but a body with
+    /// several bullets needs headroom.
+    max_tokens: u32,
+    /// Low temperature keeps the output deterministic and on-format.
+    temperature: f32,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,6 +113,19 @@ impl LlmProvider for OpenAiProvider {
         req: &CommitMessageRequest,
         on_chunk: &mut (dyn FnMut(CommitMessageChunk) + Send),
     ) -> LlmResult<CommitMessageResult> {
+        // Log request assembly. Bodies are not echoed — only counts.
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            model = %self.model,
+            messages = 2,
+            diff_chars = req.diff.len(),
+            recent_commits = req.recent_commits.len(),
+            history_count = req.style_history_count,
+            include_bodies = req.style_include_bodies,
+            "openai: building request",
+        );
+
         let messages = build_messages(req);
         let chat = ChatRequest {
             model: &self.model,
@@ -116,6 +137,8 @@ impl LlmProvider for OpenAiProvider {
                     content: content.as_str(),
                 })
                 .collect(),
+            max_tokens: MAX_TOKENS,
+            temperature: 0.2,
         };
 
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
@@ -127,6 +150,13 @@ impl LlmProvider for OpenAiProvider {
                 .map_err(|e| LlmError::Invalid(format!("auth header: {e}")))?,
         );
 
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            url = %url,
+            "openai: POST chat/completions",
+        );
+
         let resp = self
             .http
             .post(&url)
@@ -134,10 +164,25 @@ impl LlmProvider for OpenAiProvider {
             .json(&chat)
             .send()
             .await?;
+        let status = resp.status();
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            status = status.as_u16(),
+            success = status.is_success(),
+            "openai: HTTP response received",
+        );
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
+            tracing::error!(
+                target: "ai_engine",
+                provider = self.name(),
+                status = status.as_u16(),
+                body = %body.chars().take(2_000).collect::<String>(),
+                "openai: non-success response",
+            );
             return Err(LlmError::Provider(format!(
                 "openai returned {status}: {body}"
             )));
@@ -146,6 +191,12 @@ impl LlmProvider for OpenAiProvider {
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
         let mut full = String::new();
+
+        tracing::info!(
+            target: "ai_engine",
+            provider = self.name(),
+            "openai: stream started",
+        );
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res?;

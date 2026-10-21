@@ -9,9 +9,9 @@ about libgit2, OAuth, or HTTP; the backend knows nothing about React.
 ```
 src-tauri/crates/
 ├── app/             ← Tauri binary, command handlers, app state
-├── git-core/        ← libgit2 wrapper (status, log, diff, ops)
+├── git-core/        ← libgit2 wrapper (status, log, diff, ops) + ai_diff
 ├── git-providers/   ← GitHub OAuth Device Flow + GitLab PAT
-├── ai-engine/       ← LLM provider trait + OpenAI / Anthropic / Ollama
+├── ai-engine/       ← LLM provider trait + OpenAI / Anthropic / Gemini / Ollama
 ├── accounts/        ← Account model + OS keyring wrapper
 └── db/              ← SQLite migrations, repos & accounts tables
 ```
@@ -29,20 +29,20 @@ src-tauri/crates/
 ## Data flow: AI commit message
 
 ```
-┌────────┐  generateCommitMessage(diff)   ┌────────┐
-│ React  ├──────────────────────────────►│ Tauri  │
-│ Commit │                                │ Cmd    │
-│ Dialog │                                └────┬───┘
-└────┬───┘                                     │ builds CommitMessageRequest
-     │   listens on ai://commit-message        ▼
-     │   ◄───────────────────────────  ┌─────────────────┐
-     │                                  │ ai-engine       │
-     │                                  │ LlmClient       │
-     │                                  │  └─ provider    │
-     │                                  │     (OpenAI/    │
-     │                                  │      Anthropic/ │
-     │                                  │      Ollama)    │
-     │                                  └────────┬────────�
+┌────────┐ generateCommitMessage(repo_path,  ┌────────┐
+│ React  │   paths, recent_commits)           │ Tauri  │
+│ Commit ├───────────────────────────────────►│ Cmd    │
+│ Dialog │                                    └────┬───┘
+└────┬───┘                                         │ builds the diff
+     │   listens on ai://commit-message            │ (git-core::ai_diff)
+     │   ◄───────────────────────────  ┌───────────▼──────────┐
+     │                                  │ ai-engine            │
+     │                                  │ prompt::build_messages│
+     │                                  │  └─ provider         │
+     │                                  │     (OpenAI/         │
+     │                                  │      Anthropic/      │
+     │                                  │      Gemini/Ollama)  │
+     │                                  └──────────┬───────────┘
      │                                           │ SSE/NDJSON
      │  App::emit("ai://commit-message", chunk)  │
      ▼ ◄─────────────────────────────────────────┘
@@ -51,16 +51,34 @@ src-tauri/crates/
 
 Key design choices:
 
-1. **Streaming, not blocking.** `LlmProvider::generate` accepts an
+1. **The backend owns diff construction.** The frontend passes the
+   repository path and the list of selected files; `git-core::ai_diff`
+   produces a unified diff with real hunks and `@@` headers. Building the
+   diff in the frontend is not viable: the file-list fast path in
+   `git-core::diff` returns empty hunks by design, which left the model
+   guessing what changed from file names alone.
+2. **Streaming, not blocking.** `LlmProvider::generate` accepts an
    `on_chunk` callback. The provider streams tokens via SSE (OpenAI,
-   Anthropic) or NDJSON (Ollama) and the `app` crate forwards each chunk
-   through `App::emit`. The UI never waits for the full message.
-2. **Correlation ID.** The frontend generates a UUID per generation and
+   Anthropic, Gemini) or NDJSON (Ollama) and the `app` crate forwards each
+   chunk through `App::emit`. The UI never waits for the full message.
+3. **Correlation ID.** The frontend generates a UUID per generation and
    echoes it on every event. This lets us safely cancel and ignore late
    chunks from prior generations.
-3. **Cancellation.** When the user closes the dialog, the frontend
+4. **Cancellation.** When the user closes the dialog, the frontend
    drops its event listener. We plan to add explicit cancellation via a
    `tokio_util::CancellationToken` in v0.2.
+5. **Context budget.** The diff is truncated *per file*, never mid-file —
+   a half-file diff actively misleads the model. The number of omitted
+   files is reported in the prompt so the model can still mention them.
+6. **Style learning.** A configurable number of recent commits is sent
+   so the model learns how the repository *explains* changes and which
+   language it uses. Both the sample size (1–50, default 5) and whether
+   commit *bodies* accompany the subjects are user-configurable in
+   Settings — a long history with bodies is the largest non-diff cost in
+   the prompt, and small-context local models often need it trimmed. The
+   backend re-applies the cap, so a client cannot widen the budget. The
+   commit-message language can also be pinned explicitly in Settings,
+   independent of the UI locale.
 
 ## Security model
 

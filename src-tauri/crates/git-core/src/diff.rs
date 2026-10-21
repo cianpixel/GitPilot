@@ -3,6 +3,10 @@
 use crate::{GitResult, RepoHandle};
 use serde::{Deserialize, Serialize};
 
+/// Number of unchanged context lines kept around each change when no
+/// explicit value is supplied. Matches Git's own default.
+pub const DEFAULT_DIFF_CONTEXT_LINES: u32 = 3;
+
 /// Hunks are flattened to `(old_start, old_lines, new_start, new_lines, text)`.
 /// We don't try to be clever for v1; richer line markers can come later.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,12 +253,28 @@ pub fn diff_with_hunks(
     target: DiffTarget,
     include_hunks: bool,
 ) -> GitResult<Vec<FileDiff>> {
+    diff_with_hunks_and_context(repo, target, include_hunks, DEFAULT_DIFF_CONTEXT_LINES)
+}
+
+/// Same as [`diff_with_hunks`] but with an explicit number of context
+/// lines around each change.
+///
+/// `context_lines` is the count of *unchanged* lines Git keeps before
+/// and after every change. `0` yields changed lines only. Libgit2's own
+/// default is 3, which is what Git's CLI uses as well.
+pub fn diff_with_hunks_and_context(
+    repo: &RepoHandle,
+    target: DiffTarget,
+    include_hunks: bool,
+    context_lines: u32,
+) -> GitResult<Vec<FileDiff>> {
     repo.with(|r| {
         let diff = match target {
             DiffTarget::WorkingTreeVsIndex => {
                 let mut opts = git2::DiffOptions::new();
                 opts.include_untracked(true);
                 opts.recurse_untracked_dirs(true);
+                opts.context_lines(context_lines);
                 if include_hunks {
                     opts.show_untracked_content(true);
                 }
@@ -266,7 +286,9 @@ pub fn diff_with_hunks(
                     Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
                     Err(e) => return Err(e.into()),
                 };
-                r.diff_tree_to_index(head_tree.as_ref(), None, None)?
+                let mut opts = git2::DiffOptions::new();
+                opts.context_lines(context_lines);
+                r.diff_tree_to_index(head_tree.as_ref(), None, Some(&mut opts))?
             }
             DiffTarget::WorkingTreeVsHead => {
                 let head_tree = match r.head() {
@@ -277,6 +299,7 @@ pub fn diff_with_hunks(
                 let mut opts = git2::DiffOptions::new();
                 opts.include_untracked(true);
                 opts.recurse_untracked_dirs(true);
+                opts.context_lines(context_lines);
                 if include_hunks {
                     opts.show_untracked_content(true);
                 }
