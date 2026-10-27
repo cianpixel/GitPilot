@@ -1373,5 +1373,76 @@ export async function dragOutFiles(filePaths: string[]) {
   });
 }
 
+// ----- Integrated PTY Terminal -----
+
+export interface ShellInfo {
+  id: string;
+  name: string;
+  path: string;
+  args: string[];
+  is_default: boolean;
+}
+
+export interface CreateTerminalInput {
+  session_id?: string | null;
+  cwd?: string | null;
+  shell_id?: string | null;
+  cols?: number;
+  rows?: number;
+}
+
+export interface CreateSshTerminalInput {
+  session_id?: string | null;
+  profile_id?: string | null;
+  server_id?: string | null;
+  remote_path?: string | null;
+  cols?: number;
+  rows?: number;
+}
+
+export interface TerminalSessionInfo {
+  session_id: string;
+  shell_id: string;
+  shell_name: string;
+  cwd: string;
+}
+
+export interface TerminalOutputEvent {
+  session_id: string;
+  data: string;
+}
+
+export interface TerminalExitEvent {
+  session_id: string;
+  exit_code: number | null;
+}
+
+export const terminal = {
+  listShells: () => tauriInvoke<ShellInfo[]>("terminal_list_shells"),
+  create: (input: CreateTerminalInput) =>
+    tauriInvoke<TerminalSessionInfo>("terminal_create", { input }),
+  createSsh: (input: CreateSshTerminalInput) =>
+    tauriInvoke<TerminalSessionInfo>("terminal_create_ssh", { input }),
+  write: (sessionId: string, data: string) =>
+    tauriInvoke<void>("terminal_write", { sessionId, data }),
+  resize: (sessionId: string, cols: number, rows: number) =>
+    tauriInvoke<void>("terminal_resize", { sessionId, cols, rows }),
+  kill: (sessionId: string) =>
+    tauriInvoke<void>("terminal_kill", { sessionId }),
+};
+
+export async function onTerminalOutput(
+  handler: (event: TerminalOutputEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<TerminalOutputEvent>("terminal://output", (e) => handler(e.payload));
+}
+
+export async function onTerminalExit(
+  handler: (event: TerminalExitEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<TerminalExitEvent>("terminal://exit", (e) => handler(e.payload));
+}
+
+
 
 

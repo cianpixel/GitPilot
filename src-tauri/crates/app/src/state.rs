@@ -59,6 +59,7 @@ pub struct AppState {
     /// when the clone finishes (or when cancelled).
     pub active_clones:
         std::sync::Mutex<std::collections::HashMap<u32, crate::commands::repos::ActiveCloneHandle>>,
+    pub terminals: crate::commands::terminal::TerminalRegistry,
 }
 
 pub struct AiConfig {
@@ -197,6 +198,7 @@ impl AppState {
             watcher: std::sync::Mutex::new(None),
             sftp_cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             active_clones: std::sync::Mutex::new(std::collections::HashMap::new()),
+            terminals: crate::commands::terminal::new_terminal_registry(),
         })
     }
 

@@ -14,6 +14,7 @@ pub mod history;
 pub mod repos;
 pub mod sftp;
 pub mod share;
+pub mod terminal;
 
 use serde::Serialize;
 use thiserror::Error;

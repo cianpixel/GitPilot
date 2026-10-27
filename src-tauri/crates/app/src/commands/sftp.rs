@@ -42,11 +42,11 @@ fn hydrate_creds(
     }
 }
 
-fn hydrate_server_secrets(server: &mut SftpServerRecord) {
+pub(crate) fn hydrate_server_secrets(server: &mut SftpServerRecord) {
     hydrate_creds(&mut server.password, &mut server.passphrase, &server.id);
 }
 
-fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
+pub(crate) fn hydrate_profile_secrets(profile: &mut SftpProfileRecord) {
     hydrate_creds(
         &mut profile.password,
         &mut profile.passphrase,

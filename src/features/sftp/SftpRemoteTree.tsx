@@ -25,10 +25,12 @@ import {
   MoreVertical,
   Loader2,
   FileX,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { confirmAction } from "@/lib/confirm";
 import { useSftpStore } from "./store";
+import { useTerminalStore } from "@/features/terminal/store";
 import { useSettingsStore } from "@/app/settings";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
 import * as ipc from "@/lib/ipc";
@@ -1831,6 +1833,22 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                 <span className="text-[10px] text-muted-foreground/70 font-mono">Ctrl+V</span>
               </button>
               <div className="my-1 border-t border-border/40" />
+              {activeProfile && (
+                <button
+                  onClick={closeMenuAnd(() => {
+                    useTerminalStore.getState().createSshSession({
+                      profileId: activeProfile.id,
+                      remotePath: rootRemotePath || "/",
+                      title: `SSH: ${activeProfile.name}`,
+                      hostLabel: activeProfile.host,
+                    });
+                  })}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                >
+                  <TerminalIcon className="size-3.5 text-emerald-500" />
+                  <span>{t("sftp.openSshHere", "Open SSH Terminal Here")}</span>
+                </button>
+              )}
               <button
                 onClick={closeMenuAnd(handleRefreshAll)}
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
@@ -2071,6 +2089,29 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
                     <Copy className="size-3.5 text-muted-foreground" />
                     <span>{t("sftp.copyPath", "Copy Remote Path")}</span>
                   </button>
+
+                  {/* Open SSH Terminal Here */}
+                  {activeProfile && (
+                    <button
+                      onClick={closeMenuAnd(() => {
+                        const targetDir = item.is_dir
+                          ? item.path
+                          : item.path.includes("/")
+                            ? item.path.substring(0, item.path.lastIndexOf("/")) || rootRemotePath
+                            : rootRemotePath;
+                        useTerminalStore.getState().createSshSession({
+                          profileId: activeProfile.id,
+                          remotePath: targetDir || "/",
+                          title: `SSH: ${activeProfile.name}`,
+                          hostLabel: activeProfile.host,
+                        });
+                      })}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded hover:bg-accent hover:text-accent-foreground text-left cursor-pointer transition-colors"
+                    >
+                      <TerminalIcon className="size-3.5 text-emerald-500" />
+                      <span>{t("sftp.openSshHere", "Open SSH Terminal Here")}</span>
+                    </button>
+                  )}
 
                   <div className="my-1 border-t border-border/40" />
 
