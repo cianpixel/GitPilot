@@ -4,12 +4,15 @@ import { usePaletteStore } from "@/app/palette";
 import { useSettingsStore } from "@/app/settings";
 import { useSearchStore } from "@/features/search/store";
 import { useEditorStore } from "@/features/editor/store";
+import { useTerminalStore } from "@/features/terminal/store";
 
 /**
  * Global keyboard shortcuts:
  *   - ⌘/Ctrl + Shift + A  → toggle account switcher
+ *   - ⌘/Ctrl + Shift + F  → workspace search
  *   - ⌘/Ctrl + K          → toggle command palette
  *   - ⌘/Ctrl + ,          → open settings
+ *   - ⌘/Ctrl + `          → toggle integrated terminal
  *   - Esc                 → close topmost modal/palette
  */
 export function useShortcuts() {
@@ -51,6 +54,9 @@ export function useShortcuts() {
       } else if (e.key === ",") {
         e.preventDefault();
         setSettingsOpen(true);
+      } else if (e.key === "`" || e.key === "~" || e.code === "Backquote") {
+        e.preventDefault();
+        useTerminalStore.getState().toggleTerminalPanel();
       }
     };
     window.addEventListener("keydown", onKey);

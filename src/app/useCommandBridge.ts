@@ -6,6 +6,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useThemeStore } from "@/app/theme";
 import { useEditorStore } from "@/features/editor/store";
 import { useSearchStore } from "@/features/search/store";
+import { useTerminalStore } from "@/features/terminal/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -68,6 +69,32 @@ export function useCommandBridge() {
         perform: () => {
           useEditorStore.getState().setViewMode("search");
           useSearchStore.getState().triggerFocus();
+        },
+      }),
+      register({
+        id: "terminal.toggle",
+        label: tr("terminal.toggleCmd", "Toggle Integrated Terminal"),
+        group: "Terminal",
+        shortcut: "Ctrl+`",
+        perform: () => {
+          useTerminalStore.getState().toggleTerminalPanel();
+        },
+      }),
+      register({
+        id: "terminal.new",
+        label: tr("terminal.newCmd", "Create New Terminal"),
+        group: "Terminal",
+        perform: () => {
+          const currentRepos = useRepoStore.getState().repos;
+          const curRepo = currentRepos.find(
+            (r) => r.id === useRepoStore.getState().activeRepoId,
+          );
+          const termStore = useTerminalStore.getState();
+          termStore.openTerminalPanel();
+          termStore.createSession({
+            cwd: curRepo?.path,
+            repoName: curRepo?.name,
+          });
         },
       }),
       register({

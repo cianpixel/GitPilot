@@ -25,10 +25,12 @@ import {
   FolderOpen,
   ChevronRight,
   List,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
+import { useTerminalStore } from "@/features/terminal/store";
 import { formatRelativeTime, cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/toast";
@@ -261,9 +263,12 @@ export function HistoryPane({
       .catch(() => notify.error(t("common.copyFailed", "Copy failed")));
   }
 
-  if (!repo) return null;
-
   const isBottom = placement === "bottom";
+  const terminalCount = useTerminalStore((s) => s.sessions.length);
+  const setActiveBottomTab = useTerminalStore((s) => s.setActiveBottomTab);
+  const triggerTerminalFocus = useTerminalStore((s) => s.triggerFocus);
+
+  if (!repo) return null;
 
   const commitDetailPanel = selectedOid ? (
     <CommitDetailPanel
@@ -294,15 +299,54 @@ export function HistoryPane({
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       {/* Top Header Toolbar */}
-      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-3 text-xs font-medium text-muted-foreground">
+      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-xs font-medium text-muted-foreground">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="font-semibold uppercase tracking-wider text-foreground">
-            {t("nav.history")}
-          </span>
-          {log.length > 0 && (
-            <span className="rounded bg-muted/60 px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground">
-              {log.length}
-            </span>
+          {isBottom ? (
+            <div className="flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/40 shrink-0 select-none">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isCollapsed && onToggleCollapse) onToggleCollapse();
+                }}
+                className="flex items-center gap-1.5 rounded bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-xs transition-colors cursor-pointer"
+              >
+                <HistoryIcon className="size-3 text-primary" />
+                <span>{t("nav.history")}</span>
+                {log.length > 0 && (
+                  <span className="rounded bg-primary/15 text-primary px-1 text-[10px] font-mono">
+                    {log.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveBottomTab("terminal");
+                  if (isCollapsed && onToggleCollapse) onToggleCollapse();
+                  triggerTerminalFocus();
+                }}
+                className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                <TerminalIcon className="size-3" />
+                <span>{t("terminal.title", "Terminal")}</span>
+                {terminalCount > 0 && (
+                  <span className="rounded bg-muted px-1 text-[10px] font-mono">
+                    {terminalCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          ) : (
+            <>
+              <span className="font-semibold uppercase tracking-wider text-foreground">
+                {t("nav.history")}
+              </span>
+              {log.length > 0 && (
+                <span className="rounded bg-muted/60 px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground">
+                  {log.length}
+                </span>
+              )}
+            </>
           )}
 
           {/* Search bar inside header when in bottom mode */}

@@ -16,11 +16,13 @@ import {
   X,
   Copy,
   FileCode,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "./store";
+import { useTerminalStore } from "@/features/terminal/store";
 import { useSettingsStore } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import type { SftpProfile } from "@/lib/ipc";
@@ -205,6 +207,22 @@ export function SftpPane() {
         <div className="flex items-center gap-0.5 shrink-0">
           {activeProfile && (
             <>
+              <button
+                onClick={() => {
+                  useTerminalStore.getState().createSshSession({
+                    profileId: activeProfile.id,
+                    remotePath: activeProfile.remote_path || "/",
+                    title: `SSH: ${activeProfile.name}`,
+                    hostLabel: activeProfile.host,
+                  });
+                }}
+                title={t("sftp.openSshTerminal", "Open SSH Terminal ({{host}})", {
+                  host: activeProfile.host,
+                })}
+                className="p-1 rounded hover:bg-muted text-emerald-500 hover:text-emerald-400 transition-colors cursor-pointer"
+              >
+                <TerminalIcon className="size-3.5" />
+              </button>
               <button
                 onClick={() => {
                   setEditingProfile(activeProfile);

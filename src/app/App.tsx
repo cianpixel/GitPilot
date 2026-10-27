@@ -16,6 +16,7 @@ import {
   GitBranch,
   Server,
   FolderPlus,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
@@ -31,6 +32,8 @@ import { useSearchStore } from "@/features/search/store";
 import { SftpPane } from "@/features/sftp/SftpPane";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
+import { TerminalPane } from "@/features/terminal/TerminalPane";
+import { useTerminalStore } from "@/features/terminal/store";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
@@ -125,6 +128,13 @@ export default function App() {
   const setHistoryCollapsed = useSettingsStore((s) => s.setHistoryCollapsed);
   const toggleHistoryPlacement = useSettingsStore((s) => s.toggleHistoryPlacement);
   const toggleBottomSpan = useSettingsStore((s) => s.toggleBottomSpan);
+
+  // Terminal dock states
+  const activeBottomTab = useTerminalStore((s) => s.activeBottomTab);
+  const terminalOpenWhenRight = useTerminalStore((s) => s.terminalOpenWhenRight);
+  const setTerminalOpenWhenRight = useTerminalStore((s) => s.setTerminalOpenWhenRight);
+  const toggleTerminalPanel = useTerminalStore((s) => s.toggleTerminalPanel);
+  const terminalSessionCount = useTerminalStore((s) => s.sessions.length);
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -764,6 +774,30 @@ export default function App() {
         {/* Right: Actions */}
         <div className="flex items-center gap-1">
           <button
+            onClick={toggleTerminalPanel}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors cursor-pointer",
+              (historyPlacement === "bottom" && !historyCollapsed && activeBottomTab === "terminal") ||
+                (historyPlacement === "right" && terminalOpenWhenRight)
+                ? "border-primary/40 bg-primary/10 text-foreground font-medium"
+                : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+            title={t("terminal.toggleTooltip", "Toggle Terminal (Ctrl+`)")}
+          >
+            <TerminalIcon className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">
+              {t("terminal.title", "Terminal")}
+            </span>
+            {terminalSessionCount > 0 && (
+              <span className="rounded bg-primary/15 px-1 font-mono text-[10px] text-primary">
+                {terminalSessionCount}
+              </span>
+            )}
+            <kbd className="rounded bg-muted px-1 font-mono text-[10px]">
+              ^`
+            </kbd>
+          </button>
+          <button
             onClick={() => {
               setViewMode("search");
               useSearchStore.getState().triggerFocus();
@@ -867,26 +901,28 @@ export default function App() {
           {/* Workspace panes with unified persistent CSS Grid (Zero unmounting/reloading on layout toggle) */}
           {(() => {
             const isBottom = historyPlacement === "bottom";
-            const isBottomSpanRight = isBottom && historyBottomSpan === "right_of_changes";
+            const hasBottomRow = isBottom || terminalOpenWhenRight;
+            const isBottomSpanRight = hasBottomRow && historyBottomSpan === "right_of_changes";
+            const isBottomCollapsed = isBottom ? historyCollapsed : false;
 
             const gridTemplateColumns = !isBottom
               ? `${changesWidth}px 6px minmax(280px, 1fr) 6px ${historyWidth}px`
               : `${changesWidth}px 6px minmax(280px, 1fr)`;
 
-            const bottomHeight = historyCollapsed ? 36 : historyHeight;
-            const gridTemplateRows = !isBottom
+            const bottomHeight = isBottomCollapsed ? 36 : historyHeight;
+            const gridTemplateRows = !hasBottomRow
               ? "100%"
-              : historyCollapsed
+              : isBottomCollapsed
                 ? "1fr 0px 36px"
                 : `1fr 6px ${bottomHeight}px`;
 
-            const changesGridStyle: React.CSSProperties = !isBottom
+            const changesGridStyle: React.CSSProperties = !hasBottomRow
               ? { gridColumn: "1", gridRow: "1" }
               : isBottomSpanRight
                 ? { gridColumn: "1", gridRow: "1 / span 3" }
                 : { gridColumn: "1", gridRow: "1" };
 
-            const vResizer1Style: React.CSSProperties = !isBottom
+            const vResizer1Style: React.CSSProperties = !hasBottomRow
               ? { gridColumn: "2", gridRow: "1" }
               : isBottomSpanRight
                 ? { gridColumn: "2", gridRow: "1 / span 3" }
@@ -898,16 +934,31 @@ export default function App() {
             };
 
             const resizer2Style: React.CSSProperties = !isBottom
-              ? { gridColumn: "4", gridRow: "1" }
+              ? { gridColumn: "4", gridRow: hasBottomRow ? "1 / span 3" : "1" }
               : isBottomSpanRight
-                ? { gridColumn: "3", gridRow: "2", display: historyCollapsed ? "none" : undefined }
-                : { gridColumn: "1 / span 3", gridRow: "2", display: historyCollapsed ? "none" : undefined };
+                ? { gridColumn: "3", gridRow: "2", display: isBottomCollapsed ? "none" : undefined }
+                : { gridColumn: "1 / span 3", gridRow: "2", display: isBottomCollapsed ? "none" : undefined };
 
             const historyGridStyle: React.CSSProperties = !isBottom
-              ? { gridColumn: "5", gridRow: "1" }
+              ? { gridColumn: "5", gridRow: hasBottomRow ? "1 / span 3" : "1" }
               : isBottomSpanRight
                 ? { gridColumn: "3", gridRow: "3" }
                 : { gridColumn: "1 / span 3", gridRow: "3" };
+
+            const bottomTerminalWhenRightResizerStyle: React.CSSProperties = isBottomSpanRight
+              ? { gridColumn: "3", gridRow: "2" }
+              : { gridColumn: "1 / span 3", gridRow: "2" };
+
+            const bottomDockGridStyle: React.CSSProperties = isBottomSpanRight
+              ? { gridColumn: "3", gridRow: "3" }
+              : { gridColumn: "1 / span 3", gridRow: "3" };
+
+            const showTerminalInBottomDock =
+              (isBottom && (activeBottomTab === "terminal" || !activeRepo)) ||
+              (!isBottom && terminalOpenWhenRight);
+
+            const showHistoryInBottomDock =
+              isBottom && activeBottomTab === "history" && Boolean(activeRepo);
 
             return (
               <div
@@ -1139,7 +1190,11 @@ export default function App() {
                   style={historyGridStyle}
                   className={cn(
                     "flex flex-col min-w-0 min-h-0 overflow-hidden bg-background",
-                    isBottom ? "border-t border-border/60" : "h-full shrink-0",
+                    isBottom
+                      ? showHistoryInBottomDock
+                        ? "border-t border-border/60"
+                        : "hidden"
+                      : "h-full shrink-0",
                   )}
                 >
                   <HistoryPane
@@ -1166,6 +1221,40 @@ export default function App() {
                       setViewMode("changes");
                     }}
                     selectedCommitFilePath={commitDiffContext?.focusFile}
+                  />
+                </div>
+
+                {/* Horizontal Resizer for Bottom Terminal when History is docked on the Right */}
+                {!isBottom && terminalOpenWhenRight && (
+                  <ResizeHandle
+                    style={bottomTerminalWhenRightResizerStyle}
+                    orientation="horizontal"
+                    onResize={(delta) => {
+                      setHistoryHeight((h) =>
+                        Math.max(140, Math.min(650, h - delta)),
+                      );
+                    }}
+                  />
+                )}
+
+                {/* Pane 4: Persistent Integrated Terminal Dock */}
+                <div
+                  style={bottomDockGridStyle}
+                  className={cn(
+                    "flex flex-col min-w-0 min-h-0 overflow-hidden bg-background border-t border-border/60",
+                    showTerminalInBottomDock ? "flex" : "hidden",
+                  )}
+                >
+                  <TerminalPane
+                    repoPath={activeRepo?.path ?? ""}
+                    repoName={activeRepo?.name}
+                    isSharedBottomDock={isBottom && Boolean(activeRepo)}
+                    bottomSpan={historyBottomSpan}
+                    onToggleBottomSpan={toggleBottomSpan}
+                    isCollapsed={isBottomCollapsed}
+                    onToggleCollapse={() => setHistoryCollapsed((c) => !c)}
+                    onCloseWhenRight={() => setTerminalOpenWhenRight(false)}
+                    isVisible={showTerminalInBottomDock}
                   />
                 </div>
               </div>

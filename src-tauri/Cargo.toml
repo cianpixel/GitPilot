@@ -102,6 +102,7 @@ clipboard-rs = "0.3"
 
 # SSH & SFTP
 ssh2 = "0.9"
+portable-pty = "0.8"
 
 # Internal crates
 gitpilot-git-core = { path = "crates/git-core" }

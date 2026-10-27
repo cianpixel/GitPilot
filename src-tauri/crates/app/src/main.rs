@@ -174,6 +174,12 @@ fn main() {
             commands::clipboard::clipboard_set_files,
             commands::clipboard::clipboard_get_files,
             commands::clipboard::clipboard_has_files,
+            commands::terminal::terminal_list_shells,
+            commands::terminal::terminal_create,
+            commands::terminal::terminal_create_ssh,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::terminal_kill,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
