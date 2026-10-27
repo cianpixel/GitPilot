@@ -25,6 +25,7 @@ import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 import { ShareDialog } from "@/features/repos/ShareDialog";
 import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
+import { CreateBranchDialog } from "@/features/repos/CreateBranchDialog";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { cn, formatPushProgressDetail } from "@/lib/utils";
@@ -33,6 +34,32 @@ interface Props {
   refreshKey: number;
   onRefresh?: () => void;
   isRepoReady?: boolean;
+}
+
+/**
+ * Custom Lucide-matched Fetch icon: Download tray + arrowhead with a dashed
+ * vertical shaft to visually distinguish `git fetch` (remote metadata only)
+ * from `git pull` (solid arrow = download & merge).
+ */
+export function FetchIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <path d="M12 2.5v2.5" />
+      <path d="M12 8v2.5" />
+      <path d="M12 13v2" />
+    </svg>
+  );
 }
 
 export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
@@ -65,6 +92,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
+  const [createBranchOpen, setCreateBranchOpen] = useState(false);
 
   // Derived values from hooks
   const repoPath = repo?.path ?? "";
@@ -92,7 +120,6 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     setSwitcherOpen(true);
     return null;
   }, [currentAccount, setSwitcherOpen, tr]);
-
 
   useEffect(() => {
     if (!hasRepo || !isRepoReady) return;
@@ -231,7 +258,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           loading: tr("toolbar.fetching", "Fetching…"),
           success: tr("toolbar.fetched", "Fetched remote changes"),
           error: tr("toolbar.fetchFailed", "Fetch failed"),
-        }
+        },
       );
       onRefresh?.();
     } catch {
@@ -265,7 +292,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           loading: tr("toolbar.pulling", "Pulling…"),
           success: tr("toolbar.pulled", "Pulled"),
           error: tr("toolbar.pullFailed", "Pull failed"),
-        }
+        },
       );
       onRefresh?.();
     } catch {
@@ -285,7 +312,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           loading: tr("toolbar.switching", "Switching…"),
           success: tr("toolbar.switched", "Switched to {{name}}", { name: target }),
           error: tr("toolbar.switchFailed", "Switch failed"),
-        }
+        },
       );
       onRefresh?.();
     } catch {
@@ -295,29 +322,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
     }
   }
 
-  async function doCreateBranch() {
-    const name = window.prompt(tr("toolbar.newBranchName", "New branch name:"));
-    if (!name?.trim()) return;
+  function doCreateBranch() {
     setBranchMenuOpen(false);
-    setOpBusy("create");
-    try {
-      await notify.promise(
-        ipc.branches.create(repoPath, {
-          name: name.trim(),
-          start_point: branch.name ?? undefined,
-        }),
-        {
-          loading: tr("toolbar.creating", "Creating…"),
-          success: tr("toolbar.created", "Created branch {{name}}", { name }),
-          error: tr("toolbar.createFailed", "Create branch failed"),
-        }
-      );
-      onRefresh?.();
-    } catch {
-      // handled
-    } finally {
-      setOpBusy(null);
-    }
+    setCreateBranchOpen(true);
   }
 
   const busy = opBusy !== null;
@@ -330,7 +337,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           className={cn(
             "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
             "hover:bg-muted",
-            branchMenuOpen && "bg-muted"
+            branchMenuOpen && "bg-muted",
           )}
           onClick={(e) => {
             e.stopPropagation();
@@ -343,13 +350,19 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             {branch.name ?? <span className="text-muted-foreground">—</span>}
           </span>
           {(branch.unpushed > 0 || branch.ahead > 0) && (
-            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400" title={`${branch.unpushed > 0 ? branch.unpushed : branch.ahead} commit(s) ahead of upstream`}>
+            <span
+              className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"
+              title={`${branch.unpushed > 0 ? branch.unpushed : branch.ahead} commit(s) ahead of upstream`}
+            >
               <ArrowUp className="size-3" />
               {branch.unpushed > 0 ? branch.unpushed : branch.ahead}
             </span>
           )}
           {(branch.unpulled > 0 || branch.behind > 0) && (
-            <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400" title={`${branch.unpulled > 0 ? branch.unpulled : branch.behind} commit(s) behind upstream`}>
+            <span
+              className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400"
+              title={`${branch.unpulled > 0 ? branch.unpulled : branch.behind} commit(s) behind upstream`}
+            >
               <ArrowDown className="size-3" />
               {branch.unpulled > 0 ? branch.unpulled : branch.behind}
             </span>
@@ -373,7 +386,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                   className={cn(
                     "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors",
                     "hover:bg-accent",
-                    b.is_current && "bg-accent font-medium text-accent-foreground"
+                    b.is_current && "bg-accent font-medium text-accent-foreground",
                   )}
                   onClick={() => doSwitchBranch(b.name)}
                 >
@@ -419,7 +432,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           className={cn(
             "inline-flex items-center gap-1 rounded-l px-1.5 py-0.5 transition-colors",
             "hover:bg-muted",
-            busy && !isPushActive && "opacity-50"
+            busy && !isPushActive && "opacity-50",
           )}
           onClick={() => {
             if (isPushActive) {
@@ -432,7 +445,11 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             }
           }}
           disabled={busy && !isPushActive}
-          title={isPushActive ? tr("toolbar.cancelPush", "Cancel Push") : tr("toolbar.push", "Push")}
+          title={
+            isPushActive
+              ? tr("toolbar.cancelPush", "Cancel Push")
+              : tr("toolbar.push", "Push")
+          }
         >
           {isPushActive ? (
             <span className="flex items-center gap-1 text-red-500 font-medium">
@@ -443,7 +460,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             <Upload className="size-3.5" />
           )}
           <span className="hidden sm:inline">
-            {isPushActive ? tr("common.cancel", "Cancel") : tr("toolbar.push", "Push")}
+            {isPushActive
+              ? tr("common.cancel", "Cancel")
+              : tr("toolbar.push", "Push")}
           </span>
           {!isPushActive && (branch.unpushed > 0 || branch.ahead > 0) && (
             <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
@@ -456,7 +475,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           className={cn(
             "inline-flex items-center rounded-r border-l border-border/60 px-1 py-0.5 transition-colors hover:bg-muted",
             pushMenuOpen && "bg-muted",
-            busy && "opacity-50"
+            busy && "opacity-50",
           )}
           onClick={(e) => {
             e.stopPropagation();
@@ -500,7 +519,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         className={cn(
           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
           "hover:bg-muted",
-          busy && "opacity-50"
+          busy && "opacity-50",
         )}
         onClick={() => doPull()}
         disabled={busy}
@@ -525,7 +544,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         className={cn(
           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
           "hover:bg-muted",
-          busy && "opacity-50"
+          busy && "opacity-50",
         )}
         onClick={doFetch}
         disabled={busy}
@@ -534,7 +553,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         {opBusy === "fetch" ? (
           <Loader2 className="size-3.5 animate-spin" />
         ) : (
-          <Download className="size-3.5" />
+          <FetchIcon className="size-3.5" />
         )}
         <span className="hidden sm:inline">{tr("toolbar.fetch", "Fetch")}</span>
       </button>
@@ -544,7 +563,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         className={cn(
           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
           "hover:bg-muted",
-          busy && "opacity-50"
+          busy && "opacity-50",
         )}
         onClick={() => {
           if (!isRepoReady) {
@@ -564,7 +583,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
       <button
         className={cn(
           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary transition-colors hover:bg-primary/10",
-          busy && "opacity-50"
+          busy && "opacity-50",
         )}
         onClick={() => {
           if (!isRepoReady) {
@@ -577,7 +596,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         title={tr("release.title", "Release & Tag Manager")}
       >
         <Rocket className="size-3.5" />
-        <span className="hidden sm:inline">{tr("release.submitBtn", "Release", { tag: "" }).replace(/\s+$/, "")}</span>
+        <span className="hidden sm:inline">
+          {tr("release.submitBtn", "Release", { tag: "" }).replace(/\s+$/, "")}
+        </span>
       </button>
 
       {/* Account indicator. Click to pin a different account to *this*
@@ -618,7 +639,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           className={cn(
             "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
             "hover:bg-muted",
-            (busy || stashMenuOpen) && "opacity-50"
+            (busy || stashMenuOpen) && "opacity-50",
           )}
           onClick={(e) => {
             e.stopPropagation();
@@ -654,7 +675,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                       loading: tr("toolbar.stashing", "Stashing…"),
                       success: tr("toolbar.stashed", "Stashed changes"),
                       error: tr("toolbar.stashFailed", "Stash failed"),
-                    }
+                    },
                   );
                   onRefresh?.();
                 } finally {
@@ -677,7 +698,8 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                     className="flex items-center gap-1 rounded px-2 py-1 text-xs"
                   >
                     <span className="flex-1 truncate font-mono text-muted-foreground">
-                      {entry.message ?? tr("toolbar.stashEntry", "Stash #{{n}}", { n: entry.index })}
+                      {entry.message ??
+                        tr("toolbar.stashEntry", "Stash #{{n}}", { n: entry.index })}
                     </span>
                     <button
                       className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -691,7 +713,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                               loading: tr("toolbar.popping", "Popping stash…"),
                               success: tr("toolbar.popped", "Stash restored"),
                               error: tr("toolbar.popFailed", "Restore stash failed"),
-                            }
+                            },
                           );
                           onRefresh?.();
                         } finally {
@@ -711,7 +733,7 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
                           description: tr(
                             "toolbar.confirmDropStash",
                             'Are you sure you want to delete stash "{{message}}"? This action cannot be undone.',
-                            { message: entry.message || `stash@{${entry.index}}` }
+                            { message: entry.message || `stash@{${entry.index}}` },
                           ),
                           confirmText: tr("actions.delete", "Delete"),
                           cancelText: tr("actions.cancel", "Cancel"),
@@ -759,6 +781,14 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         repoPath={repoPath}
         accountId={currentAccount?.id ?? null}
         onReleased={() => onRefresh?.()}
+      />
+      <CreateBranchDialog
+        open={createBranchOpen}
+        onClose={() => setCreateBranchOpen(false)}
+        repoPath={repoPath}
+        currentBranch={branch.name ?? null}
+        branches={branchList}
+        onCreated={() => onRefresh?.()}
       />
     </div>
   );

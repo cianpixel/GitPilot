@@ -45,6 +45,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             y2={rowHeight}
             stroke={passing.color}
             strokeWidth={2}
+            strokeDasharray={passing.dashed ? "3 2.5" : undefined}
             strokeLinecap="round"
           />
         );
@@ -65,6 +66,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
               y2={cy}
               stroke={line.color}
               strokeWidth={2}
+              strokeDasharray={line.dashed ? "3 2.5" : undefined}
               strokeLinecap="round"
             />
           );
@@ -77,6 +79,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             d={`M ${x1} 0 C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${cy}`}
             stroke={line.color}
             strokeWidth={2}
+            strokeDasharray={line.dashed ? "3 2.5" : undefined}
             fill="none"
             strokeLinecap="round"
           />
@@ -98,6 +101,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
               y2={rowHeight}
               stroke={line.color}
               strokeWidth={2}
+              strokeDasharray={line.dashed ? "3 2.5" : undefined}
               strokeLinecap="round"
             />
           );
@@ -110,16 +114,19 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             d={`M ${x1} ${cy} C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${rowHeight}`}
             stroke={line.color}
             strokeWidth={2}
+            strokeDasharray={line.dashed ? "3 2.5" : undefined}
             fill="none"
             strokeLinecap="round"
           />
         );
       })}
 
-      {/* 4. Commit node dot (IntelliJ style: Target/Double Ring for unpushed commits, Solid circle for pushed) */}
+      {/* 4. Commit node dot:
+            - HEAD / Unpushed local: Double Ring (◎)
+            - Unpulled remote: Hollow Ring (○)
+            - Synced commit: Solid Circle (●) */}
       {data.isHead || data.isUnpushed ? (
         <g key="head-node">
-          {/* Outer Ring (thin stroke, transparent fill) */}
           <circle
             cx={dotX}
             cy={cy}
@@ -128,7 +135,6 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             stroke={dotColor}
             strokeWidth={1.5}
           />
-          {/* Inner Center Dot (enlarged with clean background separation) */}
           <circle
             cx={dotX}
             cy={cy}
@@ -138,8 +144,16 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             strokeWidth={1}
           />
         </g>
+      ) : data.isUnpulled ? (
+        <circle
+          cx={dotX}
+          cy={cy}
+          r={4}
+          fill="var(--background)"
+          stroke={dotColor}
+          strokeWidth={2}
+        />
       ) : (
-        /* Standard Solid Node */
         <circle
           cx={dotX}
           cy={cy}

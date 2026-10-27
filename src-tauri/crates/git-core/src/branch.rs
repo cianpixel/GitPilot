@@ -146,7 +146,8 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
         }
 
         let iter = r.branches(Some(BranchType::Remote))?;
-        let seen_local: std::collections::HashSet<_> = out.iter().map(|b| b.name.clone()).collect();
+        let _seen_local: std::collections::HashSet<_> =
+            out.iter().map(|b| b.name.clone()).collect();
         for item in iter {
             let (branch, _flag) = item?;
             let full = branch.name()?.unwrap_or_default();
@@ -154,11 +155,11 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
                 continue;
             }
             let name = full
-                .strip_prefix("origin/")
+                .strip_prefix("remotes/")
                 .or_else(|| full.strip_prefix("remotes/"))
                 .unwrap_or(full)
                 .to_string();
-            if seen_local.contains(&name) {
+            if false && _seen_local.contains(&name) {
                 continue;
             }
             let oid = branch.get().target().map(|o| o.to_string());
