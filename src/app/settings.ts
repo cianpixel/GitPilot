@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { STORAGE_KEYS } from "@/lib/storageKeys";
+import { useTerminalStore } from "@/features/terminal/store";
 
 export type SftpBadgeStyle = "full" | "compact" | "icon_only";
 export type SftpCompareMode = "size_mtime" | "size_only" | "checksum";
@@ -11,7 +12,7 @@ export const DEFAULT_SFTP_HASH_MAX_SIZE_MB = 10;
 export type ChangesViewMode = "list" | "tree";
 export type HistoryViewMode = "list" | "tree";
 export type HistoryPlacement = "right" | "bottom";
-export type HistoryBottomSpan = "right_of_changes" | "full_width";
+export type HistoryBottomSpan = "right_of_changes" | "full_width" | "full_window";
 
 export interface LayoutSettings {
   sidebarWidth?: string | number;
@@ -103,9 +104,13 @@ interface SettingsState {
   historyAllRefs: boolean;
   historyDescCollapsed: boolean;
   historyViewMode: HistoryViewMode;
+  historyDetailWidth: number;
+  historyDetailHeight: number;
   setHistoryAllRefs: (val: boolean | ((prev: boolean) => boolean)) => void;
   setHistoryDescCollapsed: (val: boolean | ((prev: boolean) => boolean)) => void;
   setHistoryViewMode: (mode: HistoryViewMode) => void;
+  setHistoryDetailWidth: (width: number | ((prev: number) => number)) => void;
+  setHistoryDetailHeight: (height: number | ((prev: number) => number)) => void;
   updateHistory: (history: HistorySettings) => void;
 
   // Custom High-Contrast Cursors
@@ -212,7 +217,8 @@ function readStoredHistoryPlacement(): HistoryPlacement {
 
 function readStoredHistoryBottomSpan(): HistoryBottomSpan {
   const v = localStorage.getItem(STORAGE_KEYS.HISTORY_BOTTOM_SPAN);
-  return v === "full_width" ? "full_width" : "right_of_changes";
+  if (v === "full_width" || v === "full_window") return v;
+  return "right_of_changes";
 }
 
 function readStoredHistoryHeight(): number {
@@ -235,6 +241,16 @@ function readStoredHistoryDescCollapsed(): boolean {
 function readStoredHistoryViewMode(): HistoryViewMode {
   const v = localStorage.getItem(STORAGE_KEYS.HISTORY_VIEW_MODE);
   return v === "list" || v === "tree" ? v : "list";
+}
+
+function readStoredHistoryDetailWidth(): number {
+  const v = localStorage.getItem(STORAGE_KEYS.HISTORY_DETAIL_WIDTH);
+  return v ? Math.max(180, Math.min(720, Number(v))) : 380;
+}
+
+function readStoredHistoryDetailHeight(): number {
+  const v = localStorage.getItem(STORAGE_KEYS.HISTORY_DETAIL_HEIGHT);
+  return v ? Math.max(150, Math.min(600, Number(v))) : 300;
 }
 
 function readStoredDiffSideBySide(): boolean {
@@ -405,14 +421,37 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }
   },
   setHistoryPlacement: (placement) => {
-    if (placement === get().historyPlacement) return;
+    const prev = get().historyPlacement;
+    if (placement === prev) return;
     localStorage.setItem(STORAGE_KEYS.HISTORY_PLACEMENT, placement);
     set({ historyPlacement: placement });
+
+    const term = useTerminalStore.getState();
+    if (prev === "bottom" && placement === "right") {
+      // Preserve open Terminal when moving History to the right sidebar
+      const wasTerminalActive =
+        !get().historyCollapsed &&
+        (term.activeBottomTab === "terminal" ||
+          term.activeBottomTab === "split" ||
+          term.sessions.length > 0);
+      term.setTerminalOpenWhenRight(wasTerminalActive);
+      if (term.activeBottomTab === "split") {
+        term.setActiveBottomTab("terminal");
+      }
+    } else if (prev === "right" && placement === "bottom") {
+      // When moving History back to bottom while Terminal is open at the bottom,
+      // switch to Split View so neither History nor Terminal disappears
+      if (term.terminalOpenWhenRight && !get().historyCollapsed) {
+        term.setActiveBottomTab("split");
+      } else {
+        term.setActiveBottomTab("history");
+        get().setHistoryCollapsed(false);
+      }
+    }
   },
   toggleHistoryPlacement: () => {
     const next: HistoryPlacement = get().historyPlacement === "bottom" ? "right" : "bottom";
-    localStorage.setItem(STORAGE_KEYS.HISTORY_PLACEMENT, next);
-    set({ historyPlacement: next });
+    get().setHistoryPlacement(next);
   },
   setHistoryBottomSpan: (span) => {
     if (span === get().historyBottomSpan) return;
@@ -420,8 +459,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ historyBottomSpan: span });
   },
   toggleBottomSpan: () => {
+    const curr = get().historyBottomSpan;
     const next: HistoryBottomSpan =
-      get().historyBottomSpan === "right_of_changes" ? "full_width" : "right_of_changes";
+      curr === "right_of_changes"
+        ? "full_width"
+        : curr === "full_width"
+          ? "full_window"
+          : "right_of_changes";
     localStorage.setItem(STORAGE_KEYS.HISTORY_BOTTOM_SPAN, next);
     set({ historyBottomSpan: next });
   },
@@ -470,7 +514,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         updates.historyPlacement = layout.historyPlacement;
       }
     }
-    if (layout.historyBottomSpan === "right_of_changes" || layout.historyBottomSpan === "full_width") {
+    if (
+      layout.historyBottomSpan === "right_of_changes" ||
+      layout.historyBottomSpan === "full_width" ||
+      layout.historyBottomSpan === "full_window"
+    ) {
       if (layout.historyBottomSpan !== curr.historyBottomSpan) {
         localStorage.setItem(STORAGE_KEYS.HISTORY_BOTTOM_SPAN, layout.historyBottomSpan);
         updates.historyBottomSpan = layout.historyBottomSpan;
@@ -499,6 +547,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   historyAllRefs: readStoredHistoryAllRefs(),
   historyDescCollapsed: readStoredHistoryDescCollapsed(),
   historyViewMode: readStoredHistoryViewMode(),
+  historyDetailWidth: readStoredHistoryDetailWidth(),
+  historyDetailHeight: readStoredHistoryDetailHeight(),
 
   setHistoryAllRefs: (val) => {
     const raw = typeof val === "function" ? val(get().historyAllRefs) : val;
@@ -516,6 +566,22 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (mode === get().historyViewMode) return;
     localStorage.setItem(STORAGE_KEYS.HISTORY_VIEW_MODE, mode);
     set({ historyViewMode: mode });
+  },
+  setHistoryDetailWidth: (width) => {
+    const raw = typeof width === "function" ? width(get().historyDetailWidth) : width;
+    const clamped = Math.max(180, Math.min(720, Math.round(raw)));
+    if (clamped !== get().historyDetailWidth) {
+      localStorage.setItem(STORAGE_KEYS.HISTORY_DETAIL_WIDTH, String(clamped));
+      set({ historyDetailWidth: clamped });
+    }
+  },
+  setHistoryDetailHeight: (height) => {
+    const raw = typeof height === "function" ? height(get().historyDetailHeight) : height;
+    const clamped = Math.max(150, Math.min(600, Math.round(raw)));
+    if (clamped !== get().historyDetailHeight) {
+      localStorage.setItem(STORAGE_KEYS.HISTORY_DETAIL_HEIGHT, String(clamped));
+      set({ historyDetailHeight: clamped });
+    }
   },
   updateHistory: (history) => {
     const updates: Partial<SettingsState> = {};

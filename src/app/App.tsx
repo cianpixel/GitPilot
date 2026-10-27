@@ -135,6 +135,10 @@ export default function App() {
   const setTerminalOpenWhenRight = useTerminalStore((s) => s.setTerminalOpenWhenRight);
   const toggleTerminalPanel = useTerminalStore((s) => s.toggleTerminalPanel);
   const terminalSessionCount = useTerminalStore((s) => s.sessions.length);
+  const terminalHeight = useTerminalStore((s) => s.terminalHeight);
+  const setTerminalHeight = useTerminalStore((s) => s.setTerminalHeight);
+  const bottomSplitRatio = useTerminalStore((s) => s.bottomSplitRatio);
+  const setBottomSplitRatio = useTerminalStore((s) => s.setBottomSplitRatio);
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -777,7 +781,9 @@ export default function App() {
             onClick={toggleTerminalPanel}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors cursor-pointer",
-              (historyPlacement === "bottom" && !historyCollapsed && activeBottomTab === "terminal") ||
+              (historyPlacement === "bottom" &&
+                !historyCollapsed &&
+                (activeBottomTab === "terminal" || activeBottomTab === "split")) ||
                 (historyPlacement === "right" && terminalOpenWhenRight)
                 ? "border-primary/40 bg-primary/10 text-foreground font-medium"
                 : "bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -876,99 +882,163 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main resizable layout */}
-      <div className="flex min-h-0 flex-1">
-        <div style={{ width: sidebarWidth }} className="flex h-full min-h-0 shrink-0">
-          <RepoSidebar
-            onAddRepo={triggerRefresh}
-            onRepoMutated={triggerRefresh}
-          />
-        </div>
+      {/* Main resizable layout with unified persistent CSS Grid (Zero unmounting/reloading on any layout/span toggle) */}
+      {(() => {
+        const isBottom = historyPlacement === "bottom";
+        const isSplitMode = isBottom && activeBottomTab === "split" && Boolean(activeRepo);
+        const hasBottomRow = isBottom || terminalOpenWhenRight;
+        const isBottomSpanRight = hasBottomRow && historyBottomSpan === "right_of_changes";
+        const isBottomSpanChanges = hasBottomRow && historyBottomSpan === "full_width";
+        const isBottomSpanWindow = hasBottomRow && historyBottomSpan === "full_window";
+        const isBottomCollapsed = isBottom ? historyCollapsed : false;
+        const has7Cols = !isBottom || isSplitMode;
 
-        <ResizeHandle
-          onResize={(deltaX) => {
-            setSidebarWidth((w) => Math.max(180, Math.min(450, w + deltaX)));
-          }}
-        />
+        const leftSplitFr = Math.max(15, Math.min(85, Math.round(bottomSplitRatio * 100)));
+        const rightSplitFr = 100 - leftSplitFr;
+        const rightSplitShare = Math.max(0.15, Math.min(0.85, 1 - bottomSplitRatio)).toFixed(3);
+        const maxRightSplitWidth = `calc(100% - ${sidebarWidth + changesWidth + 18}px)`;
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Git operations toolbar */}
-          <RepoToolbar
-            refreshKey={refreshKey}
-            onRefresh={triggerRefresh}
-            isRepoReady={isRepoReady}
-          />
-          {/* Workspace panes with unified persistent CSS Grid (Zero unmounting/reloading on layout toggle) */}
-          {(() => {
-            const isBottom = historyPlacement === "bottom";
-            const hasBottomRow = isBottom || terminalOpenWhenRight;
-            const isBottomSpanRight = hasBottomRow && historyBottomSpan === "right_of_changes";
-            const isBottomCollapsed = isBottom ? historyCollapsed : false;
+        const gridTemplateColumns = !isBottom
+          ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(280px, 1fr) 6px ${historyWidth}px`
+          : isSplitMode
+            ? isBottomSpanRight
+              ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(180px, ${leftSplitFr}fr) 6px minmax(180px, ${rightSplitFr}fr)`
+              : isBottomSpanChanges
+                ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc((100% - ${sidebarWidth + 6}px) * ${rightSplitShare}))`
+                : `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc(100% * ${rightSplitShare}))`
+            : `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(280px, 1fr)`;
 
-            const gridTemplateColumns = !isBottom
-              ? `${changesWidth}px 6px minmax(280px, 1fr) 6px ${historyWidth}px`
-              : `${changesWidth}px 6px minmax(280px, 1fr)`;
+        const activeBottomHeight =
+          isBottom && activeBottomTab === "history" && Boolean(activeRepo)
+            ? historyHeight
+            : terminalHeight;
 
-            const bottomHeight = isBottomCollapsed ? 36 : historyHeight;
-            const gridTemplateRows = !hasBottomRow
-              ? "100%"
-              : isBottomCollapsed
-                ? "1fr 0px 36px"
-                : `1fr 6px ${bottomHeight}px`;
+        const bottomHeight = isBottomCollapsed ? 36 : activeBottomHeight;
+        const gridTemplateRows = !hasBottomRow
+          ? "auto minmax(0, 1fr)"
+          : isBottomCollapsed
+            ? "auto minmax(0, 1fr) 0px 36px"
+            : `auto minmax(0, 1fr) 6px ${bottomHeight}px`;
 
-            const changesGridStyle: React.CSSProperties = !hasBottomRow
-              ? { gridColumn: "1", gridRow: "1" }
-              : isBottomSpanRight
-                ? { gridColumn: "1", gridRow: "1 / span 3" }
-                : { gridColumn: "1", gridRow: "1" };
+        const sidebarGridStyle: React.CSSProperties = {
+          gridColumn: "1",
+          gridRow: !hasBottomRow || isBottomSpanWindow ? "1 / span 2" : "1 / span 4",
+        };
 
-            const vResizer1Style: React.CSSProperties = !hasBottomRow
-              ? { gridColumn: "2", gridRow: "1" }
-              : isBottomSpanRight
-                ? { gridColumn: "2", gridRow: "1 / span 3" }
-                : { gridColumn: "2", gridRow: "1" };
+        const vResizerSidebarStyle: React.CSSProperties = {
+          gridColumn: "2",
+          gridRow: !hasBottomRow || isBottomSpanWindow ? "1 / span 2" : "1 / span 4",
+        };
 
-            const diffGridStyle: React.CSSProperties = {
-              gridColumn: "3",
-              gridRow: "1",
+        const toolbarGridStyle: React.CSSProperties = {
+          gridColumn: has7Cols ? "3 / span 5" : "3 / span 3",
+          gridRow: "1",
+        };
+
+        const changesGridStyle: React.CSSProperties = {
+          gridColumn: "3",
+          gridRow: isBottomSpanRight ? "2 / span 3" : "2",
+        };
+
+        const vResizer1Style: React.CSSProperties = {
+          gridColumn: "4",
+          gridRow: isBottomSpanRight ? "2 / span 3" : "2",
+        };
+
+        const diffGridStyle: React.CSSProperties = {
+          gridColumn: isSplitMode ? "5 / span 3" : "5",
+          gridRow: "2",
+        };
+
+        const resizer2Style: React.CSSProperties = !isBottom
+          ? { gridColumn: "6", gridRow: hasBottomRow ? "2 / span 3" : "2" }
+          : {
+              gridColumn: isBottomSpanRight
+                ? isSplitMode
+                  ? "5 / span 3"
+                  : "5"
+                : isBottomSpanChanges
+                  ? isSplitMode
+                    ? "3 / span 5"
+                    : "3 / span 3"
+                  : isSplitMode
+                    ? "1 / span 7"
+                    : "1 / span 5",
+              gridRow: "3",
+              display: isBottomCollapsed ? "none" : undefined,
             };
 
-            const resizer2Style: React.CSSProperties = !isBottom
-              ? { gridColumn: "4", gridRow: hasBottomRow ? "1 / span 3" : "1" }
-              : isBottomSpanRight
-                ? { gridColumn: "3", gridRow: "2", display: isBottomCollapsed ? "none" : undefined }
-                : { gridColumn: "1 / span 3", gridRow: "2", display: isBottomCollapsed ? "none" : undefined };
+        const bottomLeftSpanColumn = isBottomSpanRight
+          ? "5"
+          : isBottomSpanChanges
+            ? "3 / span 3"
+            : "1 / span 5";
 
-            const historyGridStyle: React.CSSProperties = !isBottom
-              ? { gridColumn: "5", gridRow: hasBottomRow ? "1 / span 3" : "1" }
-              : isBottomSpanRight
-                ? { gridColumn: "3", gridRow: "3" }
-                : { gridColumn: "1 / span 3", gridRow: "3" };
+        const historyGridStyle: React.CSSProperties = !isBottom
+          ? { gridColumn: "7", gridRow: hasBottomRow ? "2 / span 3" : "2" }
+          : { gridColumn: bottomLeftSpanColumn, gridRow: "4" };
 
-            const bottomTerminalWhenRightResizerStyle: React.CSSProperties = isBottomSpanRight
-              ? { gridColumn: "3", gridRow: "2" }
-              : { gridColumn: "1 / span 3", gridRow: "2" };
+        const splitBottomResizerStyle: React.CSSProperties = {
+          gridColumn: "6",
+          gridRow: "4",
+        };
 
-            const bottomDockGridStyle: React.CSSProperties = isBottomSpanRight
-              ? { gridColumn: "3", gridRow: "3" }
-              : { gridColumn: "1 / span 3", gridRow: "3" };
+        const bottomTerminalWhenRightResizerStyle: React.CSSProperties = {
+          gridColumn: bottomLeftSpanColumn,
+          gridRow: "3",
+        };
 
-            const showTerminalInBottomDock =
-              (isBottom && (activeBottomTab === "terminal" || !activeRepo)) ||
-              (!isBottom && terminalOpenWhenRight);
+        const bottomDockGridStyle: React.CSSProperties = isSplitMode
+          ? { gridColumn: "7", gridRow: "4" }
+          : { gridColumn: bottomLeftSpanColumn, gridRow: "4" };
 
-            const showHistoryInBottomDock =
-              isBottom && activeBottomTab === "history" && Boolean(activeRepo);
+        const showTerminalInBottomDock =
+          (isBottom &&
+            (activeBottomTab === "terminal" ||
+              activeBottomTab === "split" ||
+              !activeRepo)) ||
+          (!isBottom && terminalOpenWhenRight);
 
-            return (
-              <div
-                className="grid min-h-0 flex-1 w-full overflow-hidden"
-                style={{
-                  gridTemplateColumns,
-                  gridTemplateRows,
-                }}
-              >
-                {/* Pane 1: Changes / Explorer Pane */}
+        const showHistoryInBottomDock =
+          isBottom &&
+          (activeBottomTab === "history" || activeBottomTab === "split") &&
+          Boolean(activeRepo);
+
+        return (
+          <div
+            className="grid min-h-0 flex-1 w-full overflow-hidden"
+            style={{
+              gridTemplateColumns,
+              gridTemplateRows,
+            }}
+          >
+            {/* Pane 0: Repo Sidebar */}
+            <div style={sidebarGridStyle} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+              <RepoSidebar
+                onAddRepo={triggerRefresh}
+                onRepoMutated={triggerRefresh}
+              />
+            </div>
+
+            {/* Resizer 0: Repo Sidebar Width Resizer */}
+            <ResizeHandle
+              style={vResizerSidebarStyle}
+              orientation="vertical"
+              onResize={(deltaX) => {
+                setSidebarWidth((w) => Math.max(180, Math.min(450, w + deltaX)));
+              }}
+            />
+
+            {/* Top Row: Git operations toolbar */}
+            <div style={toolbarGridStyle} className="min-w-0">
+              <RepoToolbar
+                refreshKey={refreshKey}
+                onRefresh={triggerRefresh}
+                isRepoReady={isRepoReady}
+              />
+            </div>
+
+            {/* Pane 1: Changes / Explorer Pane */}
                 <div style={changesGridStyle} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
                   {/* Workspace Tab Switcher: Changes ⟷ Explorer */}
                   <div className="flex h-8 shrink-0 items-center justify-between border-b bg-card/60 px-2 select-none">
@@ -1168,15 +1238,27 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Resizer 2: History Resizer (Vertical in right mode, Horizontal in bottom mode) */}
+                {/* Resizer 2: History/Bottom Dock Resizer (Vertical in right mode, Horizontal in bottom mode) */}
                 <ResizeHandle
                   style={resizer2Style}
                   orientation={isBottom ? "horizontal" : "vertical"}
                   onResize={(delta) => {
                     if (isBottom) {
-                      setHistoryHeight((h) =>
-                        Math.max(140, Math.min(650, h - delta)),
-                      );
+                      if (activeBottomTab === "history" && Boolean(activeRepo)) {
+                        setHistoryHeight((h) =>
+                          Math.max(140, Math.min(650, h - delta)),
+                        );
+                      } else if (activeBottomTab === "split" && Boolean(activeRepo)) {
+                        setTerminalHeight((h) => {
+                          const next = Math.max(140, Math.min(650, h - delta));
+                          setHistoryHeight(next);
+                          return next;
+                        });
+                      } else {
+                        setTerminalHeight((h) =>
+                          Math.max(140, Math.min(650, h - delta)),
+                        );
+                      }
                     } else {
                       setHistoryWidth((w) =>
                         Math.max(240, Math.min(600, w - delta)),
@@ -1209,6 +1291,7 @@ export default function App() {
                     onToggleBottomSpan={toggleBottomSpan}
                     isCollapsed={isBottom ? historyCollapsed : false}
                     onToggleCollapse={isBottom ? () => setHistoryCollapsed((c) => !c) : undefined}
+                    isSplitMode={isSplitMode}
                     onSelectCommitFile={(commit, file) => {
                       setCommitDiffContext({
                         commitId: commit.id,
@@ -1224,13 +1307,30 @@ export default function App() {
                   />
                 </div>
 
+                {/* Vertical Resizer between History (Left) and Terminal (Right) in Bottom Split Mode */}
+                {isSplitMode && (
+                  <ResizeHandle
+                    style={splitBottomResizerStyle}
+                    orientation="vertical"
+                    onResize={(deltaX) => {
+                      const approxTotalWidth = Math.max(
+                        400,
+                        window.innerWidth -
+                          (isBottomSpanWindow ? 0 : sidebarWidth) -
+                          (isBottomSpanRight ? changesWidth : 0),
+                      );
+                      setBottomSplitRatio((r) => r + deltaX / approxTotalWidth);
+                    }}
+                  />
+                )}
+
                 {/* Horizontal Resizer for Bottom Terminal when History is docked on the Right */}
                 {!isBottom && terminalOpenWhenRight && (
                   <ResizeHandle
                     style={bottomTerminalWhenRightResizerStyle}
                     orientation="horizontal"
                     onResize={(delta) => {
-                      setHistoryHeight((h) =>
+                      setTerminalHeight((h) =>
                         Math.max(140, Math.min(650, h - delta)),
                       );
                     }}
@@ -1249,6 +1349,7 @@ export default function App() {
                     repoPath={activeRepo?.path ?? ""}
                     repoName={activeRepo?.name}
                     isSharedBottomDock={isBottom && Boolean(activeRepo)}
+                    isSplitMode={isSplitMode}
                     bottomSpan={historyBottomSpan}
                     onToggleBottomSpan={toggleBottomSpan}
                     isCollapsed={isBottomCollapsed}
@@ -1260,8 +1361,6 @@ export default function App() {
               </div>
             );
           })()}
-        </div>
-      </div>
 
       <AccountSwitcher />
       <SettingsDialog
