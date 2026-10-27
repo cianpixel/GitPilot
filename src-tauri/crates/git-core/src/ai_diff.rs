@@ -672,22 +672,10 @@ new file mode 100644
 
         let handle = crate::RepoHandle::open(tmp.path()).unwrap();
 
-        let wide = build_ai_diff_with_options(
-            &handle,
-            DiffTarget::WorkingTreeVsHead,
-            &[],
-            3,
-            0,
-        )
-        .unwrap();
-        let narrow = build_ai_diff_with_options(
-            &handle,
-            DiffTarget::WorkingTreeVsHead,
-            &[],
-            0,
-            0,
-        )
-        .unwrap();
+        let wide =
+            build_ai_diff_with_options(&handle, DiffTarget::WorkingTreeVsHead, &[], 3, 0).unwrap();
+        let narrow =
+            build_ai_diff_with_options(&handle, DiffTarget::WorkingTreeVsHead, &[], 0, 0).unwrap();
 
         assert!(
             narrow.text.len() < wide.text.len(),
@@ -711,22 +699,10 @@ new file mode 100644
 
         let handle = crate::RepoHandle::open(tmp.path()).unwrap();
 
-        let uncapped = build_ai_diff_with_options(
-            &handle,
-            DiffTarget::WorkingTreeVsHead,
-            &[],
-            3,
-            0,
-        )
-        .unwrap();
-        let capped = build_ai_diff_with_options(
-            &handle,
-            DiffTarget::WorkingTreeVsHead,
-            &[],
-            3,
-            10,
-        )
-        .unwrap();
+        let uncapped =
+            build_ai_diff_with_options(&handle, DiffTarget::WorkingTreeVsHead, &[], 3, 0).unwrap();
+        let capped =
+            build_ai_diff_with_options(&handle, DiffTarget::WorkingTreeVsHead, &[], 3, 10).unwrap();
 
         assert!(uncapped.text.contains("+new line 100"));
         assert!(!capped.text.contains("+new line 100"));

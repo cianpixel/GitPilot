@@ -41,7 +41,8 @@ pub struct AiSettingsRow {
     pub diff_max_new_file_lines: i64,
     /// Language the generated commit message should be written in.
     /// `None` = auto (match the repository's recent commits, else English).
-    pub commit_message_language: Option<String>,    pub updated_at: i64,
+    pub commit_message_language: Option<String>,
+    pub updated_at: i64,
 }
 
 /// The currently-active provider. Loaded on startup so the runtime knows
@@ -107,10 +108,7 @@ pub fn sanitise_diff_context_lines(value: i64) -> i64 {
 
 /// Clamp the new-file line cap into the supported range.
 pub fn sanitise_diff_max_new_file_lines(value: i64) -> i64 {
-    value.clamp(
-        DIFF_MAX_NEW_FILE_LINES_MIN,
-        DIFF_MAX_NEW_FILE_LINES_MAX,
-    )
+    value.clamp(DIFF_MAX_NEW_FILE_LINES_MIN, DIFF_MAX_NEW_FILE_LINES_MAX)
 }
 
 /// Clamp a user-supplied history count into the supported range, falling

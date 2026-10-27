@@ -12,12 +12,10 @@ fn history_rows(conn: &Connection) -> Vec<(i64, String, String)> {
     let mut stmt = conn
         .prepare("SELECT version, name, checksum FROM refinery_schema_history ORDER BY version")
         .unwrap();
-    stmt.query_map([], |row| {
-        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-    })
-    .unwrap()
-    .collect::<Result<Vec<_>, _>>()
-    .unwrap()
+    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
 }
 
 fn checksum_for(conn: &Connection, version: i64) -> Option<String> {
