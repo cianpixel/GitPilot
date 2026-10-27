@@ -122,8 +122,8 @@ pub fn detect_available_shells() -> Vec<ShellInfo> {
     {
         // 1. Windows PowerShell (Default on Windows)
         let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-        let win_ps = PathBuf::from(&sys_root)
-            .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let win_ps =
+            PathBuf::from(&sys_root).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
         let ps_path = if win_ps.is_file() {
             Some(win_ps)
         } else {
@@ -165,9 +165,8 @@ pub fn detect_available_shells() -> Vec<ShellInfo> {
             PathBuf::from("C:\\Program Files (x86)\\Git\\bin\\bash.exe"),
         ];
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            git_bash_candidates.push(
-                PathBuf::from(local_app_data).join("Programs\\Git\\bin\\bash.exe"),
-            );
+            git_bash_candidates
+                .push(PathBuf::from(local_app_data).join("Programs\\Git\\bin\\bash.exe"));
         }
         if let Some(p) = git_bash_candidates.into_iter().find(|p| p.is_file()) {
             shells.push(ShellInfo {
@@ -418,7 +417,9 @@ pub async fn terminal_create(
                     },
                 );
             })
-            .map_err(|e| CommandError::Internal(format!("Failed to spawn PTY reader thread: {e}")))?;
+            .map_err(|e| {
+                CommandError::Internal(format!("Failed to spawn PTY reader thread: {e}"))
+            })?;
 
         Ok(TerminalSessionInfo {
             session_id,
@@ -437,7 +438,8 @@ pub async fn terminal_create_ssh(
     input: CreateSshTerminalInput,
 ) -> CommandResult<TerminalSessionInfo> {
     let mut profile = if let Some(ref pid) = input.profile_id {
-        let mut p = gitpilot_db::sftp::get_profile(&state.db, pid)?.ok_or(CommandError::NotFound)?;
+        let mut p =
+            gitpilot_db::sftp::get_profile(&state.db, pid)?.ok_or(CommandError::NotFound)?;
         crate::commands::sftp::hydrate_profile_secrets(&mut p);
         p
     } else if let Some(ref sid) = input.server_id {

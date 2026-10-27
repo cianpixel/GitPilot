@@ -1,6 +1,7 @@
 import * as ipc from "@/lib/ipc";
 
 export const UNPUSHED_COLOR = "#14b8a6"; // IntelliJ Teal for unpushed local changes
+export const UNPULLED_COLOR = "#f59e0b"; // Amber for incoming remote changes not yet pulled
 
 export const GRAPH_COLORS = [
   "#8b5cf6", // Purple / Violet (IntelliJ primary branch color)
@@ -19,11 +20,13 @@ export interface GraphConnection {
   fromLane: number;
   toLane: number;
   color: string;
+  dashed?: boolean;
 }
 
 export interface GraphPassingLane {
   lane: number;
   color: string;
+  dashed?: boolean;
 }
 
 export interface GraphRowData {
@@ -32,6 +35,7 @@ export interface GraphRowData {
   color: string;
   isHead: boolean;
   isUnpushed: boolean;
+  isUnpulled: boolean;
   upperLines: GraphConnection[];
   lowerLines: GraphConnection[];
   passingLanes: GraphPassingLane[];
@@ -45,13 +49,13 @@ export interface CommitGraphResult {
 
 /**
  * Computes topological lane assignments and connection paths for a chronological
- * list of commits (from newest to oldest), with IntelliJ-style unpushed commit differentiation.
+ * list of commits (from newest to oldest), with IntelliJ-style differentiation
+ * for local HEAD, unpushed local commits, and unpulled remote commits.
  */
 export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult {
   const result = new Map<string, GraphRowData>();
   if (commits.length === 0) return { graphMap: result, totalMaxLanes: 0 };
 
-  // 1. Identify pushed commits by finding remote tracking refs and tracing their ancestors
   const remoteCommitIds = new Set<string>();
   const commitMap = new Map<string, ipc.CommitInfo>();
   for (const c of commits) {
@@ -87,12 +91,18 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
 
   let activeLanes: (string | null)[] = [];
   const laneOutgoingColor = new Map<number, string>();
+  const laneOutgoingDashed = new Map<number, boolean>();
   let globalMaxLane = 0;
 
   for (let i = 0; i < commits.length; i++) {
     const c = commits[i];
-    const isUnpushed = remoteCommitIds.size > 0 ? !pushedSet.has(c.id) : false;
-    const isHead = i === 0;
+    const isUnpulled = Boolean(c.is_unpulled);
+    const isUnpushed =
+      c.is_unpushed !== undefined
+        ? Boolean(c.is_unpushed)
+        : !isUnpulled && remoteCommitIds.size > 0 && !pushedSet.has(c.id);
+    const isHead =
+      c.is_head !== undefined ? Boolean(c.is_head) : i === 0 && !isUnpulled;
 
     const incomingLanes = [...activeLanes];
 
@@ -101,7 +111,6 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
     const wasInIncoming = laneIdx !== -1;
 
     if (laneIdx === -1) {
-      // Find first empty slot or append
       laneIdx = incomingLanes.findIndex((id) => id === null);
       if (laneIdx === -1) {
         laneIdx = incomingLanes.length;
@@ -110,22 +119,29 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
     }
 
     const branchColor = GRAPH_COLORS[laneIdx % GRAPH_COLORS.length];
-    const dotColor = isUnpushed ? UNPUSHED_COLOR : branchColor;
+    const dotColor = isUnpulled
+      ? UNPULLED_COLOR
+      : isUnpushed
+        ? UNPUSHED_COLOR
+        : branchColor;
 
     // 2. Compute upper lines (connections from top edge of row to center dot)
     const upperLines: GraphConnection[] = [];
     if (wasInIncoming) {
       const incomingColor = laneOutgoingColor.get(laneIdx) ?? dotColor;
+      const incomingDashed = laneOutgoingDashed.get(laneIdx) ?? isUnpulled;
       upperLines.push({
         fromLane: laneIdx,
         toLane: laneIdx,
         color: incomingColor,
+        dashed: incomingDashed,
       });
     }
 
     // 3. Prepare outgoing lanes for parents
     const outgoingLanes = [...incomingLanes];
     outgoingLanes[laneIdx] = null; // commit itself ends at the dot
+    laneOutgoingDashed.delete(laneIdx);
 
     const lowerLines: GraphConnection[] = [];
     const parentIds = c.parent_ids || [];
@@ -134,23 +150,30 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
       // First parent (main branch continuation)
       const p0 = parentIds[0];
       const existingLaneP0 = outgoingLanes.findIndex((id) => id === p0);
-      const outColor = isUnpushed ? UNPUSHED_COLOR : branchColor;
+      const outColor = dotColor;
 
       if (existingLaneP0 !== -1) {
         lowerLines.push({
           fromLane: laneIdx,
           toLane: existingLaneP0,
           color: outColor,
+          dashed: isUnpulled,
         });
         laneOutgoingColor.set(existingLaneP0, outColor);
+        laneOutgoingDashed.set(
+          existingLaneP0,
+          Boolean(laneOutgoingDashed.get(existingLaneP0) && isUnpulled),
+        );
       } else {
         outgoingLanes[laneIdx] = p0;
         lowerLines.push({
           fromLane: laneIdx,
           toLane: laneIdx,
           color: outColor,
+          dashed: isUnpulled,
         });
         laneOutgoingColor.set(laneIdx, outColor);
+        laneOutgoingDashed.set(laneIdx, isUnpulled);
       }
 
       // Merge parents (branch forks/merges)
@@ -163,6 +186,7 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
             fromLane: laneIdx,
             toLane: existingLanePi,
             color: targetBranchColor,
+            dashed: isUnpulled,
           });
           laneOutgoingColor.set(existingLanePi, targetBranchColor);
         } else {
@@ -176,8 +200,10 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
             fromLane: laneIdx,
             toLane: freeSlot,
             color: newColor,
+            dashed: isUnpulled,
           });
           laneOutgoingColor.set(freeSlot, newColor);
+          laneOutgoingDashed.set(freeSlot, isUnpulled);
         }
       }
     }
@@ -199,6 +225,7 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
         passingLanes.push({
           lane: l,
           color: laneOutgoingColor.get(l) ?? GRAPH_COLORS[l % GRAPH_COLORS.length],
+          dashed: laneOutgoingDashed.get(l),
         });
       }
     }
@@ -207,7 +234,6 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
       globalMaxLane = currentMax;
     }
 
-    // Trim trailing nulls from activeLanes for next row
     while (outgoingLanes.length > 0 && outgoingLanes[outgoingLanes.length - 1] === null) {
       outgoingLanes.pop();
     }
@@ -219,6 +245,7 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
       color: dotColor,
       isHead,
       isUnpushed,
+      isUnpulled,
       upperLines,
       lowerLines,
       passingLanes,

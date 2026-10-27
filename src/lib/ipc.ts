@@ -120,6 +120,12 @@ export interface CommitInfo {
   /** Names of branches / tags pointing at this commit (only populated
    *  when the backend was asked to walk all refs). */
   refs: string[];
+  /** True if this commit is the exact local HEAD commit */
+  is_head?: boolean;
+  /** True when this commit exists on remote (e.g. origin/main after fetch) and is not in local HEAD yet */
+  is_unpulled?: boolean;
+  /** True when this commit is in local HEAD and has not been pushed to remote yet */
+  is_unpushed?: boolean;
 }
 
 export interface CommitLog {

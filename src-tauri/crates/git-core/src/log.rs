@@ -19,6 +19,17 @@ pub struct CommitInfo {
     /// when `all_refs` was requested or when the start point was a single
     /// ref). Empty otherwise.
     pub refs: Vec<String>,
+    /// True if this commit is the exact local HEAD commit.
+    #[serde(default)]
+    pub is_head: bool,
+    /// True when this commit exists on the remote-tracking branch (or other
+    /// non-HEAD ref) and has NOT been pulled/merged into local HEAD yet.
+    #[serde(default)]
+    pub is_unpulled: bool,
+    /// True when this commit is in local HEAD and has NOT been pushed to the
+    /// remote-tracking branch yet.
+    #[serde(default)]
+    pub is_unpushed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,8 +44,9 @@ pub struct LogOptions {
     pub skip: usize,
     pub branch: Option<String>,
     /// Walk all reachable refs (local + remote branches + tags). When false,
-    /// only the start point (HEAD or `branch`) is walked. IntelliJ's
-    /// "Show all branches" toggle.
+    /// both the start point (HEAD or `branch`) and its corresponding remote
+    /// tracking branch (`origin/<branch>`) are walked so fetched remote
+    /// commits are always visible.
     pub all_refs: bool,
 }
 
@@ -47,6 +59,40 @@ impl Default for LogOptions {
             all_refs: false,
         }
     }
+}
+
+/// Resolve both the local HEAD OID and the remote-tracking OID for the active branch
+/// (either configured upstream or `refs/remotes/origin/<branch>`).
+fn resolve_head_and_remote_oids(r: &git2::Repository) -> (Option<Oid>, Option<Oid>) {
+    let head = match r.head() {
+        Ok(h) => h,
+        Err(_) => return (None, None),
+    };
+    let head_oid = head.target();
+    let branch_name = if head.is_branch() {
+        head.shorthand().map(|s| s.to_string())
+    } else {
+        None
+    };
+
+    let remote_oid = branch_name.as_deref().and_then(|name| {
+        // 1. Try configured upstream first
+        if let Ok(local_branch) = r.find_branch(name, git2::BranchType::Local) {
+            if let Ok(up) = local_branch.upstream() {
+                if let Some(target) = up.get().target() {
+                    return Some(target);
+                }
+            }
+        }
+        // 2. Fall back to origin/<branch>
+        let remote_ref = format!("refs/remotes/origin/{name}");
+        r.revparse_single(&remote_ref)
+            .ok()
+            .and_then(|obj| obj.peel_to_commit().ok())
+            .map(|c| c.id())
+    });
+
+    (head_oid, remote_oid)
 }
 
 /// Decorate each commit with the list of refs that point to it. Called once
@@ -72,6 +118,9 @@ fn decorate_refs(r: &git2::Repository, commits: &mut [CommitInfo]) -> GitResult<
         for b in iter.flatten() {
             if let Some(target) = b.0.get().target() {
                 if let Ok(Some(name)) = b.0.name() {
+                    if name.ends_with("/HEAD") {
+                        continue;
+                    }
                     ref_map.entry(target).or_default().push(name.to_string());
                 }
             }
@@ -105,31 +154,31 @@ fn decorate_refs(r: &git2::Repository, commits: &mut [CommitInfo]) -> GitResult<
 pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
     repo.with(|r| {
         let mut walker = r.revwalk()?;
+        walker.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
 
-        // Resolve start point: HEAD (or named branch) -> set as hide for HEAD
-        // We want to walk from HEAD by default unless a branch is supplied.
-        let start_oid = if let Some(ref branch_name) = opts.branch {
-            // Try as local branch first, then remote-tracking.
-            if let Ok(b) = r.find_branch(branch_name, git2::BranchType::Local) {
-                b.get().target()
-            } else if let Ok(b) = r.find_branch(branch_name, git2::BranchType::Remote) {
-                b.get().target()
-            } else {
-                Some(r.revparse_single(branch_name.as_str())?.id())
+        let (head_oid, remote_oid) = resolve_head_and_remote_oids(r);
+
+        // Resolve start point:
+        // - Some("__HEAD_LOCAL__"): only local HEAD
+        // - Some("__HEAD_REMOTE__"): only current branch's remote-tracking tip
+        // - Some(branch_name): specific local or remote branch
+        // - None: both local HEAD and its remote-tracking tip (Combined)
+        let start_oid = match opts.branch.as_deref() {
+            Some("__HEAD_LOCAL__") => head_oid,
+            Some("__HEAD_REMOTE__") => remote_oid,
+            Some(branch_name) => {
+                if let Ok(b) = r.find_branch(branch_name, git2::BranchType::Remote) {
+                    b.get().target()
+                } else if let Ok(b) = r.find_branch(branch_name, git2::BranchType::Local) {
+                    b.get().target()
+                } else {
+                    r.revparse_single(branch_name)
+                        .ok()
+                        .and_then(|o| o.peel_to_commit().ok())
+                        .map(|c| c.id())
+                }
             }
-        } else {
-            // An empty repo (freshly `init`-ed, no commits yet) has HEAD
-            // pointing to an unborn branch. libgit2 surfaces that as
-            // `UnbornBranch`; for a log query the right answer is simply
-            // "no commits" — return an empty log instead of letting the
-            // error propagate into a confusing "not a git repository"
-            // toast (the misleading string from libgit2 is
-            // `reference 'refs/heads/main' not found`).
-            match r.head() {
-                Ok(h) => h.target(),
-                Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-                Err(e) => return Err(e.into()),
-            }
+            None => head_oid.or(remote_oid),
         };
         let Some(oid) = start_oid else {
             return Ok(CommitLog {
@@ -141,12 +190,22 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
 
         walker.push(oid)?;
 
+        // When walking in Combined mode (branch == None), also push its remote
+        // tracking branch (e.g. origin/main) so commits fetched via `git fetch`
+        // that are ahead of local HEAD immediately appear in the graph.
+        if opts.branch.is_none() {
+            if let Some(rem) = remote_oid {
+                if Some(rem) != start_oid {
+                    walker.push(rem).ok();
+                }
+            }
+        }
+
         // IntelliJ-style "Show all branches": push every local + remote tip
-        // so the walker interleaves them. HEAD stays the highest priority.
+        // so the walker interleaves them.
         if opts.all_refs {
             if let Ok(iter) = r.branches(Some(git2::BranchType::Local)) {
                 for b in iter.flatten() {
-                    // Skip the branch we already pushed via start_oid.
                     if let Ok(Some(name)) = b.0.name() {
                         if opts.branch.as_deref() == Some(name) {
                             continue;
@@ -191,8 +250,6 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
                 .single()
                 .unwrap_or_else(Utc::now);
 
-            // git2 0.19 has no `message_body`; split the full message at
-            // the first blank line.
             let body = commit.message().and_then(|m| {
                 let trimmed = m
                     .trim_start_matches(commit.summary().unwrap_or(""))
@@ -204,6 +261,17 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
                 }
             });
 
+            let is_head = head_oid == Some(oid);
+            let in_head = head_oid
+                .map(|h| oid == h || r.graph_descendant_of(h, oid).unwrap_or(false))
+                .unwrap_or(false);
+            let in_remote = remote_oid
+                .map(|rem| oid == rem || r.graph_descendant_of(rem, oid).unwrap_or(false))
+                .unwrap_or(false);
+
+            let is_unpulled = head_oid.is_some() && !in_head;
+            let is_unpushed = in_head && remote_oid.map(|_| !in_remote).unwrap_or(false);
+
             commits.push(CommitInfo {
                 id: oid.to_string(),
                 short_id: oid_to_short(&oid),
@@ -214,6 +282,9 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
                 body,
                 parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
                 refs: Vec::new(),
+                is_head,
+                is_unpulled,
+                is_unpushed,
             });
         }
 

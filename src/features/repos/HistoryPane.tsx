@@ -28,6 +28,9 @@ import {
   Terminal as TerminalIcon,
   Columns2,
   ArrowLeftToLine,
+  ArrowDown,
+  ArrowUp,
+  Globe,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -95,8 +98,20 @@ export function HistoryPane({
   const [log, setLog] = useState<ipc.CommitInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState("");
+  const [onlyUnpulled, setOnlyUnpulled] = useState(false);
   const allRefs = useSettingsStore((s) => s.historyAllRefs);
   const setAllRefs = useSettingsStore((s) => s.setHistoryAllRefs);
+  const [scope, setScope] = useState<"combined" | "local" | "remote" | "all">(
+    allRefs ? "all" : "combined",
+  );
+  const [selectedBranch, setSelectedBranch] = useState<{
+    name: string;
+    isLocal: boolean;
+  } | null>(null);
+  const [branches, setBranches] = useState<ipc.BranchSummary[]>([]);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [branchSearch, setBranchSearch] = useState("");
+  const branchMenuRef = useRef<HTMLDivElement | null>(null);
   const detailWidth = useSettingsStore((s) => s.historyDetailWidth);
   const setDetailWidth = useSettingsStore((s) => s.setHistoryDetailWidth);
   const detailHeight = useSettingsStore((s) => s.historyDetailHeight);
@@ -106,6 +121,32 @@ export function HistoryPane({
   const [detailLoading, setDetailLoading] = useState(false);
   const [hashed, setHashed] = useState(false);
   const fadeTimerRef = useRef<number | null>(null);
+
+  const commitQueryParams = useMemo(() => {
+    if (selectedBranch) {
+      return {
+        branch: selectedBranch.isLocal
+          ? `refs/heads/${selectedBranch.name}`
+          : selectedBranch.name,
+        allRefs: false,
+      };
+    }
+    if (scope === "local") return { branch: "__HEAD_LOCAL__", allRefs: false };
+    if (scope === "remote") return { branch: "__HEAD_REMOTE__", allRefs: false };
+    if (scope === "all") return { branch: null, allRefs: true };
+    return { branch: null, allRefs: false };
+  }, [scope, selectedBranch]);
+
+  useEffect(() => {
+    if (!branchMenuOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (branchMenuRef.current && !branchMenuRef.current.contains(e.target as Node)) {
+        setBranchMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [branchMenuOpen]);
 
   // Virtual scrolling state & refs for Bottom and Right modes
   const bottomScrollRef = useRef<HTMLDivElement>(null);
@@ -148,8 +189,17 @@ export function HistoryPane({
     if (!repo) return;
     setLoading(true);
     try {
-      const l = await ipc.repos.commitLog(repo.path, 300, null, allRefs);
+      const [l, bList] = await Promise.all([
+        ipc.repos.commitLog(
+          repo.path,
+          300,
+          commitQueryParams.branch,
+          commitQueryParams.allRefs,
+        ),
+        ipc.branches.list(repo.path).catch(() => [] as ipc.BranchSummary[]),
+      ]);
       setLog(l.commits);
+      setBranches(bList);
       notify.success(t("common.refreshed", "Refreshed"));
     } catch (e) {
       notify.error(e);
@@ -162,25 +212,36 @@ export function HistoryPane({
     if (!repo || !isRepoReady) {
       setLoading(false);
       setLog([]);
+      setBranches([]);
       return;
     }
     let cancelled = false;
     setLoading(true);
+    ipc.branches
+      .list(repo.path)
+      .then((b) => !cancelled && setBranches(b))
+      .catch(() => {});
     ipc.repos
-      .commitLog(repo.path, 300, null, allRefs)
+      .commitLog(
+        repo.path,
+        300,
+        commitQueryParams.branch,
+        commitQueryParams.allRefs,
+      )
       .then((l) => !cancelled && setLog(l.commits))
       .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [repo, refreshKey, allRefs, isRepoReady]);
+  }, [repo, refreshKey, commitQueryParams, isRepoReady]);
 
   // When the active repo changes, clear the selected commit so the detail
   // panel disappears and no stale IPC call fires against the new repo with
   // an OID that belongs to the previous repo.
   useEffect(() => {
     setSelectedOid(null);
+    setSelectedBranch(null);
   }, [repo]);
 
   // Briefly highlight the row matching the new commit SHA so the user
@@ -229,17 +290,23 @@ export function HistoryPane({
     };
   }, [repo, selectedOid, refreshKey]);
 
+  const unpulledCount = useMemo(
+    () => log.filter((c) => c.is_unpulled).length,
+    [log],
+  );
+
   const filtered = useMemo(() => {
+    const base = onlyUnpulled ? log.filter((c) => c.is_unpulled) : log;
     const q = filter.trim().toLowerCase();
-    if (!q) return log;
-    return log.filter(
+    if (!q) return base;
+    return base.filter(
       (c) =>
         c.summary.toLowerCase().includes(q) ||
         c.author_name.toLowerCase().includes(q) ||
         c.short_id.toLowerCase().includes(q) ||
         c.refs.some((r) => r.toLowerCase().includes(q)),
     );
-  }, [log, filter]);
+  }, [log, filter, onlyUnpulled]);
 
   // Compute graph lanes and lines for the commit history
   const { graphMap, totalMaxLanes } = useMemo(
@@ -387,24 +454,251 @@ export function HistoryPane({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {/* All branches / Head toggle */}
-          <button
-            onClick={() => setAllRefs((v) => !v)}
-            className={cn(
-              "rounded px-1.5 py-0.5 text-[10px] uppercase font-mono tracking-wide transition-colors cursor-pointer",
-              allRefs
-                ? "bg-primary/10 text-primary font-semibold"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+          {/* Incoming / Unpulled remote commits filter toggle */}
+          {(unpulledCount > 0 || onlyUnpulled) && (
+            <button
+              type="button"
+              onClick={() => setOnlyUnpulled((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
+                onlyUnpulled
+                  ? "bg-amber-500/20 text-amber-600 dark:text-amber-300 font-semibold ring-1 ring-amber-500/40"
+                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20",
+              )}
+              title={t(
+                "history.filterUnpulledHint",
+                "Lọc chỉ xem các commit mới từ Remote chưa Pull về máy ({{count}})",
+                { count: unpulledCount },
+              )}
+            >
+              <ArrowDown className="size-3" />
+              <span>
+                {t("history.unpulledFilter", "Chưa pull")} ({unpulledCount})
+              </span>
+            </button>
+          )}
+
+          {/* Quick Scope Segmented Selector: Combined / Local / Remote / All */}
+          <div className="inline-flex items-center rounded border border-border/60 bg-background/70 p-0.5 text-[10px] font-mono">
+            {(
+              [
+                {
+                  id: "combined" as const,
+                  label: t("history.scopeCombined", "Gộp"),
+                  title: t(
+                    "history.scopeCombinedHint",
+                    "Xem gộp nhánh hiện tại (HEAD) và nhánh Remote tương ứng (origin/...) để đối chiếu tiến độ & phân nhánh",
+                  ),
+                },
+                {
+                  id: "local" as const,
+                  label: "Local",
+                  title: t(
+                    "history.scopeLocalHint",
+                    "Chỉ xem lịch sử nhánh Local hiện tại (HEAD)",
+                  ),
+                },
+                {
+                  id: "remote" as const,
+                  label: "Remote",
+                  title: t(
+                    "history.scopeRemoteHint",
+                    "Chỉ xem lịch sử nhánh Remote của nhánh hiện tại (origin/...)",
+                  ),
+                },
+                {
+                  id: "all" as const,
+                  label: "All",
+                  title: t(
+                    "history.scopeAllHint",
+                    "Xem lịch sử của tất cả các nhánh Local & Remote",
+                  ),
+                },
+              ]
+            ).map((item) => {
+              const active = !selectedBranch && scope === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBranch(null);
+                    setScope(item.id);
+                    setAllRefs(item.id === "all");
+                  }}
+                  title={item.title}
+                  className={cn(
+                    "rounded-xs px-1.5 py-0.5 transition-colors cursor-pointer",
+                    active
+                      ? item.id === "remote"
+                        ? "bg-purple-500/20 text-purple-600 dark:text-purple-300 font-semibold"
+                        : "bg-primary/15 text-primary font-semibold"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Specific Branch Picker Popover (Local & Remote branches) */}
+          <div ref={branchMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setBranchMenuOpen((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
+                selectedBranch
+                  ? selectedBranch.isLocal
+                    ? "border-sky-500/40 bg-sky-500/15 text-sky-600 dark:text-sky-300 font-semibold"
+                    : "border-purple-500/40 bg-purple-500/15 text-purple-600 dark:text-purple-300 font-semibold"
+                  : "border-border/60 bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={t(
+                "history.pickBranchHint",
+                "Chọn xem lịch sử của một nhánh Local hoặc Remote cụ thể (kiểu IntelliJ Git Log)",
+              )}
+            >
+              {selectedBranch && !selectedBranch.isLocal ? (
+                <Globe className="size-3 shrink-0" />
+              ) : (
+                <GitBranch className="size-3 shrink-0" />
+              )}
+              <span className="max-w-[110px] truncate">
+                {selectedBranch
+                  ? selectedBranch.name
+                  : t("history.branchFilterBtn", "Nhánh…")}
+              </span>
+              <ChevronDown className="size-2.5 opacity-70" />
+            </button>
+
+            {branchMenuOpen && (
+              <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-popover p-1.5 shadow-xl text-xs">
+                <div className="relative mb-1.5 flex items-center">
+                  <Search className="absolute left-2 size-3 text-muted-foreground" />
+                  <input
+                    value={branchSearch}
+                    onChange={(e) => setBranchSearch(e.target.value)}
+                    placeholder={t(
+                      "history.searchBranchesPlaceholder",
+                      "Tìm nhánh local / origin/...",
+                    )}
+                    className="w-full rounded border border-border/60 bg-background pl-6 pr-6 py-1 text-[11px] outline-none ring-primary/40 focus:ring-1"
+                    autoFocus
+                  />
+                  {branchSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setBranchSearch("")}
+                      className="absolute right-1.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+
+                {selectedBranch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBranch(null);
+                      setBranchMenuOpen(false);
+                    }}
+                    className="mb-1 flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] text-amber-600 dark:text-amber-400 hover:bg-accent cursor-pointer"
+                  >
+                    <X className="size-3 shrink-0" />
+                    <span>
+                      {t("history.clearBranchFilter", "Bỏ lọc nhánh riêng")}
+                    </span>
+                  </button>
+                )}
+
+                <div className="max-h-60 overflow-y-auto scrollbar-thin space-y-1">
+                  {/* Remote Branches Section */}
+                  <div>
+                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400 flex items-center gap-1">
+                      <Globe className="size-2.5" />
+                      <span>Remote Branches</span>
+                    </div>
+                    {branches
+                      .filter(
+                        (b) =>
+                          !b.is_local &&
+                          b.name
+                            .toLowerCase()
+                            .includes(branchSearch.trim().toLowerCase()),
+                      )
+                      .map((b) => {
+                        const isSelected =
+                          selectedBranch?.name === b.name &&
+                          !selectedBranch.isLocal;
+                        return (
+                          <button
+                            key={`remote-${b.name}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedBranch({ name: b.name, isLocal: false });
+                              setBranchMenuOpen(false);
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors hover:bg-accent cursor-pointer",
+                              isSelected &&
+                                "bg-purple-500/15 font-semibold text-purple-600 dark:text-purple-300",
+                            )}
+                          >
+                            <span className="truncate">{b.name}</span>
+                            {isSelected && <Check className="size-3 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                  </div>
+
+                  {/* Local Branches Section */}
+                  <div className="border-t border-border/50 pt-1">
+                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400 flex items-center gap-1">
+                      <GitBranch className="size-2.5" />
+                      <span>Local Branches</span>
+                    </div>
+                    {branches
+                      .filter(
+                        (b) =>
+                          b.is_local &&
+                          b.name
+                            .toLowerCase()
+                            .includes(branchSearch.trim().toLowerCase()),
+                      )
+                      .map((b) => {
+                        const isSelected =
+                          selectedBranch?.name === b.name &&
+                          selectedBranch.isLocal;
+                        return (
+                          <button
+                            key={`local-${b.name}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedBranch({ name: b.name, isLocal: true });
+                              setBranchMenuOpen(false);
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors hover:bg-accent cursor-pointer",
+                              isSelected &&
+                                "bg-sky-500/15 font-semibold text-sky-600 dark:text-sky-300",
+                            )}
+                          >
+                            <span className="truncate">
+                              {b.name}
+                              {b.is_current ? " (HEAD)" : ""}
+                            </span>
+                            {isSelected && <Check className="size-3 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              </div>
             )}
-            title={
-              allRefs
-                ? t("history.showAllBranches", "All branches")
-                : t("history.currentBranchOnly", "Current branch")
-            }
-          >
-            <GitBranch className="mr-1 inline-block size-3" />
-            {allRefs ? "all" : "head"}
-          </button>
+          </div>
 
           {/* Refresh button */}
           <button
@@ -583,6 +877,30 @@ export function HistoryPane({
                                 <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
                               </button>
 
+                              {c.is_unpulled && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                                  title={t(
+                                    "history.unpulledCommitHint",
+                                    "Commit mới trên Remote (chưa Pull vào nhánh cục bộ)",
+                                  )}
+                                >
+                                  <ArrowDown className="size-2.5" />
+                                  {t("history.remoteBadge", "Remote")}
+                                </span>
+                              )}
+                              {c.is_unpushed && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
+                                  title={t(
+                                    "history.unpushedCommitHint",
+                                    "Commit trên máy cục bộ chưa Push lên Remote",
+                                  )}
+                                >
+                                  <ArrowUp className="size-2.5" />
+                                </span>
+                              )}
+
                               {c.refs.length > 0 && (
                                 <div className="flex items-center gap-1 shrink-0">
                                   {c.refs.slice(0, 2).map((r) => (
@@ -715,6 +1033,29 @@ export function HistoryPane({
                                 {c.short_id}
                                 <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
                               </button>
+                              {c.is_unpulled && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                                  title={t(
+                                    "history.unpulledCommitHint",
+                                    "Commit mới trên Remote (chưa Pull vào nhánh cục bộ)",
+                                  )}
+                                >
+                                  <ArrowDown className="size-2.5" />
+                                  {t("history.remoteBadge", "Remote")}
+                                </span>
+                              )}
+                              {c.is_unpushed && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
+                                  title={t(
+                                    "history.unpushedCommitHint",
+                                    "Commit trên máy cục bộ chưa Push lên Remote",
+                                  )}
+                                >
+                                  <ArrowUp className="size-2.5" />
+                                </span>
+                              )}
                               <span className="flex-1 truncate text-sm">{c.summary}</span>
                               <time className="shrink-0 text-xs text-muted-foreground">
                                 {formatRelativeTime(c.timestamp * 1000)}
@@ -754,16 +1095,17 @@ export function HistoryPane({
 }
 
 function RefBadge({ name }: { name: string }) {
-  // Heuristic: refs containing "/" are branches (e.g. "main",
-  // "origin/main", "feature/x"), everything else is a tag.
-  const Icon = name.includes("/") ? GitBranch : Tag;
+  const isRemote = name.startsWith("origin/") || name.includes("/");
+  const isLocalOrRemoteBranch =
+    isRemote || name === "main" || name === "master" || name === "develop" || name === "dev";
+  const Icon = isLocalOrRemoteBranch ? GitBranch : Tag;
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded px-1 font-mono text-[10px]",
-        name.includes("/")
-          ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
-          : "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+        isRemote
+          ? "bg-purple-500/15 text-purple-700 dark:text-purple-300"
+          : "bg-sky-500/10 text-sky-700 dark:text-sky-300",
       )}
       title={name}
     >
