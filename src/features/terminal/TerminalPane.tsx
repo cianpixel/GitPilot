@@ -18,6 +18,9 @@ import {
   ArrowUp,
   ArrowDown,
   Server,
+  Columns2,
+  PanelRight,
+  ArrowLeftToLine,
 } from "lucide-react";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -29,7 +32,9 @@ import * as ipc from "@/lib/ipc";
 import { useTerminalStore, type TerminalTabSession } from "@/features/terminal/store";
 import { useSftpStore } from "@/features/sftp/store";
 import { useRepoStore } from "@/features/repos/store";
+import { type HistoryBottomSpan } from "@/app/settings";
 import { useIsDark } from "@/app/theme";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
@@ -37,9 +42,11 @@ interface TerminalPaneProps {
   repoPath: string;
   repoName?: string;
   historyCount?: number;
-  /** Whether History is also docked at the bottom (sharing the bottom dock header tabs) */
+  /** Whether History is also docked at the bottom (sharing the bottom dock) */
   isSharedBottomDock: boolean;
-  bottomSpan: "right_of_changes" | "full_width";
+  /** Whether History and Terminal are currently displayed side-by-side in the bottom dock */
+  isSplitMode?: boolean;
+  bottomSpan: HistoryBottomSpan;
   onToggleBottomSpan: () => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
@@ -112,13 +119,11 @@ function buildCdCommand(shellId: string, targetPath: string): string {
   if (shellId === "cmd") {
     return `cd /d "${escaped}"\r`;
   }
-  if (shellId === "bash") {
-    // Convert Windows backslashes to forward slashes for Git Bash
+  if (shellId === "git-bash" || shellId === "bash") {
     const posixLike = targetPath.replace(/\\/g, "/");
     return `cd "${posixLike}"\r`;
   }
   if (shellId === "wsl") {
-    // Convert C:\Users\... to /mnt/c/Users/... if Windows drive path
     const driveMatch = /^([a-zA-Z]):[\\/](.*)$/.exec(targetPath);
     if (driveMatch) {
       const drive = driveMatch[1].toLowerCase();
@@ -127,7 +132,6 @@ function buildCdCommand(shellId: string, targetPath: string): string {
     }
     return `cd "${escaped}"\r`;
   }
-  // PowerShell / pwsh / default
   return `Set-Location -LiteralPath "${escaped}"\r`;
 }
 
@@ -136,6 +140,7 @@ export function TerminalPane({
   repoName,
   historyCount = 0,
   isSharedBottomDock,
+  isSplitMode = false,
   bottomSpan,
   onToggleBottomSpan,
   isCollapsed,
@@ -152,6 +157,8 @@ export function TerminalPane({
   const sessions = useTerminalStore((s) => s.sessions);
   const activeSessionId = useTerminalStore((s) => s.activeSessionId);
   const focusTrigger = useTerminalStore((s) => s.focusTrigger);
+  const showSessionList = useTerminalStore((s) => s.showSessionList);
+  const sessionListWidth = useTerminalStore((s) => s.sessionListWidth);
 
   const loadShells = useTerminalStore((s) => s.loadShells);
   const setPreferredShellId = useTerminalStore((s) => s.setPreferredShellId);
@@ -161,6 +168,9 @@ export function TerminalPane({
   const closeSession = useTerminalStore((s) => s.closeSession);
   const setActiveSession = useTerminalStore((s) => s.setActiveSession);
   const setActiveBottomTab = useTerminalStore((s) => s.setActiveBottomTab);
+  const toggleSplitMode = useTerminalStore((s) => s.toggleSplitMode);
+  const setShowSessionList = useTerminalStore((s) => s.setShowSessionList);
+  const setSessionListWidth = useTerminalStore((s) => s.setSessionListWidth);
   const updateSessionMeta = useTerminalStore((s) => s.updateSessionMeta);
   const markSessionExited = useTerminalStore((s) => s.markSessionExited);
 
@@ -337,7 +347,6 @@ export function TerminalPane({
     for (const session of sessions) {
       const existing = xtermMapRef.current.get(session.id);
       if (existing) {
-        // Check if user requested a restart on this session
         if (existing.spawnedRestartCount !== session.restartCount) {
           existing.spawnedRestartCount = session.restartCount;
           existing.term.clear();
@@ -347,7 +356,6 @@ export function TerminalPane({
         continue;
       }
 
-      // Create DOM container for this terminal session
       const containerEl = document.createElement("div");
       containerEl.className = "h-full w-full overflow-hidden px-2 py-1";
       containerEl.style.display = session.id === activeSessionId ? "block" : "none";
@@ -378,33 +386,25 @@ export function TerminalPane({
       term.loadAddon(webLinksAddon);
       term.open(containerEl);
 
-      // Custom key handler for clipboard & app-level shortcuts
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== "keydown") return true;
         const ctrlOrMeta = ev.ctrlKey || ev.metaKey;
 
-        // Allow Ctrl+` to bubble up to toggle terminal panel
         if (ctrlOrMeta && (ev.key === "`" || ev.key === "~" || ev.code === "Backquote")) {
           return false;
         }
-
-        // Allow global Command Palette (Ctrl+K) and Workspace Search (Ctrl+Shift+F)
         if (ctrlOrMeta && !ev.shiftKey && ev.key.toLowerCase() === "k") {
           return false;
         }
         if (ctrlOrMeta && ev.shiftKey && ev.key.toLowerCase() === "f") {
           return false;
         }
-
-        // Ctrl+F inside terminal opens terminal search bar
         if (ctrlOrMeta && !ev.shiftKey && ev.key.toLowerCase() === "f") {
           ev.preventDefault();
           setSearchOpen(true);
           setTimeout(() => searchInputRef.current?.focus(), 20);
           return false;
         }
-
-        // Smart Ctrl+C: Copy if text is selected, otherwise send SIGINT (\x03)
         if (ctrlOrMeta && !ev.shiftKey && ev.key.toLowerCase() === "c") {
           if (term.hasSelection()) {
             const selected = term.getSelection();
@@ -416,8 +416,6 @@ export function TerminalPane({
           }
           return true;
         }
-
-        // Ctrl+Shift+C: Always copy selection
         if (ctrlOrMeta && ev.shiftKey && ev.key.toLowerCase() === "c") {
           if (term.hasSelection()) {
             void navigator.clipboard.writeText(term.getSelection());
@@ -425,8 +423,6 @@ export function TerminalPane({
           }
           return false;
         }
-
-        // Ctrl+V or Ctrl+Shift+V: Paste from clipboard
         if (ctrlOrMeta && ev.key.toLowerCase() === "v") {
           ev.preventDefault();
           void navigator.clipboard
@@ -443,7 +439,6 @@ export function TerminalPane({
         return true;
       });
 
-      // Right-click: copy if selection exists, otherwise paste
       const onContextMenu = (e: MouseEvent) => {
         e.preventDefault();
         if (term.hasSelection()) {
@@ -466,7 +461,6 @@ export function TerminalPane({
       };
       containerEl.addEventListener("contextmenu", onContextMenu);
 
-      // Forward user keystrokes to backend PTY (or restart if exited and Enter pressed)
       const dataDisposable = term.onData((data) => {
         const currentSess = useTerminalStore
           .getState()
@@ -480,7 +474,6 @@ export function TerminalPane({
         void ipc.terminal.write(session.id, data).catch(() => {});
       });
 
-      // Resize observer to keep PTY dimensions in sync with container
       let resizeFrame: number | null = null;
       const resizeObserver = new ResizeObserver(() => {
         if (containerEl.style.display === "none" || containerEl.clientHeight === 0) {
@@ -522,7 +515,7 @@ export function TerminalPane({
     }
   }, [sessions, activeSessionId, isDark, spawnBackendPty, t]);
 
-  // Toggle visibility of terminal containers and fit active terminal when switching tabs or uncollapsing
+  // Refit active terminal when visibility, split mode, or session list sidebar toggles
   useEffect(() => {
     for (const [id, entry] of xtermMapRef.current.entries()) {
       const isCurrent = id === activeSessionId;
@@ -541,9 +534,8 @@ export function TerminalPane({
         });
       }
     }
-  }, [activeSessionId, isVisible, isCollapsed, focusTrigger]);
+  }, [activeSessionId, isVisible, isCollapsed, isSplitMode, showSessionList, focusTrigger]);
 
-  // Clean up all xterm instances on full unmount
   useEffect(() => {
     const map = xtermMapRef.current;
     return () => {
@@ -607,24 +599,24 @@ export function TerminalPane({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      {/* Top Header Toolbar */}
-      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-xs font-medium text-muted-foreground select-none">
-        {/* Left: Dock Tab Switcher (History | Terminal) + Open Terminal Tabs */}
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-          {isSharedBottomDock ? (
-            <div className="flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/40 shrink-0">
+      {/* Top Header Toolbar (VS Code clean style — no tab clutter) */}
+      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-3 text-xs font-medium text-muted-foreground select-none">
+        {/* Left: VS Code Bottom Dock Tabs OR Split-Pane Title */}
+        <div className="flex items-center gap-3 min-w-0">
+          {isSharedBottomDock && !isSplitMode ? (
+            <div className="flex items-center gap-4 h-9">
               <button
                 type="button"
                 onClick={() => {
                   setActiveBottomTab("history");
                   if (isCollapsed) onToggleCollapse();
                 }}
-                className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                className="relative flex h-full items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
-                <HistoryIcon className="size-3" />
+                <HistoryIcon className="size-3.5" />
                 <span>{t("nav.history", "History")}</span>
                 {historyCount > 0 && (
-                  <span className="rounded bg-muted px-1 text-[10px] font-mono">
+                  <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-mono">
                     {historyCount}
                   </span>
                 )}
@@ -634,253 +626,57 @@ export function TerminalPane({
                 onClick={() => {
                   if (isCollapsed) onToggleCollapse();
                 }}
-                className="flex items-center gap-1.5 rounded bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-xs transition-colors cursor-pointer"
+                className="relative flex h-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-foreground cursor-pointer"
               >
-                <TerminalIcon className="size-3 text-primary" />
+                <TerminalIcon className="size-3.5 text-primary" />
                 <span>{t("terminal.title", "Terminal")}</span>
                 {sessions.length > 0 && (
-                  <span className="rounded bg-primary/15 text-primary px-1 text-[10px] font-mono">
+                  <span className="rounded-full bg-primary/15 text-primary px-1.5 py-0.2 text-[10px] font-mono">
                     {sessions.length}
                   </span>
                 )}
+                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary rounded-full" />
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 px-1 shrink-0">
-              <TerminalIcon className="size-3.5 text-primary" />
-              <span className="font-semibold uppercase tracking-wider text-foreground">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <TerminalIcon className="size-3.5 text-primary shrink-0" />
+              <span className="font-semibold uppercase tracking-wider text-foreground shrink-0">
                 {t("terminal.title", "Terminal")}
               </span>
+              {sessions.length > 0 && (
+                <span className="rounded-full bg-primary/15 text-primary px-1.5 py-0.2 text-[10px] font-mono shrink-0">
+                  {sessions.length}
+                </span>
+              )}
             </div>
           )}
 
-          {/* Divider */}
-          {!isCollapsed && (
-            <div className="h-4 w-px bg-border/60 mx-1 shrink-0" />
-          )}
-
-          {/* Session Tabs Bar */}
-          {!isCollapsed && (
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 py-0.5">
-              {sessions.map((sess) => {
-                const isActive = sess.id === activeSessionId;
-                return (
-                  <div
-                    key={sess.id}
-                    onClick={() => setActiveSession(sess.id)}
-                    className={cn(
-                      "group flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs transition-colors cursor-pointer shrink-0 max-w-[200px]",
-                      isActive
-                        ? "border-primary/40 bg-primary/10 text-foreground font-medium"
-                        : "border-transparent bg-muted/40 text-muted-foreground hover:bg-muted/80 hover:text-foreground",
-                    )}
-                    title={sess.cwd ? `${sess.title} — ${sess.cwd}` : sess.title}
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full shrink-0",
-                        sess.exited
-                          ? "bg-rose-500"
-                          : isActive
-                            ? "bg-emerald-500"
-                            : "bg-muted-foreground/50",
-                      )}
-                    />
-                    {sess.isSsh && (
-                      <Server className="size-3 text-emerald-500 shrink-0" />
-                    )}
-                    <span className="truncate">{sess.title}</span>
-                    {sess.repoName && (
-                      <span className="truncate text-[10px] text-muted-foreground/80 font-mono">
-                        ({sess.repoName})
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void closeSession(sess.id);
-                      }}
-                      className="ml-0.5 rounded p-0.5 opacity-60 hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100 transition-opacity"
-                      title={t("terminal.closeTab", "Đóng tab terminal")}
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {/* New Terminal Button + Shell Selector Dropdown */}
-              <div ref={shellMenuRef} className="relative flex items-center shrink-0">
-                <div className="flex items-center rounded-md border border-border/60 bg-background/70">
-                  <button
-                    type="button"
-                    onClick={() => handleNewTerminal()}
-                    className="flex items-center gap-1 rounded-l-md px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                    title={t("terminal.newTerminal", "Mở terminal mới")}
-                  >
-                    <Plus className="size-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShellMenuOpen((o) => {
-                        const next = !o;
-                        if (next) {
-                          void loadSftpProfiles(activeRepoId);
-                          void loadSftpServers();
-                        }
-                        return next;
-                      });
-                    }}
-                    className="flex items-center rounded-r-md border-l border-border/60 px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                    title={t("terminal.selectShell", "Chọn loại Shell")}
-                  >
-                    <ChevronDown className="size-3" />
-                  </button>
-                </div>
-
-                {shellMenuOpen && (
-                  <div className="fixed z-50 mt-1 w-72 max-h-80 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl text-popover-foreground"
-                    style={{
-                      top: shellMenuRef.current
-                        ? Math.max(
-                            8,
-                            shellMenuRef.current.getBoundingClientRect().bottom + 4 >
-                              window.innerHeight - 260
-                              ? shellMenuRef.current.getBoundingClientRect().top - 240
-                              : shellMenuRef.current.getBoundingClientRect().bottom + 4,
-                          )
-                        : 100,
-                      left: shellMenuRef.current
-                        ? Math.min(
-                            window.innerWidth - 295,
-                            shellMenuRef.current.getBoundingClientRect().left,
-                          )
-                        : 100,
-                    }}
-                  >
-                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {t("terminal.launchWithShell", "Mở Terminal với Shell")}
-                    </div>
-                    {shells.map((sh) => {
-                      const isPref = sh.id === preferredShellId;
-                      return (
-                        <div
-                          key={sh.id}
-                          className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer group"
-                          onClick={() => handleNewTerminal(sh.id)}
-                        >
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-medium text-foreground truncate">
-                              {sh.name}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground font-mono truncate">
-                              {sh.path}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreferredShellId(sh.id);
-                            }}
-                            title={
-                              isPref
-                                ? t("terminal.defaultShell", "Shell mặc định")
-                                : t("terminal.setDefaultShell", "Đặt làm mặc định")
-                            }
-                            className={cn(
-                              "ml-2 rounded px-1.5 py-0.5 text-[10px] border transition-colors shrink-0",
-                              isPref
-                                ? "border-primary/40 bg-primary/10 text-primary font-semibold"
-                                : "border-transparent text-muted-foreground opacity-0 group-hover:opacity-100 hover:border-border hover:bg-background",
-                            )}
-                          >
-                            {isPref ? (
-                              <span className="inline-flex items-center gap-0.5">
-                                <Check className="size-2.5" />
-                                {t("terminal.default", "Mặc định")}
-                              </span>
-                            ) : (
-                              t("terminal.setDefault", "Đặt mặc định")
-                            )}
-                          </button>
-                        </div>
-                      );
-                    })}
-
-                    {(sftpProfiles.length > 0 || sftpServers.length > 0) && (
-                      <>
-                        <div className="my-1 h-px bg-border/60" />
-                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500">
-                          {t("terminal.sshSftpHeader", "SSH Terminal (Máy chủ SFTP)")}
-                        </div>
-                        {sftpProfiles.map((prof) => (
-                          <div
-                            key={`prof-${prof.id}`}
-                            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer"
-                            onClick={() => {
-                              createSshSession({
-                                profileId: prof.id,
-                                remotePath: prof.remote_path,
-                                title: `SSH: ${prof.name}`,
-                                hostLabel: prof.host,
-                              });
-                              setShellMenuOpen(false);
-                            }}
-                          >
-                            <Server className="size-3.5 text-emerald-500 shrink-0" />
-                            <div className="flex flex-col min-w-0 flex-1">
-                              <span className="font-medium text-foreground truncate">
-                                {prof.name}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground font-mono truncate">
-                                {prof.username}@{prof.host}:{prof.remote_path || "/"}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                        {sftpServers
-                          .filter(
-                            (srv) => !sftpProfiles.some((p) => p.server_id === srv.id),
-                          )
-                          .map((srv) => (
-                            <div
-                              key={`srv-${srv.id}`}
-                              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer"
-                              onClick={() => {
-                                createSshSession({
-                                  serverId: srv.id,
-                                  remotePath: "/",
-                                  title: `SSH: ${srv.name}`,
-                                  hostLabel: srv.host,
-                                });
-                                setShellMenuOpen(false);
-                              }}
-                            >
-                              <Server className="size-3.5 text-sky-500 shrink-0" />
-                              <div className="flex flex-col min-w-0 flex-1">
-                                <span className="font-medium text-foreground truncate">
-                                  {srv.name}
-                                </span>
-                                <span className="text-[10px] text-muted-foreground font-mono truncate">
-                                  {srv.username}@{srv.host}:{srv.port}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+          {/* Active session quick badge in header */}
+          {!isCollapsed && activeSession && (
+            <div className="hidden sm:flex items-center gap-1.5 rounded bg-muted/50 px-2 py-0.5 text-[11px] text-foreground/90 min-w-0 max-w-[240px] border border-border/40">
+              {activeSession.isSsh ? (
+                <Server className="size-3 text-emerald-500 shrink-0" />
+              ) : (
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full shrink-0",
+                    activeSession.exited ? "bg-rose-500" : "bg-emerald-500",
+                  )}
+                />
+              )}
+              <span className="truncate font-medium">{activeSession.title}</span>
+              {activeSession.repoName && (
+                <span className="truncate text-[10px] text-muted-foreground font-mono">
+                  • {activeSession.repoName}
+                </span>
+              )}
             </div>
           )}
         </div>
 
-        {/* Right: Actions */}
-        <div className="flex items-center gap-1 shrink-0 ml-2">
+        {/* Right: Clean Contextual Actions */}
+        <div className="flex items-center gap-1 shrink-0">
           {/* Sync CWD to active repository if different */}
           {!isCollapsed && isOutOfSyncWithRepo && repoPath && (
             <button
@@ -894,10 +690,179 @@ export function TerminalPane({
               )}
             >
               <FolderOutput className="size-3" />
-              <span className="max-w-[120px] truncate">
+              <span className="max-w-[110px] truncate">
                 cd {repoName || repoPath.split(/[\\/]/).pop()}
               </span>
             </button>
+          )}
+
+          {/* New Terminal (+) & Shell / SSH Selector Dropdown (▾) */}
+          {!isCollapsed && (
+            <div ref={shellMenuRef} className="relative flex items-center mr-0.5">
+              <div className="flex items-center rounded border border-border/60 bg-background/80">
+                <button
+                  type="button"
+                  onClick={() => handleNewTerminal()}
+                  className="flex items-center gap-1 rounded-l px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                  title={t("terminal.newTerminal", "Mở terminal mới")}
+                >
+                  <Plus className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShellMenuOpen((o) => {
+                      const next = !o;
+                      if (next) {
+                        void loadSftpProfiles(activeRepoId);
+                        void loadSftpServers();
+                      }
+                      return next;
+                    });
+                  }}
+                  className="flex items-center rounded-r border-l border-border/60 px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                  title={t("terminal.selectShell", "Chọn loại Shell / SSH")}
+                >
+                  <ChevronDown className="size-3" />
+                </button>
+              </div>
+
+              {shellMenuOpen && (
+                <div
+                  className="fixed z-50 mt-1 w-72 max-h-80 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-xl text-popover-foreground"
+                  style={{
+                    top: shellMenuRef.current
+                      ? Math.max(
+                          8,
+                          shellMenuRef.current.getBoundingClientRect().bottom + 4 >
+                            window.innerHeight - 260
+                            ? shellMenuRef.current.getBoundingClientRect().top - 240
+                            : shellMenuRef.current.getBoundingClientRect().bottom + 4,
+                        )
+                      : 100,
+                    left: shellMenuRef.current
+                      ? Math.min(
+                          window.innerWidth - 295,
+                          Math.max(8, shellMenuRef.current.getBoundingClientRect().right - 288),
+                        )
+                      : 100,
+                  }}
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("terminal.launchWithShell", "Mở Terminal với Shell")}
+                  </div>
+                  {shells.map((sh) => {
+                    const isPref = sh.id === preferredShellId;
+                    return (
+                      <div
+                        key={sh.id}
+                        className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer group"
+                        onClick={() => handleNewTerminal(sh.id)}
+                      >
+                        <div className="flex flex-col min-w-0">
+                          <span className="font-medium text-foreground truncate">
+                            {sh.name}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-mono truncate">
+                            {sh.path}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPreferredShellId(sh.id);
+                          }}
+                          title={
+                            isPref
+                              ? t("terminal.defaultShell", "Shell mặc định")
+                              : t("terminal.setDefaultShell", "Đặt làm mặc định")
+                          }
+                          className={cn(
+                            "ml-2 rounded px-1.5 py-0.5 text-[10px] border transition-colors shrink-0",
+                            isPref
+                              ? "border-primary/40 bg-primary/10 text-primary font-semibold"
+                              : "border-transparent text-muted-foreground opacity-0 group-hover:opacity-100 hover:border-border hover:bg-background",
+                          )}
+                        >
+                          {isPref ? (
+                            <span className="inline-flex items-center gap-0.5">
+                              <Check className="size-2.5" />
+                              {t("terminal.default", "Mặc định")}
+                            </span>
+                          ) : (
+                            t("terminal.setDefault", "Đặt mặc định")
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {(sftpProfiles.length > 0 || sftpServers.length > 0) && (
+                    <>
+                      <div className="my-1 h-px bg-border/60" />
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500">
+                        {t("terminal.sshSftpHeader", "SSH Terminal (Máy chủ SFTP)")}
+                      </div>
+                      {sftpProfiles.map((prof) => (
+                        <div
+                          key={`prof-${prof.id}`}
+                          className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer"
+                          onClick={() => {
+                            createSshSession({
+                              profileId: prof.id,
+                              remotePath: prof.remote_path,
+                              title: `SSH: ${prof.name}`,
+                              hostLabel: prof.host,
+                            });
+                            setShellMenuOpen(false);
+                          }}
+                        >
+                          <Server className="size-3.5 text-emerald-500 shrink-0" />
+                          <div className="flex flex-col min-w-0 flex-1">
+                            <span className="font-medium text-foreground truncate">
+                              {prof.name}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono truncate">
+                              {prof.username}@{prof.host}:{prof.remote_path || "/"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                      {sftpServers
+                        .filter(
+                          (srv) => !sftpProfiles.some((p) => p.server_id === srv.id),
+                        )
+                        .map((srv) => (
+                          <div
+                            key={`srv-${srv.id}`}
+                            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-accent cursor-pointer"
+                            onClick={() => {
+                              createSshSession({
+                                serverId: srv.id,
+                                remotePath: "/",
+                                title: `SSH: ${srv.name}`,
+                                hostLabel: srv.host,
+                              });
+                              setShellMenuOpen(false);
+                            }}
+                          >
+                            <Server className="size-3.5 text-sky-500 shrink-0" />
+                            <div className="flex flex-col min-w-0 flex-1">
+                              <span className="font-medium text-foreground truncate">
+                                {srv.name}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground font-mono truncate">
+                                {srv.username}@{srv.host}:{srv.port}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Find in Terminal */}
@@ -961,21 +926,65 @@ export function TerminalPane({
             </button>
           )}
 
-          {/* Span Toggle (Under Diff vs Full Width) */}
+          {/* Toggle Right-Side Session List (VS Code Process List) */}
+          {!isCollapsed && sessions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowSessionList((v) => !v)}
+              className={cn(
+                "rounded p-1 transition-colors cursor-pointer",
+                showSessionList
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={t("terminal.toggleSessionList", "Ẩn/Hiện danh sách phiên bên phải")}
+            >
+              <PanelRight className="size-3.5" />
+            </button>
+          )}
+
+          <div className="h-3.5 w-px bg-border/60 mx-0.5" />
+
+          {/* Split View Toggle (View History & Terminal Side-by-Side) */}
+          {isSharedBottomDock && (
+            <button
+              type="button"
+              onClick={toggleSplitMode}
+              className={cn(
+                "rounded p-1 transition-colors cursor-pointer",
+                isSplitMode
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={
+                isSplitMode
+                  ? t("terminal.exitSplitView", "Thoát chế độ chia đôi (Chỉ xem Terminal)")
+                  : t("terminal.splitWithHistory", "Chia đôi khung đáy: Xem song song History & Terminal")
+              }
+            >
+              <Columns2 className="size-3.5" />
+            </button>
+          )}
+
+          {/* Span Toggle (Under Diff ➔ Span Changes ➔ Span Full Window incl. RepoSidebar) */}
           <button
             type="button"
             onClick={onToggleBottomSpan}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer ml-0.5"
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
             title={
-              bottomSpan === "full_width"
-                ? t("terminal.dockUnderDiff", "Thu gọn ngang bằng khung Diff")
-                : t("terminal.dockFullWidth", "Mở rộng toàn chiều ngang")
+              bottomSpan === "right_of_changes"
+                ? t("terminal.dockFullWidth", "Mở rộng lấn sang khung Changes")
+                : bottomSpan === "full_width"
+                  ? t("terminal.dockFullWindow", "Mở rộng lấn sang cả khung Repo (Toàn chiều ngang cửa sổ)")
+                  : t("terminal.dockUnderDiff", "Thu gọn ngang bằng khung Diff")
             }
           >
-            {bottomSpan === "full_width" ? (
-              <Minimize2 className="size-3.5" />
-            ) : (
+            {bottomSpan === "right_of_changes" ? (
               <Maximize2 className="size-3.5" />
+            ) : bottomSpan === "full_width" ? (
+              <ArrowLeftToLine className="size-3.5 text-primary" />
+            ) : (
+              <Minimize2 className="size-3.5" />
             )}
           </button>
 
@@ -1012,102 +1021,195 @@ export function TerminalPane({
         </div>
       </header>
 
-      {/* Terminal Body */}
+      {/* Terminal Body: Left Xterm Viewport + Right Vertical Session List (VS Code style) */}
       <div
         className={cn(
           "relative flex-1 min-h-0 w-full overflow-hidden",
-          isCollapsed ? "hidden" : "flex flex-col",
+          isCollapsed ? "hidden" : "flex flex-row",
         )}
-        style={{
-          backgroundColor: isDark
-            ? DARK_TERMINAL_THEME.background
-            : LIGHT_TERMINAL_THEME.background,
-        }}
       >
-        {/* Inline Search Overlay */}
-        {searchOpen && (
-          <div className="absolute right-4 top-2 z-30 flex items-center gap-1 rounded-md border border-border bg-popover/95 px-2 py-1 shadow-lg backdrop-blur-xs">
-            <Search className="size-3.5 text-muted-foreground" />
-            <input
-              ref={searchInputRef}
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (activeSessionId && e.target.value) {
-                  xtermMapRef.current
-                    .get(activeSessionId)
-                    ?.searchAddon.findNext(e.target.value);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleSearchNext(e.shiftKey ? "prev" : "next");
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
+        {/* Left: Xterm Canvas Area */}
+        <div
+          className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden"
+          style={{
+            backgroundColor: isDark
+              ? DARK_TERMINAL_THEME.background
+              : LIGHT_TERMINAL_THEME.background,
+          }}
+        >
+          {/* Inline Search Overlay */}
+          {searchOpen && (
+            <div className="absolute right-4 top-2 z-30 flex items-center gap-1 rounded-md border border-border bg-popover/95 px-2 py-1 shadow-lg backdrop-blur-xs">
+              <Search className="size-3.5 text-muted-foreground" />
+              <input
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (activeSessionId && e.target.value) {
+                    xtermMapRef.current
+                      .get(activeSessionId)
+                      ?.searchAddon.findNext(e.target.value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleSearchNext(e.shiftKey ? "prev" : "next");
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setSearchOpen(false);
+                    if (activeSessionId) {
+                      xtermMapRef.current.get(activeSessionId)?.term.focus();
+                    }
+                  }
+                }}
+                placeholder={t("terminal.searchPlaceholder", "Tìm trong terminal…")}
+                className="w-44 bg-transparent text-xs text-foreground outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => handleSearchNext("prev")}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                title={t("terminal.prevMatch", "Kết quả trước (Shift+Enter)")}
+              >
+                <ArrowUp className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSearchNext("next")}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                title={t("terminal.nextMatch", "Kết quả tiếp (Enter)")}
+              >
+                <ArrowDown className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setSearchOpen(false);
                   if (activeSessionId) {
                     xtermMapRef.current.get(activeSessionId)?.term.focus();
                   }
-                }
+                }}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Empty State if all tabs were manually closed */}
+          {sessions.length === 0 && (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground select-none">
+              <TerminalIcon className="size-8 opacity-40" />
+              <p className="text-xs">
+                {t("terminal.noActiveSessions", "Chưa có phiên terminal nào đang mở.")}
+              </p>
+              <button
+                type="button"
+                onClick={() => handleNewTerminal()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 transition-colors cursor-pointer"
+              >
+                <Plus className="size-3.5" />
+                <span>{t("terminal.newTerminal", "Mở Terminal mới")}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Host container where xterm DOM nodes are mounted and persisted */}
+          <div
+            ref={viewportHostRef}
+            className={cn(
+              "flex-1 min-h-0 w-full overflow-hidden",
+              sessions.length === 0 && "hidden",
+            )}
+          />
+        </div>
+
+        {/* Right: VS Code-style Resizable Vertical Session List Sidebar */}
+        {showSessionList && sessions.length > 0 && (
+          <>
+            <ResizeHandle
+              orientation="vertical"
+              onResize={(deltaX) => {
+                setSessionListWidth((w) => w - deltaX);
               }}
-              placeholder={t("terminal.searchPlaceholder", "Tìm trong terminal…")}
-              className="w-44 bg-transparent text-xs text-foreground outline-none"
             />
-            <button
-              type="button"
-              onClick={() => handleSearchNext("prev")}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              title={t("terminal.prevMatch", "Kết quả trước (Shift+Enter)")}
+            <aside
+              style={{ width: sessionListWidth }}
+              className="flex shrink-0 flex-col bg-card/30 select-none overflow-hidden"
             >
-              <ArrowUp className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSearchNext("next")}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              title={t("terminal.nextMatch", "Kết quả tiếp (Enter)")}
-            >
-              <ArrowDown className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen(false);
-                if (activeSessionId) {
-                  xtermMapRef.current.get(activeSessionId)?.term.focus();
-                }
-              }}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        )}
+              <div className="flex-1 overflow-y-auto p-1 space-y-0.5 scrollbar-thin">
+              {sessions.map((sess) => {
+                const isActive = sess.id === activeSessionId;
+                return (
+                  <div
+                    key={sess.id}
+                    onClick={() => setActiveSession(sess.id)}
+                    className={cn(
+                      "group flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                      isActive
+                        ? "bg-accent text-foreground font-medium"
+                        : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    )}
+                    title={sess.cwd ? `${sess.title}\n${sess.cwd}` : sess.title}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      {sess.isSsh ? (
+                        <Server className="size-3.5 text-emerald-500 shrink-0" />
+                      ) : (
+                        <TerminalIcon
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            sess.exited
+                              ? "text-rose-500"
+                              : isActive
+                                ? "text-primary"
+                                : "text-muted-foreground",
+                          )}
+                        />
+                      )}
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span className="truncate leading-tight">{sess.title}</span>
+                        {sess.repoName && (
+                          <span className="truncate text-[10px] text-muted-foreground/80 font-mono leading-tight">
+                            {sess.repoName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-        {/* Empty State if all tabs were manually closed */}
-        {sessions.length === 0 && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground select-none">
-            <TerminalIcon className="size-8 opacity-40" />
-            <p className="text-xs">
-              {t("terminal.noActiveSessions", "Chưa có phiên terminal nào đang mở.")}
-            </p>
-            <button
-              type="button"
-              onClick={() => handleNewTerminal()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 transition-colors cursor-pointer"
-            >
-              <Plus className="size-3.5" />
-              <span>{t("terminal.newTerminal", "Mở Terminal mới")}</span>
-            </button>
-          </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          restartSession(sess.id);
+                        }}
+                        className="rounded p-1 text-muted-foreground/80 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                        title={t("terminal.restart", "Khởi động lại")}
+                      >
+                        <RotateCcw className="size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void closeSession(sess.id);
+                        }}
+                        className="rounded p-1 text-muted-foreground/80 hover:bg-destructive/20 hover:text-destructive transition-colors cursor-pointer"
+                        title={t("terminal.closeTab", "Đóng phiên")}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+          </>
         )}
-
-        {/* Host container where xterm DOM nodes are mounted and persisted */}
-        <div
-          ref={viewportHostRef}
-          className={cn("flex-1 min-h-0 w-full overflow-hidden", sessions.length === 0 && "hidden")}
-        />
       </div>
     </div>
   );

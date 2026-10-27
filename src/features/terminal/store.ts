@@ -3,7 +3,7 @@ import * as ipc from "@/lib/ipc";
 import { STORAGE_KEYS } from "@/lib/storageKeys";
 import { useSettingsStore } from "@/app/settings";
 
-export type BottomDockTab = "history" | "terminal";
+export type BottomDockTab = "history" | "terminal" | "split";
 
 export interface TerminalTabSession {
   id: string;
@@ -25,6 +25,14 @@ interface TerminalState {
   activeBottomTab: BottomDockTab;
   /** When History is docked on the Right, this controls whether the bottom Terminal dock is visible */
   terminalOpenWhenRight: boolean;
+  /** Independent height for Terminal when active in bottom dock or when History is on the Right */
+  terminalHeight: number;
+  /** Horizontal split ratio (0.25 - 0.75) when activeBottomTab === "split" */
+  bottomSplitRatio: number;
+  /** Whether the right-side vertical session list (VS Code style) is visible */
+  showSessionList: boolean;
+  /** Resizable width (in px) of the right-side vertical session list */
+  sessionListWidth: number;
   shells: ipc.ShellInfo[];
   shellsLoaded: boolean;
   preferredShellId: string | null;
@@ -33,7 +41,12 @@ interface TerminalState {
   focusTrigger: number;
 
   setActiveBottomTab: (tab: BottomDockTab) => void;
+  toggleSplitMode: () => void;
   setTerminalOpenWhenRight: (open: boolean | ((prev: boolean) => boolean)) => void;
+  setTerminalHeight: (height: number | ((prev: number) => number)) => void;
+  setBottomSplitRatio: (ratio: number | ((prev: number) => number)) => void;
+  setShowSessionList: (show: boolean | ((prev: boolean) => boolean)) => void;
+  setSessionListWidth: (width: number | ((prev: number) => number)) => void;
   loadShells: () => Promise<ipc.ShellInfo[]>;
   setPreferredShellId: (shellId: string) => void;
   createSession: (opts?: {
@@ -71,9 +84,18 @@ interface TerminalState {
 function readStoredBottomTab(): BottomDockTab {
   try {
     const v = localStorage.getItem(STORAGE_KEYS.BOTTOM_DOCK_ACTIVE_TAB);
-    return v === "terminal" ? "terminal" : "history";
+    if (v === "terminal" || v === "split") return v;
+    return "history";
   } catch {
     return "history";
+  }
+}
+
+function readStoredOpenWhenRight(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.TERMINAL_OPEN_WHEN_RIGHT) === "true";
+  } catch {
+    return false;
   }
 }
 
@@ -85,11 +107,54 @@ function readStoredPreferredShell(): string | null {
   }
 }
 
+function readStoredTerminalHeight(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TERMINAL_HEIGHT);
+    const n = raw ? parseInt(raw, 10) : NaN;
+    return Number.isFinite(n) ? Math.max(140, Math.min(650, n)) : 280;
+  } catch {
+    return 280;
+  }
+}
+
+function readStoredSplitRatio(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.BOTTOM_SPLIT_RATIO);
+    const n = raw ? parseFloat(raw) : NaN;
+    return Number.isFinite(n) ? Math.max(0.25, Math.min(0.75, n)) : 0.5;
+  } catch {
+    return 0.5;
+  }
+}
+
+function readStoredShowSessionList(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TERMINAL_SHOW_SESSION_LIST);
+    return raw === null ? true : raw === "true";
+  } catch {
+    return true;
+  }
+}
+
+function readStoredSessionListWidth(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TERMINAL_SESSION_LIST_WIDTH);
+    const n = raw ? parseInt(raw, 10) : NaN;
+    return Number.isFinite(n) ? Math.max(120, Math.min(420, n)) : 180;
+  } catch {
+    return 180;
+  }
+}
+
 let sessionSeq = 1;
 
 export const useTerminalStore = create<TerminalState>((set, get) => ({
   activeBottomTab: readStoredBottomTab(),
-  terminalOpenWhenRight: false,
+  terminalOpenWhenRight: readStoredOpenWhenRight(),
+  terminalHeight: readStoredTerminalHeight(),
+  bottomSplitRatio: readStoredSplitRatio(),
+  showSessionList: readStoredShowSessionList(),
+  sessionListWidth: readStoredSessionListWidth(),
   shells: [],
   shellsLoaded: false,
   preferredShellId: readStoredPreferredShell(),
@@ -106,9 +171,73 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     set({ activeBottomTab: tab });
   },
 
+  toggleSplitMode: () => {
+    const cur = get().activeBottomTab;
+    const next: BottomDockTab = cur === "split" ? "terminal" : "split";
+    get().setActiveBottomTab(next);
+    const settings = useSettingsStore.getState();
+    if (settings.historyPlacement === "bottom" && settings.historyCollapsed) {
+      settings.setHistoryCollapsed(false);
+    }
+    get().triggerFocus();
+  },
+
   setTerminalOpenWhenRight: (open) => {
     const next = typeof open === "function" ? open(get().terminalOpenWhenRight) : open;
+    try {
+      localStorage.setItem(STORAGE_KEYS.TERMINAL_OPEN_WHEN_RIGHT, String(next));
+    } catch {
+      /* ignore */
+    }
     set({ terminalOpenWhenRight: next });
+  },
+
+  setTerminalHeight: (height) => {
+    const next = Math.max(
+      140,
+      Math.min(650, typeof height === "function" ? height(get().terminalHeight) : height),
+    );
+    try {
+      localStorage.setItem(STORAGE_KEYS.TERMINAL_HEIGHT, String(next));
+    } catch {
+      /* ignore */
+    }
+    set({ terminalHeight: next });
+  },
+
+  setBottomSplitRatio: (ratio) => {
+    const next = Math.max(
+      0.25,
+      Math.min(0.75, typeof ratio === "function" ? ratio(get().bottomSplitRatio) : ratio),
+    );
+    try {
+      localStorage.setItem(STORAGE_KEYS.BOTTOM_SPLIT_RATIO, String(next));
+    } catch {
+      /* ignore */
+    }
+    set({ bottomSplitRatio: next });
+  },
+
+  setShowSessionList: (show) => {
+    const next = typeof show === "function" ? show(get().showSessionList) : show;
+    try {
+      localStorage.setItem(STORAGE_KEYS.TERMINAL_SHOW_SESSION_LIST, String(next));
+    } catch {
+      /* ignore */
+    }
+    set({ showSessionList: next });
+  },
+
+  setSessionListWidth: (width) => {
+    const raw = typeof width === "function" ? width(get().sessionListWidth) : width;
+    const next = Math.max(120, Math.min(420, Math.round(raw)));
+    if (next === get().sessionListWidth) return;
+    try {
+      localStorage.setItem(STORAGE_KEYS.TERMINAL_SESSION_LIST_WIDTH, String(next));
+    } catch {
+      /* ignore */
+    }
+    set({ sessionListWidth: next });
   },
 
   loadShells: async () => {
@@ -283,15 +412,18 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
 
   openTerminalPanel: () => {
     const settings = useSettingsStore.getState();
+    const state = get();
     if (settings.historyPlacement === "bottom") {
-      get().setActiveBottomTab("terminal");
+      if (state.activeBottomTab === "history") {
+        state.setActiveBottomTab("terminal");
+      }
       if (settings.historyCollapsed) {
         settings.setHistoryCollapsed(false);
       }
-      get().triggerFocus();
+      state.triggerFocus();
     } else {
-      get().setTerminalOpenWhenRight(true);
-      get().triggerFocus();
+      state.setTerminalOpenWhenRight(true);
+      state.triggerFocus();
     }
   },
 
@@ -300,12 +432,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     const state = get();
     if (settings.historyPlacement === "bottom") {
       if (settings.historyCollapsed) {
-        state.setActiveBottomTab("terminal");
+        if (state.activeBottomTab === "history") {
+          state.setActiveBottomTab("terminal");
+        }
         settings.setHistoryCollapsed(false);
         state.triggerFocus();
-      } else if (state.activeBottomTab !== "terminal") {
+      } else if (state.activeBottomTab === "history") {
         state.setActiveBottomTab("terminal");
         state.triggerFocus();
+      } else if (state.activeBottomTab === "split") {
+        // In split mode, Ctrl+` hides the Terminal half and keeps History open
+        state.setActiveBottomTab("history");
       } else {
         settings.setHistoryCollapsed(true);
       }

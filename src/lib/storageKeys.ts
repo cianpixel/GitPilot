@@ -29,6 +29,8 @@ export const STORAGE_KEYS = {
   HISTORY_VIEW_MODE: "gitpilot.history.viewMode",
   HISTORY_ALL_REFS: "gitpilot.history.allRefs",
   HISTORY_DESC_COLLAPSED: "gitpilot.commitDetail.descCollapsed",
+  HISTORY_DETAIL_WIDTH: "gitpilot.commitDetail.width",
+  HISTORY_DETAIL_HEIGHT: "gitpilot.commitDetail.height",
   DIFF_SIDE_BY_SIDE: "gitpilot.diff.sideBySide",
   DIFF_IGNORE_WHITESPACE: "gitpilot.diff.ignoreWhitespace",
   DIFF_WORD_WRAP: "gitpilot.diff.wordWrap",
@@ -36,4 +38,9 @@ export const STORAGE_KEYS = {
   SFTP_REMOTE_TREE_SHOW_CHECKBOXES: "gitpilot.sftp.remoteTreeShowCheckboxes",
   TERMINAL_PREFERRED_SHELL: "gitpilot.terminal.preferredShell",
   BOTTOM_DOCK_ACTIVE_TAB: "gitpilot.bottomDock.activeTab",
+  TERMINAL_OPEN_WHEN_RIGHT: "gitpilot.terminal.openWhenRight",
+  TERMINAL_HEIGHT: "gitpilot.terminal.height",
+  BOTTOM_SPLIT_RATIO: "gitpilot.bottomDock.splitRatio",
+  TERMINAL_SHOW_SESSION_LIST: "gitpilot.terminal.showSessionList",
+  TERMINAL_SESSION_LIST_WIDTH: "gitpilot.terminal.sessionListWidth",
 } as const;

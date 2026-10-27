@@ -26,6 +26,8 @@ import {
   ChevronRight,
   List,
   Terminal as TerminalIcon,
+  Columns2,
+  ArrowLeftToLine,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -35,7 +37,8 @@ import { formatRelativeTime, cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/toast";
 import { AnimatePresence } from "framer-motion";
-import { useSettingsStore } from "@/app/settings";
+import { useSettingsStore, type HistoryBottomSpan } from "@/app/settings";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { computeCommitGraph } from "./gitGraph";
 import { GitGraphCell } from "./GitGraphCell";
 import { buildCompactTree, collectFolderPaths, type CompactTreeNode } from "./treeUtils";
@@ -57,8 +60,9 @@ interface Props {
   onMutated?: () => void;
   isRepoReady?: boolean;
   placement?: "right" | "bottom";
+  isSplitMode?: boolean;
   onTogglePlacement?: () => void;
-  bottomSpan?: "right_of_changes" | "full_width";
+  bottomSpan?: HistoryBottomSpan;
   onToggleBottomSpan?: () => void;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
@@ -77,6 +81,7 @@ export function HistoryPane({
   onMutated,
   isRepoReady = false,
   placement = "right",
+  isSplitMode = false,
   onTogglePlacement,
   bottomSpan = "right_of_changes",
   onToggleBottomSpan,
@@ -92,6 +97,10 @@ export function HistoryPane({
   const [filter, setFilter] = useState("");
   const allRefs = useSettingsStore((s) => s.historyAllRefs);
   const setAllRefs = useSettingsStore((s) => s.setHistoryAllRefs);
+  const detailWidth = useSettingsStore((s) => s.historyDetailWidth);
+  const setDetailWidth = useSettingsStore((s) => s.setHistoryDetailWidth);
+  const detailHeight = useSettingsStore((s) => s.historyDetailHeight);
+  const setDetailHeight = useSettingsStore((s) => s.setHistoryDetailHeight);
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
   const [detail, setDetail] = useState<ipc.CommitDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -266,6 +275,7 @@ export function HistoryPane({
   const isBottom = placement === "bottom";
   const terminalCount = useTerminalStore((s) => s.sessions.length);
   const setActiveBottomTab = useTerminalStore((s) => s.setActiveBottomTab);
+  const toggleSplitMode = useTerminalStore((s) => s.toggleSplitMode);
   const triggerTerminalFocus = useTerminalStore((s) => s.triggerFocus);
 
   if (!repo) return null;
@@ -299,24 +309,25 @@ export function HistoryPane({
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       {/* Top Header Toolbar */}
-      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-2.5 text-xs font-medium text-muted-foreground">
-        <div className="flex items-center gap-2 min-w-0">
-          {isBottom ? (
-            <div className="flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/40 shrink-0 select-none">
+      <header className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-3 text-xs font-medium text-muted-foreground select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          {isBottom && !isSplitMode ? (
+            <div className="flex items-center gap-4 h-9 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   if (isCollapsed && onToggleCollapse) onToggleCollapse();
                 }}
-                className="flex items-center gap-1.5 rounded bg-background px-2 py-0.5 text-[11px] font-semibold text-foreground shadow-xs transition-colors cursor-pointer"
+                className="relative flex h-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-foreground cursor-pointer"
               >
-                <HistoryIcon className="size-3 text-primary" />
+                <HistoryIcon className="size-3.5 text-primary" />
                 <span>{t("nav.history")}</span>
                 {log.length > 0 && (
-                  <span className="rounded bg-primary/15 text-primary px-1 text-[10px] font-mono">
+                  <span className="rounded-full bg-primary/15 text-primary px-1.5 py-0.2 text-[10px] font-mono">
                     {log.length}
                   </span>
                 )}
+                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-primary rounded-full" />
               </button>
               <button
                 type="button"
@@ -325,39 +336,43 @@ export function HistoryPane({
                   if (isCollapsed && onToggleCollapse) onToggleCollapse();
                   triggerTerminalFocus();
                 }}
-                className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                className="relative flex h-full items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
-                <TerminalIcon className="size-3" />
+                <TerminalIcon className="size-3.5" />
                 <span>{t("terminal.title", "Terminal")}</span>
                 {terminalCount > 0 && (
-                  <span className="rounded bg-muted px-1 text-[10px] font-mono">
+                  <span className="rounded-full bg-muted px-1.5 py-0.2 text-[10px] font-mono">
                     {terminalCount}
                   </span>
                 )}
               </button>
             </div>
           ) : (
-            <>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <HistoryIcon className="size-3.5 text-primary" />
               <span className="font-semibold uppercase tracking-wider text-foreground">
                 {t("nav.history")}
               </span>
               {log.length > 0 && (
-                <span className="rounded bg-muted/60 px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground">
+                <span className="rounded-full bg-muted/60 px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground">
                   {log.length}
                 </span>
               )}
-            </>
+            </div>
           )}
 
           {/* Search bar inside header when in bottom mode */}
           {isBottom && !isCollapsed && (
-            <div className="relative ml-2 flex items-center">
+            <div className="relative ml-1 flex items-center min-w-0">
               <Search className="absolute left-2 size-3 text-muted-foreground" />
               <input
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder={t("history.searchPlaceholder", "Search history…")}
-                className="h-6 w-48 rounded border border-border/60 bg-background/80 pl-6 pr-6 text-xs outline-none ring-primary/40 focus:ring-1 focus:w-64 transition-all"
+                className={cn(
+                  "h-6 rounded border border-border/60 bg-background/80 pl-6 pr-6 text-xs outline-none ring-primary/40 focus:ring-1 transition-all",
+                  isSplitMode ? "w-36 focus:w-48" : "w-48 focus:w-64",
+                )}
               />
               {filter && (
                 <button
@@ -376,7 +391,7 @@ export function HistoryPane({
           <button
             onClick={() => setAllRefs((v) => !v)}
             className={cn(
-              "rounded px-1.5 py-0.5 text-[10px] uppercase font-mono tracking-wide transition-colors",
+              "rounded px-1.5 py-0.5 text-[10px] uppercase font-mono tracking-wide transition-colors cursor-pointer",
               allRefs
                 ? "bg-primary/10 text-primary font-semibold"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -395,18 +410,33 @@ export function HistoryPane({
           <button
             onClick={refresh}
             disabled={loading}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
             aria-label={t("actions.refresh", "Refresh")}
             title={t("actions.refresh", "Refresh")}
           >
             <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
 
+          {/* Split View Toggle (View History & Terminal Side-by-Side) */}
+          {isBottom && !isSplitMode && (
+            <button
+              type="button"
+              onClick={toggleSplitMode}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors ml-1 cursor-pointer"
+              title={t(
+                "terminal.splitWithHistory",
+                "Chia đôi khung đáy: Xem song song History & Terminal",
+              )}
+            >
+              <Columns2 className="size-3.5" />
+            </button>
+          )}
+
           {/* Placement Toggle Button (Bottom vs Right) */}
           {onTogglePlacement && (
             <button
               onClick={onTogglePlacement}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors ml-1"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
                 isBottom
                   ? t("history.dockRight", "Move history to right")
@@ -422,31 +452,35 @@ export function HistoryPane({
             </button>
           )}
 
-          {/* Bottom Span Toggle Button (Right of Changes vs Full Width) */}
-          {isBottom && onToggleBottomSpan && (
+          {/* Bottom Span Toggle Button (only on single-pane bottom mode; in split mode TerminalPane on the right holds the window controls) */}
+          {isBottom && !isSplitMode && onToggleBottomSpan && (
             <button
               onClick={onToggleBottomSpan}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
-                bottomSpan === "full_width"
-                  ? t("history.dockUnderDiff", "Dock history to the right of Changes pane (under Diff only)")
-                  : t("history.dockFullWidth", "Span history across full bottom width")
+                bottomSpan === "right_of_changes"
+                  ? t("terminal.dockFullWidth", "Mở rộng lấn sang khung Changes")
+                  : bottomSpan === "full_width"
+                    ? t("terminal.dockFullWindow", "Mở rộng lấn sang cả khung Repo (Toàn chiều ngang cửa sổ)")
+                    : t("terminal.dockUnderDiff", "Thu gọn ngang bằng khung Diff")
               }
               aria-label="Toggle history bottom span"
             >
-              {bottomSpan === "full_width" ? (
-                <Minimize2 className="size-3.5" />
-              ) : (
+              {bottomSpan === "right_of_changes" ? (
                 <Maximize2 className="size-3.5" />
+              ) : bottomSpan === "full_width" ? (
+                <ArrowLeftToLine className="size-3.5 text-primary" />
+              ) : (
+                <Minimize2 className="size-3.5" />
               )}
             </button>
           )}
 
-          {/* Collapse Toggle Button (when in bottom mode) */}
-          {isBottom && onToggleCollapse && (
+          {/* Collapse Toggle Button (when in single-pane bottom mode) */}
+          {isBottom && !isSplitMode && onToggleCollapse && (
             <button
               onClick={onToggleCollapse}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
                 isCollapsed
                   ? t("history.expand", "Expand history")
@@ -579,8 +613,19 @@ export function HistoryPane({
                 </div>
               </div>
 
+              {/* Resizable Divider for Commit Detail in Bottom Mode */}
+              <ResizeHandle
+                orientation="vertical"
+                onResize={(deltaX) => {
+                  setDetailWidth((w) => w - deltaX);
+                }}
+              />
+
               {/* Right Column: Commit Detail */}
-              <div className="w-[420px] max-w-[50%] h-full shrink-0 border-l border-border/60 flex flex-col bg-background/50 overflow-y-auto">
+              <div
+                style={{ width: detailWidth }}
+                className="max-w-[70%] h-full shrink-0 flex flex-col bg-background/50 overflow-y-auto"
+              >
                 {commitDetailPanel ?? (
                   <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
                     <HistoryIcon className="size-8 opacity-40" />
@@ -595,10 +640,25 @@ export function HistoryPane({
               </div>
             </div>
           ) : (
-            /* Right Column Mode: Stacked List with Collapsible Detail */
+            /* Right Column Mode: Stacked List with Resizable Detail */
             <>
               <AnimatePresence initial={false}>
-                {commitDetailPanel}
+                {commitDetailPanel && (
+                  <>
+                    <div
+                      style={{ height: detailHeight }}
+                      className="max-h-[70%] w-full shrink-0 flex flex-col overflow-hidden"
+                    >
+                      {commitDetailPanel}
+                    </div>
+                    <ResizeHandle
+                      orientation="horizontal"
+                      onResize={(deltaY) => {
+                        setDetailHeight((h) => h + deltaY);
+                      }}
+                    />
+                  </>
+                )}
               </AnimatePresence>
 
               <div
