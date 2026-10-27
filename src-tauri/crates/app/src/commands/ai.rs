@@ -98,9 +98,8 @@ pub async fn ai_settings_list(state: State<'_, AppState>) -> CommandResult<AiSet
             style_history_count: db::ai_settings::sanitise_history_count(row.style_history_count)
                 as usize,
             style_include_bodies: row.style_include_bodies != 0,
-            diff_context_lines: db::ai_settings::sanitise_diff_context_lines(
-                row.diff_context_lines,
-            ) as usize,
+            diff_context_lines: db::ai_settings::sanitise_diff_context_lines(row.diff_context_lines)
+                as usize,
             diff_max_new_file_lines: db::ai_settings::sanitise_diff_max_new_file_lines(
                 row.diff_max_new_file_lines,
             ) as usize,

@@ -14,8 +14,8 @@
 //! created before the canonical form existed are re-registered on startup
 //! as long as the difference is a line-ending difference only.
 
-use rusqlite::Connection;
 use refinery::Migration;
+use rusqlite::Connection;
 
 /// The table refinery stores its applied-migration bookkeeping in.
 pub(crate) const HISTORY_TABLE: &str = "refinery_schema_history";

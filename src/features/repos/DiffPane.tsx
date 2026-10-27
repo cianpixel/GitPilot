@@ -73,6 +73,36 @@ const DEFAULT_STATUS_CONFIG = {
   icon: FileQuestion,
 };
 
+/**
+ * Merges a newly fetched diff list with the previous list:
+ * - Reuses existing `FileDiff` object references when `path`, `old_path`, and `status` match.
+ * - Returns the exact `prev` array reference if the list of entries is unchanged, preventing unnecessary React re-renders.
+ */
+function mergeDiffList(
+  prev: ipc.FileDiff[] | null,
+  next: ipc.FileDiff[],
+): ipc.FileDiff[] {
+  if (!prev) return next;
+  let allSame = prev.length === next.length;
+  const merged = next.map((item, idx) => {
+    const existing = prev.find(
+      (p) =>
+        pathsEqual(p.path, item.path) &&
+        pathsEqual(p.old_path, item.old_path) &&
+        p.status === item.status,
+    );
+    if (existing) {
+      if (prev[idx] !== existing) {
+        allSame = false;
+      }
+      return existing;
+    }
+    allSame = false;
+    return item;
+  });
+  return allSame ? prev : merged;
+}
+
 interface Props {
   repoPath: string;
   refreshKey: number;
@@ -135,26 +165,65 @@ export function DiffPane({
   // Fetch diff list
   const effectiveTarget: ipc.DiffTarget = target;
 
+  const prevRepoPathRef = useRef<string | null>(null);
+  const diffListRef = useRef<ipc.FileDiff[] | null>(null);
+  const focusPathRef = useRef(focusPath);
+  focusPathRef.current = focusPath;
+  const onTargetChangeRef = useRef(onTargetChange);
+  onTargetChangeRef.current = onTargetChange;
+  const pinnedDefaultPathRef = useRef<string | null>(null);
+
+  const applyDiffList = useCallback((next: ipc.FileDiff[] | null) => {
+    if (next === null) {
+      diffListRef.current = null;
+      setDiffList(null);
+      return;
+    }
+    const merged = mergeDiffList(diffListRef.current, next);
+    diffListRef.current = merged;
+    setDiffList(merged);
+  }, []);
+
   useEffect(() => {
     if (!repoPath || !isRepoReady) {
-      setDiffList(null);
+      prevRepoPathRef.current = null;
+      pinnedDefaultPathRef.current = null;
+      applyDiffList(null);
       setLoadingDiffList(false);
       return;
     }
+
+    const isRepoSwitch = prevRepoPathRef.current !== repoPath;
+    prevRepoPathRef.current = repoPath;
+    if (isRepoSwitch) {
+      pinnedDefaultPathRef.current = null;
+    }
+
     if (commitContext) {
-      setDiffList(commitContext.files);
+      applyDiffList(commitContext.files);
       setLoadingDiffList(false);
       return;
     }
+
     let cancelled = false;
-    setLoadingDiffList(true);
+    // Only show full-pane skeleton on initial load or repository switch — never on background refreshKey updates
+    if (isRepoSwitch || diffListRef.current === null) {
+      if (isRepoSwitch) {
+        applyDiffList(null);
+      }
+      setLoadingDiffList(true);
+    }
+
     ipc.repos
       .diff(repoPath, effectiveTarget)
       .then(async (d) => {
         if (cancelled) return;
+        const currentFocus = focusPathRef.current;
         // If focusPath is specified, verify if it exists in current diff list
-        if (focusPath && d.length > 0) {
-          const found = d.some((f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath));
+        if (currentFocus) {
+          const found = d.some(
+            (f) => pathsEqual(f.path, currentFocus) || pathsEqual(f.old_path, currentFocus),
+          );
           // If not found in current target, try alternate target as smart fallback!
           if (!found) {
             const alternateTarget: ipc.DiffTarget =
@@ -167,11 +236,11 @@ export function DiffPane({
               const altDiff = await ipc.repos.diff(repoPath, alternateTarget);
               if (cancelled) return;
               const foundInAlt = altDiff.some(
-                (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
+                (f) => pathsEqual(f.path, currentFocus) || pathsEqual(f.old_path, currentFocus),
               );
               if (foundInAlt) {
-                setDiffList(altDiff);
-                onTargetChange?.(alternateTarget);
+                applyDiffList(altDiff);
+                onTargetChangeRef.current?.(alternateTarget);
                 return;
               }
             } catch {
@@ -179,26 +248,83 @@ export function DiffPane({
             }
           }
         }
-        setDiffList(d);
+        applyDiffList(d);
       })
       .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setLoadingDiffList(false));
     return () => {
       cancelled = true;
     };
-  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, commitContext, focusPath, onTargetChange]);
+  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, commitContext, applyDiffList]);
 
-  // Determine active file diff
+  // Smart fallback when user clicks a file (`focusPath` changes) that belongs to the alternate target (staged vs unstaged)
+  useEffect(() => {
+    if (!repoPath || !isRepoReady || commitContext || !focusPath) return;
+    const currentList = diffListRef.current;
+    if (!currentList) return;
+    const found = currentList.some(
+      (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
+    );
+    if (found) return;
+
+    let cancelled = false;
+    const alternateTarget: ipc.DiffTarget =
+      effectiveTarget === "working_tree_vs_index"
+        ? "index_vs_head"
+        : effectiveTarget === "index_vs_head"
+        ? "working_tree_vs_index"
+        : "index_vs_head";
+
+    ipc.repos
+      .diff(repoPath, alternateTarget)
+      .then((altDiff) => {
+        if (cancelled) return;
+        const foundInAlt = altDiff.some(
+          (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
+        );
+        if (foundInAlt) {
+          applyDiffList(altDiff);
+          onTargetChangeRef.current?.(alternateTarget);
+        }
+      })
+      .catch(() => {
+        // fallback ignore
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [focusPath, repoPath, isRepoReady, commitContext, effectiveTarget, applyDiffList]);
+
+  // Determine active file diff (preserving default file selection when focusPath is null so external file additions don't hijack the view)
   const activeFileDiff: ipc.FileDiff | null = useMemo(() => {
-    if (!diffList || diffList.length === 0) return null;
+    if (!diffList || diffList.length === 0) {
+      pinnedDefaultPathRef.current = null;
+      return null;
+    }
     if (focusPath) {
-      return (
+      const match =
         diffList.find(
           (f) => pathsEqual(f.path, focusPath) || pathsEqual(f.old_path, focusPath),
-        ) ?? null
-      );
+        ) ?? null;
+      if (match) {
+        pinnedDefaultPathRef.current = match.path;
+      }
+      return match;
     }
-    return diffList[0];
+    if (pinnedDefaultPathRef.current) {
+      const pinned = diffList.find(
+        (f) =>
+          pathsEqual(f.path, pinnedDefaultPathRef.current) ||
+          pathsEqual(f.old_path, pinnedDefaultPathRef.current),
+      );
+      if (pinned) {
+        return pinned;
+      }
+    }
+    const first = diffList[0];
+    pinnedDefaultPathRef.current = first.path;
+    return first;
   }, [diffList, focusPath]);
 
   // File navigation index
@@ -238,13 +364,53 @@ export function DiffPane({
   const [contentLoading, setContentLoading] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
-  const isImageFile = useMemo(() => {
-    return isImagePath(activeFileDiff?.path);
-  }, [activeFileDiff]);
+  const activePath = activeFileDiff?.path ?? null;
+  const activeOldPath = activeFileDiff?.old_path ?? null;
+  const activeStatus = activeFileDiff?.status ?? null;
+  const commitId = commitContext?.commitId ?? null;
+  const parentId = commitContext?.parentId ?? null;
 
-  // Load content for active file
+  const activeFileKey = useMemo(() => {
+    if (!repoPath || !activePath) return null;
+    return `${repoPath}:::${commitId ?? target}:::${activePath}:::${activeOldPath ?? ""}`;
+  }, [repoPath, commitId, target, activePath, activeOldPath]);
+
+  const loadedFileKeyRef = useRef<string | null>(null);
+  const loadedContentRef = useRef<{
+    original: string;
+    modified: string;
+    originalDataUrl: string | null;
+    modifiedDataUrl: string | null;
+    originalSize: number;
+    modifiedSize: number;
+    isBinary: boolean;
+  }>({
+    original: "",
+    modified: "",
+    originalDataUrl: null,
+    modifiedDataUrl: null,
+    originalSize: 0,
+    modifiedSize: 0,
+    isBinary: false,
+  });
+
+  const isImageFile = useMemo(() => {
+    return isImagePath(activePath ?? undefined);
+  }, [activePath]);
+
+  // Load content for active file (using primitive dependencies & silent background refresh)
   useEffect(() => {
-    if (!repoPath || !activeFileDiff) {
+    if (!repoPath || !activePath || !activeStatus || !activeFileKey) {
+      loadedFileKeyRef.current = null;
+      loadedContentRef.current = {
+        original: "",
+        modified: "",
+        originalDataUrl: null,
+        modifiedDataUrl: null,
+        originalSize: 0,
+        modifiedSize: 0,
+        isBinary: false,
+      };
       setOriginalContent("");
       setModifiedContent("");
       setOriginalDataUrl(null);
@@ -256,65 +422,96 @@ export function DiffPane({
       return;
     }
 
+    const isNewFile = loadedFileKeyRef.current !== activeFileKey;
+
+    // Historical commit diffs are immutable — skip re-fetching on working tree refreshKey ticks
+    if (!isNewFile && commitId !== null) {
+      return;
+    }
+
     let cancelled = false;
-    setContentLoading(true);
+    // Only show loading overlay when switching to a different file/target/commit, never on background refreshes
+    if (isNewFile) {
+      setContentLoading(true);
+    }
 
     const fetchOriginal = async (): Promise<ipc.FileContent> => {
-      if (
-        activeFileDiff.status === "untracked" ||
-        activeFileDiff.status === "added"
-      ) {
+      if (activeStatus === "untracked" || activeStatus === "added") {
         return { content: "", is_binary: false, size: 0, exists: false };
       }
-      if (commitContext) {
-        if (!commitContext.parentId) {
+      if (commitId !== null) {
+        if (!parentId) {
           return { content: "", is_binary: false, size: 0, exists: false };
         }
         return ipc.repos.readFileContent(
           repoPath,
-          activeFileDiff.old_path ?? activeFileDiff.path,
-          commitContext.parentId,
+          activeOldPath ?? activePath,
+          parentId,
         );
       }
       const origRev = target === "working_tree_vs_index" ? "index" : "HEAD";
       return ipc.repos.readFileContent(
         repoPath,
-        activeFileDiff.old_path ?? activeFileDiff.path,
+        activeOldPath ?? activePath,
         origRev,
       );
     };
 
     const fetchModified = async (): Promise<ipc.FileContent> => {
-      if (activeFileDiff.status === "deleted") {
+      if (activeStatus === "deleted") {
         return { content: "", is_binary: false, size: 0, exists: false };
       }
-      if (commitContext) {
-        return ipc.repos.readFileContent(
-          repoPath,
-          activeFileDiff.path,
-          commitContext.commitId,
-        );
+      if (commitId !== null) {
+        return ipc.repos.readFileContent(repoPath, activePath, commitId);
       }
       const rev = target === "index_vs_head" ? "index" : undefined;
-      return ipc.repos.readFileContent(repoPath, activeFileDiff.path, rev);
+      return ipc.repos.readFileContent(repoPath, activePath, rev);
     };
 
     Promise.all([fetchOriginal(), fetchModified()])
       .then(([orig, mod]) => {
         if (cancelled) return;
-        if (orig.is_binary || mod.is_binary) {
-          setIsBinary(true);
-          setOriginalContent("");
-          setModifiedContent("");
-        } else {
-          setIsBinary(false);
-          setOriginalContent(orig.content);
-          setModifiedContent(mod.content);
+        const nextIsBinary = Boolean(orig.is_binary || mod.is_binary);
+        const nextOrigContent = nextIsBinary ? "" : orig.content;
+        const nextModContent = nextIsBinary ? "" : mod.content;
+        const nextOrigDataUrl = orig.data_url ?? null;
+        const nextModDataUrl = mod.data_url ?? null;
+        const nextOrigSize = orig.size;
+        const nextModSize = mod.size;
+
+        const prev = loadedContentRef.current;
+        const isUnchanged =
+          !isNewFile &&
+          prev.isBinary === nextIsBinary &&
+          prev.original === nextOrigContent &&
+          prev.modified === nextModContent &&
+          prev.originalDataUrl === nextOrigDataUrl &&
+          prev.modifiedDataUrl === nextModDataUrl &&
+          prev.originalSize === nextOrigSize &&
+          prev.modifiedSize === nextModSize;
+
+        loadedFileKeyRef.current = activeFileKey;
+        if (isUnchanged) {
+          return;
         }
-        setOriginalDataUrl(orig.data_url ?? null);
-        setModifiedDataUrl(mod.data_url ?? null);
-        setOriginalSize(orig.size);
-        setModifiedSize(mod.size);
+
+        loadedContentRef.current = {
+          original: nextOrigContent,
+          modified: nextModContent,
+          originalDataUrl: nextOrigDataUrl,
+          modifiedDataUrl: nextModDataUrl,
+          originalSize: nextOrigSize,
+          modifiedSize: nextModSize,
+          isBinary: nextIsBinary,
+        };
+
+        setIsBinary(nextIsBinary);
+        setOriginalContent(nextOrigContent);
+        setModifiedContent(nextModContent);
+        setOriginalDataUrl(nextOrigDataUrl);
+        setModifiedDataUrl(nextModDataUrl);
+        setOriginalSize(nextOrigSize);
+        setModifiedSize(nextModSize);
       })
       .catch((e) => {
         if (!cancelled) {
@@ -328,7 +525,17 @@ export function DiffPane({
     return () => {
       cancelled = true;
     };
-  }, [repoPath, activeFileDiff, target, refreshKey, commitContext]);
+  }, [
+    repoPath,
+    activeFileKey,
+    activePath,
+    activeOldPath,
+    activeStatus,
+    target,
+    refreshKey,
+    commitId,
+    parentId,
+  ]);
 
   const originalLineEnding = useMemo(() => detectLineEnding(originalContent), [originalContent]);
   const modifiedLineEnding = useMemo(() => detectLineEnding(modifiedContent), [modifiedContent]);
@@ -373,9 +580,9 @@ export function DiffPane({
   const isStaged = target === "index_vs_head";
 
   const fileLang = useMemo(() => {
-    if (!activeFileDiff) return "plaintext";
-    return detectLanguage(activeFileDiff.path);
-  }, [activeFileDiff]);
+    if (!activePath) return "plaintext";
+    return detectLanguage(activePath);
+  }, [activePath]);
 
   // Direct Native Monaco Diff Editor Ref & Lifecycle Management
   const diffEditorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
@@ -383,17 +590,44 @@ export function DiffPane({
     original: monaco.editor.ITextModel | null;
     modified: monaco.editor.ITextModel | null;
   }>({ original: null, modified: null });
+  const modelFileKeyRef = useRef<string | null>(null);
+  const modelLangRef = useRef<string | null>(null);
 
   const jumpCleanupRef = useRef<(() => void) | null>(null);
 
-  // Update Diff Models safely and navigate to first diff
+  // Update Diff Models safely:
+  // - When updating content for the SAME file & language, update models in-place without resetting viewport/scroll.
+  // - When switching to a DIFFERENT file/target/commit, attach fresh models and auto-jump to first diff.
   const updateModels = useCallback(
-    (orig: string, mod: string, lang: string) => {
+    (orig: string, mod: string, lang: string, fileKey: string | null) => {
       const editor = diffEditorRef.current;
       if (!editor) return;
 
       const oldOriginal = modelsRef.current.original;
       const oldModified = modelsRef.current.modified;
+
+      const hasValidModels = Boolean(
+        oldOriginal &&
+          !oldOriginal.isDisposed() &&
+          oldModified &&
+          !oldModified.isDisposed(),
+      );
+      const isSameFileAndLang = Boolean(
+        hasValidModels &&
+          fileKey &&
+          modelFileKeyRef.current === fileKey &&
+          modelLangRef.current === lang,
+      );
+
+      if (isSameFileAndLang && oldOriginal && oldModified) {
+        if (oldOriginal.getValue() !== orig) {
+          oldOriginal.setValue(orig);
+        }
+        if (oldModified.getValue() !== mod) {
+          oldModified.setValue(mod);
+        }
+        return;
+      }
 
       const newOriginal = monaco.editor.createModel(orig, lang);
       const newModified = monaco.editor.createModel(mod, lang);
@@ -402,6 +636,8 @@ export function DiffPane({
         original: newOriginal,
         modified: newModified,
       };
+      modelFileKeyRef.current = fileKey;
+      modelLangRef.current = lang;
 
       editor.setModel({
         original: newOriginal,
@@ -423,10 +659,20 @@ export function DiffPane({
     [],
   );
 
-  const contentRef = useRef({ original: originalContent, modified: modifiedContent, lang: fileLang });
+  const contentRef = useRef({
+    original: originalContent,
+    modified: modifiedContent,
+    lang: fileLang,
+    fileKey: activeFileKey,
+  });
   useEffect(() => {
-    contentRef.current = { original: originalContent, modified: modifiedContent, lang: fileLang };
-  }, [originalContent, modifiedContent, fileLang]);
+    contentRef.current = {
+      original: originalContent,
+      modified: modifiedContent,
+      lang: fileLang,
+      fileKey: activeFileKey,
+    };
+  }, [originalContent, modifiedContent, fileLang, activeFileKey]);
 
   const optionsRef = useRef({ isSideBySide, ignoreWhitespace, wordWrap });
   useEffect(() => {
@@ -486,7 +732,12 @@ export function DiffPane({
         monaco.editor.setTheme(currentTheme);
 
         // Immediately attach current models
-        updateModelsRef.current(contentRef.current.original, contentRef.current.modified, contentRef.current.lang);
+        updateModelsRef.current(
+          contentRef.current.original,
+          contentRef.current.modified,
+          contentRef.current.lang,
+          contentRef.current.fileKey,
+        );
       } else {
         if (diffEditorRef.current) {
           diffEditorRef.current.setModel(null);
@@ -498,6 +749,8 @@ export function DiffPane({
             modelsRef.current.modified.dispose();
             modelsRef.current.modified = null;
           }
+          modelFileKeyRef.current = null;
+          modelLangRef.current = null;
           diffEditorRef.current.dispose();
           diffEditorRef.current = null;
         }
@@ -521,10 +774,10 @@ export function DiffPane({
     });
   }, [isSideBySide, ignoreWhitespace, wordWrap, isDark]);
 
-  // Update Diff Models when content or language changes
+  // Update Diff Models when content, language, or active file changes
   useEffect(() => {
-    updateModels(originalContent, modifiedContent, fileLang);
-  }, [originalContent, modifiedContent, fileLang, updateModels]);
+    updateModels(originalContent, modifiedContent, fileLang, activeFileKey);
+  }, [originalContent, modifiedContent, fileLang, activeFileKey, updateModels]);
 
   // Cleanup jump timers on unmount
   useEffect(() => {
@@ -859,27 +1112,34 @@ export function DiffPane({
 
 
       {/* Image Preview / Diff vs Binary File vs Monaco Diff Editor */}
-      {isImageFile && (originalDataUrl || modifiedDataUrl) ? (
-        <ImageDiffViewer
-          originalDataUrl={originalDataUrl}
-          modifiedDataUrl={modifiedDataUrl}
-          originalSize={originalSize}
-          modifiedSize={modifiedSize}
-          isSideBySide={isSideBySide}
-          baseLabel={baseLabel}
-          modifiedLabel={modifiedLabel}
-        />
-      ) : isBinary ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-          <FileCode className="size-10 text-muted-foreground/50" />
-          <span className="text-sm font-medium">
-            {t("diff.binaryFile", "Binary file cannot be displayed")}
-          </span>
-          <span className="font-mono text-xs">{activeFileDiff.path}</span>
-        </div>
-      ) : (
-        /* Monaco Diff Editor (Kept permanently mounted to prevent ContextKeyService disposal errors) */
-        <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+      <div className="relative flex flex-1 min-h-0 w-full flex-col overflow-hidden">
+        {isImageFile && (originalDataUrl || modifiedDataUrl) ? (
+          <ImageDiffViewer
+            originalDataUrl={originalDataUrl}
+            modifiedDataUrl={modifiedDataUrl}
+            originalSize={originalSize}
+            modifiedSize={modifiedSize}
+            isSideBySide={isSideBySide}
+            baseLabel={baseLabel}
+            modifiedLabel={modifiedLabel}
+          />
+        ) : isBinary ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <FileCode className="size-10 text-muted-foreground/50" />
+            <span className="text-sm font-medium">
+              {t("diff.binaryFile", "Binary file cannot be displayed")}
+            </span>
+            <span className="font-mono text-xs">{activeFileDiff.path}</span>
+          </div>
+        ) : null}
+
+        {/* Monaco Diff Editor (Kept permanently mounted to prevent ContextKeyService disposal errors) */}
+        <div
+          className={cn(
+            "relative flex-1 min-h-0 w-full overflow-hidden",
+            ((isImageFile && (originalDataUrl || modifiedDataUrl)) || isBinary) && "hidden",
+          )}
+        >
           {contentLoading && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60 backdrop-blur-[1px] text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary mr-2" />
@@ -888,7 +1148,7 @@ export function DiffPane({
           )}
           <div ref={setEditorContainer} className="h-full w-full overflow-hidden" />
         </div>
-      )}
+      </div>
     </div>
   );
 }
