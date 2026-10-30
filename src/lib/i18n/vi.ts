@@ -662,7 +662,7 @@ export default {
     targetVersion: "Phiên bản Release",
     includeUncommitted: "Gộp tất cả các file code chưa commit vào Commit Release này",
     includeUntracked: "Gộp cả các file mới chưa được theo dõi (untracked)",
-    autoBumpFiles: "Tự động cập nhật version ở package.json, tauri.conf.json & Cargo.toml",
+    autoBumpFiles: "Tự động cập nhật version ở file cấu hình & lock (package.json, Cargo.toml, lockfiles…)",
     pushRemote: "Đẩy tag lên remote để kích hoạt workflow GitHub Release",
     notesLabel: "Release Notes (Tùy chọn)",
     notesPlaceholder: "Tóm tắt các thay đổi trong bản release này…",
