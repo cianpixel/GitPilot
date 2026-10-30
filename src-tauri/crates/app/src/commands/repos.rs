@@ -1137,6 +1137,48 @@ fn update_json_version(content: &str, new_version: &str) -> Option<String> {
     None
 }
 
+fn update_package_lock_version(content: &str, new_version: &str) -> Option<String> {
+    let mut val: serde_json::Value = serde_json::from_str(content).ok()?;
+    let obj = val.as_object_mut()?;
+    let mut changed = false;
+
+    if obj.contains_key("version") {
+        obj.insert(
+            "version".to_string(),
+            serde_json::Value::String(new_version.to_string()),
+        );
+        changed = true;
+    }
+    if let Some(packages) = obj.get_mut("packages").and_then(|p| p.as_object_mut()) {
+        if let Some(root_pkg) = packages.get_mut("").and_then(|p| p.as_object_mut()) {
+            if root_pkg.contains_key("version") {
+                root_pkg.insert(
+                    "version".to_string(),
+                    serde_json::Value::String(new_version.to_string()),
+                );
+                changed = true;
+            }
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+
+    let mut buf = Vec::new();
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b"  ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
+    val.serialize(&mut ser).ok()?;
+    let mut res = String::from_utf8(buf).ok()?;
+    if content.ends_with("\r\n") {
+        res = res.replace('\n', "\r\n");
+        res.push_str("\r\n");
+    } else if content.ends_with('\n') {
+        res.push('\n');
+    }
+    Some(res)
+}
+
 fn update_cargo_version(content: &str, new_version: &str) -> Option<String> {
     for line in content.lines() {
         let trimmed = line.trim();
@@ -1162,6 +1204,125 @@ fn update_cargo_version(content: &str, new_version: &str) -> Option<String> {
     None
 }
 
+fn extract_package_names_from_toml(content: &str, names: &mut Vec<String>) {
+    let mut in_package = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[package]";
+            continue;
+        }
+        if in_package && trimmed.starts_with("name") && trimmed.contains('=') {
+            if let Some(start) = trimmed.find('"') {
+                if let Some(end) = trimmed[start + 1..].find('"') {
+                    let name = trimmed[start + 1..start + 1 + end].trim().to_string();
+                    if !name.is_empty() && !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            break;
+        }
+    }
+}
+
+fn collect_local_cargo_package_names(repo_dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+
+    let candidate_dirs = [
+        repo_dir.to_path_buf(),
+        repo_dir.join("src-tauri"),
+        repo_dir.join("crates"),
+        repo_dir.join("src-tauri").join("crates"),
+    ];
+
+    for dir in candidate_dirs {
+        if !dir.exists() {
+            continue;
+        }
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let toml_path = if path.is_file()
+                    && path.file_name().and_then(|s| s.to_str()) == Some("Cargo.toml")
+                {
+                    path
+                } else if path.is_dir() {
+                    path.join("Cargo.toml")
+                } else {
+                    continue;
+                };
+
+                if toml_path.exists() {
+                    if let Ok(content) = std::fs::read_to_string(&toml_path) {
+                        extract_package_names_from_toml(&content, &mut names);
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn update_cargo_lock_version(
+    content: &str,
+    target_packages: &[String],
+    new_version: &str,
+) -> Option<String> {
+    let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+    let mut modified = false;
+    let mut i = 0;
+
+    while i < lines.len() {
+        if lines[i].trim() == "[[package]]" {
+            let mut pkg_name: Option<String> = None;
+            let mut version_idx: Option<usize> = None;
+            let mut has_source = false;
+            let mut j = i + 1;
+
+            while j < lines.len() && lines[j].trim() != "[[package]]" {
+                let trimmed = lines[j].trim();
+                if trimmed.starts_with("name =") || trimmed.starts_with("name=") {
+                    if let Some(start) = trimmed.find('"') {
+                        if let Some(end) = trimmed[start + 1..].find('"') {
+                            pkg_name = Some(trimmed[start + 1..start + 1 + end].to_string());
+                        }
+                    }
+                } else if trimmed.starts_with("version =") || trimmed.starts_with("version=") {
+                    version_idx = Some(j);
+                } else if trimmed.starts_with("source =") || trimmed.starts_with("source=") {
+                    has_source = true;
+                }
+                j += 1;
+            }
+
+            // Only update local packages (which do not have a crates.io / git source line)
+            if !has_source {
+                if let (Some(name), Some(v_idx)) = (pkg_name, version_idx) {
+                    if target_packages.is_empty() || target_packages.contains(&name) {
+                        lines[v_idx] = format!("version = \"{}\"", new_version);
+                        modified = true;
+                    }
+                }
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+
+    if modified {
+        let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+        let mut res = lines.join(eol);
+        if content.ends_with('\n') {
+            res.push_str(eol);
+        }
+        Some(res)
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub async fn bump_project_version(
     repo_path: String,
@@ -1183,7 +1344,19 @@ pub async fn bump_project_version(
             }
         }
 
-        // 2. tauri.conf.json
+        // 2. package-lock.json
+        let pkg_lock = repo_dir.join("package-lock.json");
+        if pkg_lock.exists() {
+            if let Ok(c) = std::fs::read_to_string(&pkg_lock) {
+                if let Some(new_c) = update_package_lock_version(&c, &new_version) {
+                    if std::fs::write(&pkg_lock, new_c).is_ok() {
+                        modified.push("package-lock.json".to_string());
+                    }
+                }
+            }
+        }
+
+        // 3. tauri.conf.json
         let tauri_paths = [
             repo_dir.join("tauri.conf.json"),
             repo_dir.join("src-tauri").join("tauri.conf.json"),
@@ -1212,7 +1385,7 @@ pub async fn bump_project_version(
             }
         }
 
-        // 3. Cargo.toml
+        // 4. Cargo.toml
         let cargo_paths = [
             repo_dir.join("Cargo.toml"),
             repo_dir.join("src-tauri").join("Cargo.toml"),
@@ -1236,6 +1409,53 @@ pub async fn bump_project_version(
                                 modified.push(rel);
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // 5. Cargo.lock
+        let cargo_lock_paths = [
+            repo_dir.join("Cargo.lock"),
+            repo_dir.join("src-tauri").join("Cargo.lock"),
+        ];
+        let local_packages = collect_local_cargo_package_names(repo_dir);
+        for cl in cargo_lock_paths {
+            if cl.exists() {
+                let mut updated = false;
+
+                // First apply direct in-memory patch for local workspace packages
+                if let Ok(c) = std::fs::read_to_string(&cl) {
+                    if let Some(new_c) = update_cargo_lock_version(&c, &local_packages, &new_version) {
+                        if std::fs::write(&cl, new_c).is_ok() {
+                            updated = true;
+                        }
+                    }
+                }
+
+                // Also run `cargo check --offline` if cargo is available in PATH to ensure full formatting consistency
+                if let Some(parent_dir) = cl.parent() {
+                    let cargo_toml = parent_dir.join("Cargo.toml");
+                    if cargo_toml.exists() {
+                        let _ = gc::silent_command("cargo")
+                            .arg("check")
+                            .arg("--manifest-path")
+                            .arg(&cargo_toml)
+                            .arg("--offline")
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
+                    }
+                }
+
+                if updated {
+                    let rel = cl
+                        .strip_prefix(repo_dir)
+                        .unwrap_or(&cl)
+                        .display()
+                        .to_string();
+                    if !modified.contains(&rel) {
+                        modified.push(rel);
                     }
                 }
             }

@@ -645,7 +645,7 @@ export function ReleaseDialog({
                     />
                     <span className="flex items-center gap-1.5 font-medium">
                       <FileCode2 className="size-3.5 text-muted-foreground" />
-                      {t("release.autoBumpFiles", "Auto-update version in package.json, tauri.conf.json & Cargo.toml")}
+                      {t("release.autoBumpFiles", "Auto-update version in config & lock files (package.json, Cargo.toml, lockfiles…)")}
                     </span>
                   </label>
 

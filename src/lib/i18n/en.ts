@@ -662,7 +662,7 @@ export default {
     targetVersion: "Target Release Version",
     includeUncommitted: "Include uncommitted code changes in this release commit",
     includeUntracked: "Also include new untracked files",
-    autoBumpFiles: "Auto-update version in package.json, tauri.conf.json & Cargo.toml",
+    autoBumpFiles: "Auto-update version in config & lock files (package.json, Cargo.toml, lockfiles…)",
     pushRemote: "Push tag to remote to trigger GitHub Release workflow",
     notesLabel: "Release Notes (Optional)",
     notesPlaceholder: "Summarize changes in this release…",
