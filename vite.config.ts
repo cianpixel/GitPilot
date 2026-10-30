@@ -42,6 +42,10 @@ export default defineConfig({
     // Report compressed size relative to a sane budget — fails fast on
     // accidental mega-bundle regressions without slowing the build.
     chunkSizeWarningLimit: 1500,
+    // Disable HTML modulepreload tags so heavy lazy-loaded chunks (Monaco,
+    // Prettier, Terminal) are not eagerly parsed by WebView2 during initial
+    // window paint.
+    modulePreload: false,
     // Hoist heavy vendor code into long-lived chunks. Keeps Vite's
     // rebuilds incremental: editing app code no longer invalidates
     // monaco / react / etc.
@@ -62,6 +66,12 @@ export default defineConfig({
             "@tauri-apps/plugin-store",
             "@tauri-apps/plugin-updater",
             "@crabnebula/tauri-plugin-drag",
+          ],
+          "vendor-terminal": [
+            "@xterm/xterm",
+            "@xterm/addon-fit",
+            "@xterm/addon-search",
+            "@xterm/addon-web-links",
           ],
           "vendor-fmt": ["prettier", "js-beautify", "@prettier/plugin-php", "sql-formatter"],
         },

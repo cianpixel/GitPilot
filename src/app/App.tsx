@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -24,23 +24,37 @@ import { RepoSidebar } from "@/features/repos/RepoSidebar";
 import { RepoToolbar } from "@/features/repos/RepoToolbar";
 import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
-import { DiffPane, type CommitDiffContext } from "@/features/repos/DiffPane";
+import type { CommitDiffContext } from "@/features/repos/DiffPane";
 import { ExplorerPane } from "@/features/editor/ExplorerPane";
-import { EditorPane } from "@/features/editor/EditorPane";
 import { SearchPane } from "@/features/search/SearchPane";
 import { useSearchStore } from "@/features/search/store";
-import { SftpPane } from "@/features/sftp/SftpPane";
 import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
-import { TerminalPane } from "@/features/terminal/TerminalPane";
 import { useTerminalStore } from "@/features/terminal/store";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
-import { SettingsDialog } from "@/features/settings/SettingsDialog";
-import { ShareDialog } from "@/features/repos/ShareDialog";
 import { useDropRoutingStore, type DropTarget } from "@/lib/dropRouting";
+
+const DiffPane = lazy(() =>
+  import("@/features/repos/DiffPane").then((m) => ({ default: m.DiffPane })),
+);
+const EditorPane = lazy(() =>
+  import("@/features/editor/EditorPane").then((m) => ({ default: m.EditorPane })),
+);
+const SftpPane = lazy(() =>
+  import("@/features/sftp/SftpPane").then((m) => ({ default: m.SftpPane })),
+);
+const TerminalPane = lazy(() =>
+  import("@/features/terminal/TerminalPane").then((m) => ({ default: m.TerminalPane })),
+);
+const SettingsDialog = lazy(() =>
+  import("@/features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+const ShareDialog = lazy(() =>
+  import("@/features/repos/ShareDialog").then((m) => ({ default: m.ShareDialog })),
+);
 import { CommandPalette } from "@/app/CommandPalette";
 import { ConfirmModal } from "@/features/confirm/ConfirmModal";
 import { useShortcuts } from "@/app/useShortcuts";
@@ -99,6 +113,17 @@ export default function App() {
     (s) => s.activeTarget?.type === "explorer" && s.activeTarget.isWorkspaceDrop === true,
   );
   const [shareOpen, setShareOpen] = useState(false);
+  const [hasOpenedShare, setHasOpenedShare] = useState(false);
+  const [hasOpenedSettings, setHasOpenedSettings] = useState(false);
+  const [hasEverOpenedTerminal, setHasEverOpenedTerminal] = useState(false);
+
+  useEffect(() => {
+    if (shareOpen) setHasOpenedShare(true);
+  }, [shareOpen]);
+
+  useEffect(() => {
+    if (settingsOpen) setHasOpenedSettings(true);
+  }, [settingsOpen]);
   const [pendingSharePath, setPendingSharePath] = useState<string | null>(null);
   const [hasGitCli, setHasGitCli] = useState<boolean | null>(null);
   const [gitCliDismissed, setGitCliDismissed] = useState(() => {
@@ -139,6 +164,17 @@ export default function App() {
   const setTerminalHeight = useTerminalStore((s) => s.setTerminalHeight);
   const bottomSplitRatio = useTerminalStore((s) => s.bottomSplitRatio);
   const setBottomSplitRatio = useTerminalStore((s) => s.setBottomSplitRatio);
+
+  const isBottomDockTerminalActive =
+    (historyPlacement === "bottom" &&
+      (activeBottomTab === "terminal" || activeBottomTab === "split" || !activeRepoId)) ||
+    (historyPlacement === "right" && terminalOpenWhenRight);
+
+  useEffect(() => {
+    if (isBottomDockTerminalActive) {
+      setHasEverOpenedTerminal(true);
+    }
+  }, [isBottomDockTerminalActive]);
 
   // Track which repo we've validated so `isGitRepo` only counts for the
   // *current* repo. A bare reset of `isGitRepo` on `activeRepoId` change
@@ -1131,7 +1167,9 @@ export default function App() {
                         repoPath={activeRepo?.path ?? ""}
                       />
                     ) : (
-                      <SftpPane key={activeRepoId ?? "no-repo"} />
+                      <Suspense fallback={<div className="flex-1 bg-background" />}>
+                        <SftpPane key={activeRepoId ?? "no-repo"} />
+                      </Suspense>
                     )}
                   </div>
                 </div>
@@ -1202,39 +1240,43 @@ export default function App() {
                   </AnimatePresence>
 
                   {viewMode === "changes" ? (
-                    <DiffPane
-                      repoPath={activeRepo?.path ?? ""}
-                      refreshKey={refreshKey}
-                      target={diffTarget}
-                      onTargetChange={setDiffTarget}
-                      onRefresh={triggerRefresh}
-                      focusPath={focusFile}
-                      onFocusPath={(p) => {
-                        setFocusFile(p);
-                        if (commitDiffContext && p) {
-                          setCommitDiffContext((prev) =>
-                            prev ? { ...prev, focusFile: p } : null,
-                          );
-                        }
-                      }}
-                      commitContext={commitDiffContext}
-                      onClearCommitContext={() => setCommitDiffContext(null)}
-                      isRepoReady={isProbed}
-                      onEditFile={(p) => {
-                        openFile(p);
-                        setViewMode("explorer");
-                      }}
-                    />
+                    <Suspense fallback={<div className="flex-1 bg-background" />}>
+                      <DiffPane
+                        repoPath={activeRepo?.path ?? ""}
+                        refreshKey={refreshKey}
+                        target={diffTarget}
+                        onTargetChange={setDiffTarget}
+                        onRefresh={triggerRefresh}
+                        focusPath={focusFile}
+                        onFocusPath={(p) => {
+                          setFocusFile(p);
+                          if (commitDiffContext && p) {
+                            setCommitDiffContext((prev) =>
+                              prev ? { ...prev, focusFile: p } : null,
+                            );
+                          }
+                        }}
+                        commitContext={commitDiffContext}
+                        onClearCommitContext={() => setCommitDiffContext(null)}
+                        isRepoReady={isProbed}
+                        onEditFile={(p) => {
+                          openFile(p);
+                          setViewMode("explorer");
+                        }}
+                      />
+                    </Suspense>
                   ) : (
-                    <EditorPane
-                      repoPath={activeRepo?.path ?? ""}
-                      refreshKey={refreshKey}
-                      onViewDiff={(p) => {
-                        setFocusFile(p);
-                        setViewMode("changes");
-                      }}
-                      onFileSaved={triggerRefresh}
-                    />
+                    <Suspense fallback={<div className="flex-1 bg-background" />}>
+                      <EditorPane
+                        repoPath={activeRepo?.path ?? ""}
+                        refreshKey={refreshKey}
+                        onViewDiff={(p) => {
+                          setFocusFile(p);
+                          setViewMode("changes");
+                        }}
+                        onFileSaved={triggerRefresh}
+                      />
+                    </Suspense>
                   )}
                 </div>
 
@@ -1345,38 +1387,50 @@ export default function App() {
                     showTerminalInBottomDock ? "flex" : "hidden",
                   )}
                 >
-                  <TerminalPane
-                    repoPath={activeRepo?.path ?? ""}
-                    repoName={activeRepo?.name}
-                    isSharedBottomDock={isBottom && Boolean(activeRepo)}
-                    isSplitMode={isSplitMode}
-                    bottomSpan={historyBottomSpan}
-                    onToggleBottomSpan={toggleBottomSpan}
-                    isCollapsed={isBottomCollapsed}
-                    onToggleCollapse={() => setHistoryCollapsed((c) => !c)}
-                    onCloseWhenRight={() => setTerminalOpenWhenRight(false)}
-                    isVisible={showTerminalInBottomDock}
-                  />
+                  {(hasEverOpenedTerminal || showTerminalInBottomDock) && (
+                    <Suspense fallback={<div className="flex-1 bg-background" />}>
+                      <TerminalPane
+                        repoPath={activeRepo?.path ?? ""}
+                        repoName={activeRepo?.name}
+                        isSharedBottomDock={isBottom && Boolean(activeRepo)}
+                        isSplitMode={isSplitMode}
+                        bottomSpan={historyBottomSpan}
+                        onToggleBottomSpan={toggleBottomSpan}
+                        isCollapsed={isBottomCollapsed}
+                        onToggleCollapse={() => setHistoryCollapsed((c) => !c)}
+                        onCloseWhenRight={() => setTerminalOpenWhenRight(false)}
+                        isVisible={showTerminalInBottomDock}
+                      />
+                    </Suspense>
+                  )}
                 </div>
               </div>
             );
           })()}
 
       <AccountSwitcher />
-      <SettingsDialog
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-      />
-      <ShareDialog
-        open={shareOpen}
-        onClose={() => {
-          setShareOpen(false);
-          setPendingSharePath(null);
-        }}
-        repoPath={activeRepo?.path ?? ""}
-        initialRepoPath={pendingSharePath ?? undefined}
-        onPushed={() => setRefreshKey((k) => k + 1)}
-      />
+      {hasOpenedSettings && (
+        <Suspense fallback={null}>
+          <SettingsDialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      )}
+      {hasOpenedShare && (
+        <Suspense fallback={null}>
+          <ShareDialog
+            open={shareOpen}
+            onClose={() => {
+              setShareOpen(false);
+              setPendingSharePath(null);
+            }}
+            repoPath={activeRepo?.path ?? ""}
+            initialRepoPath={pendingSharePath ?? undefined}
+            onPushed={() => setRefreshKey((k) => k + 1)}
+          />
+        </Suspense>
+      )}
       <CommandPalette />
       <ConfirmModal />
       <Toaster

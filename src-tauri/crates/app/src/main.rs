@@ -16,6 +16,7 @@ mod watcher;
 
 use state::AppState;
 use tauri::Manager;
+use tauri_plugin_window_state::{StateFlags, WindowExt};
 
 fn main() {
     // Logging: human-readable for stderr, JSON only when explicitly asked.
@@ -26,6 +27,18 @@ fn main() {
         .with_target(true)
         .init();
 
+    #[cfg(target_os = "windows")]
+    {
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").unwrap_or_default();
+        if !existing.contains("--disable-features") {
+            let optimized = format!(
+                "{} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+                existing
+            );
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", optimized.trim());
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -33,8 +46,14 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_drag::init())
         .setup(|app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.restore_state(StateFlags::all());
+                let _ = main_win.show();
+                let _ = main_win.set_focus();
+            }
             // Tauri v2: `path()` returns a `PathResolver`.
             let data_dir = app
                 .path()

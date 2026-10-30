@@ -11,6 +11,7 @@
     "store:default",
     "os:default",
     "core:app:default",
-    "drag:default"
+    "drag:default",
+    "window-state:default"
   ]
 }

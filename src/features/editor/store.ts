@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { monaco } from "@/lib/monaco";
+import type * as Monaco from "monaco-editor";
 import {
   cleanPath,
   cleanRelPath,
@@ -159,21 +159,44 @@ export function detectLanguage(path: string): string {
   return EXT_TO_LANG[ext] ?? "plaintext";
 }
 
-export function getEditorMonacoUri(
+export function getEditorMonacoUriString(
   path: string,
   repoPath?: string | null,
   isRemote?: boolean,
-): monaco.Uri {
+): string {
   const cleanPathRel = cleanRelPath(path);
   const remote =
     isRemote !== undefined
       ? isRemote
       : path.startsWith("/") || path.startsWith("\\") || isRemotePath(path);
   if (remote) {
-    return monaco.Uri.parse(`remote:///${cleanPathRel}`);
+    return `remote:///${cleanPathRel}`;
   }
   const cleanRepoRel = repoPath ? cleanRelPath(cleanPath(repoPath)) : "";
-  return monaco.Uri.parse(`file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPathRel}`);
+  return `file:///${cleanRepoRel ? `${cleanRepoRel}/` : ""}${cleanPathRel}`;
+}
+
+export function getEditorMonacoUri(
+  path: string,
+  repoPath?: string | null,
+  isRemote?: boolean,
+): Monaco.Uri {
+  const uriStr = getEditorMonacoUriString(path, repoPath, isRemote);
+  const globalMonaco =
+    typeof window !== "undefined"
+      ? (window as unknown as { monaco?: typeof Monaco }).monaco
+      : undefined;
+  if (globalMonaco?.Uri?.parse) {
+    return globalMonaco.Uri.parse(uriStr);
+  }
+  return {
+    scheme: uriStr.startsWith("remote://") ? "remote" : "file",
+    authority: "",
+    path: uriStr.replace(/^[a-z]+:\/\//, ""),
+    query: "",
+    fragment: "",
+    toString: () => uriStr,
+  } as unknown as Monaco.Uri;
 }
 
 export { isImagePath };
@@ -722,11 +745,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     // Sync active Monaco model value if loaded
     try {
-      const uri = getEditorMonacoUri(path, state.currentRepoPath);
-      const model = monaco.editor.getModel(uri);
-      if (model && !model.isDisposed()) {
-        if (model.getValue() !== newContent) {
-          model.setValue(newContent);
+      const globalMonaco =
+        typeof window !== "undefined"
+          ? (window as unknown as { monaco?: typeof Monaco }).monaco
+          : undefined;
+      if (globalMonaco?.editor?.getModel) {
+        const uri = getEditorMonacoUri(path, state.currentRepoPath);
+        const model = globalMonaco.editor.getModel(uri);
+        if (model && !model.isDisposed()) {
+          if (model.getValue() !== newContent) {
+            model.setValue(newContent);
+          }
         }
       }
     } catch {

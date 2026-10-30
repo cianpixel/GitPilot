@@ -131,6 +131,10 @@ if (typeof window !== "undefined") {
   );
 }
 
+if (typeof window !== "undefined") {
+  (window as unknown as { monaco: typeof monaco }).monaco = monaco;
+}
+
 export { monaco };
 
 /**
