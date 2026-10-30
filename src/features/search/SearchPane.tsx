@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useMemo, useState } from "react";
+import { useRef, useEffect, useCallback, useMemo, useState, lazy, Suspense } from "react";
 import {
   Search,
   Replace,
@@ -22,7 +22,9 @@ import { useTranslation } from "react-i18next";
 import { useSearchStore } from "./store";
 import { useEditorStore } from "@/features/editor/store";
 import { FileIcon } from "@/features/editor/fileIcons";
-import { PreviewDiffModal } from "./PreviewDiffModal";
+const PreviewDiffModal = lazy(() =>
+  import("./PreviewDiffModal").then((m) => ({ default: m.PreviewDiffModal })),
+);
 import { cn, getFileName } from "@/lib/utils";
 import type { SearchMatch, SearchFileResult } from "@/lib/ipc";
 import { MatchSnippet } from "./MatchSnippet";
@@ -207,6 +209,7 @@ export function SearchPane({ repoPath }: Props) {
     executeReplaceSingleMatch,
     openPreview,
     clearSearch,
+    previewDiff,
   } = useSearchStore();
 
   const openFile = useEditorStore((s) => s.openFile);
@@ -881,7 +884,11 @@ export function SearchPane({ repoPath }: Props) {
       </div>
 
       {/* Diff Preview Modal */}
-      <PreviewDiffModal repoPath={repoPath} />
+      {previewDiff && (
+        <Suspense fallback={null}>
+          <PreviewDiffModal repoPath={repoPath} />
+        </Suspense>
+      )}
     </div>
   );
 }

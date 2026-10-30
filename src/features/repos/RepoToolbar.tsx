@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import {
   Upload,
   Download,
@@ -23,9 +23,15 @@ import { useRepoStore } from "@/features/repos/store";
 import { useBranch } from "@/features/repos/useBranch";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
-import { ShareDialog } from "@/features/repos/ShareDialog";
-import { ReleaseDialog } from "@/features/repos/ReleaseDialog";
-import { CreateBranchDialog } from "@/features/repos/CreateBranchDialog";
+const ShareDialog = lazy(() =>
+  import("@/features/repos/ShareDialog").then((m) => ({ default: m.ShareDialog })),
+);
+const ReleaseDialog = lazy(() =>
+  import("@/features/repos/ReleaseDialog").then((m) => ({ default: m.ReleaseDialog })),
+);
+const CreateBranchDialog = lazy(() =>
+  import("@/features/repos/CreateBranchDialog").then((m) => ({ default: m.CreateBranchDialog })),
+);
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { cn, formatPushProgressDetail } from "@/lib/utils";
@@ -93,6 +99,21 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [shareOpen, setShareOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
+  const [hasOpenedShare, setHasOpenedShare] = useState(false);
+  const [hasOpenedRelease, setHasOpenedRelease] = useState(false);
+  const [hasOpenedCreateBranch, setHasOpenedCreateBranch] = useState(false);
+
+  useEffect(() => {
+    if (shareOpen) setHasOpenedShare(true);
+  }, [shareOpen]);
+
+  useEffect(() => {
+    if (releaseOpen) setHasOpenedRelease(true);
+  }, [releaseOpen]);
+
+  useEffect(() => {
+    if (createBranchOpen) setHasOpenedCreateBranch(true);
+  }, [createBranchOpen]);
 
   // Derived values from hooks
   const repoPath = repo?.path ?? "";
@@ -769,27 +790,39 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
         {repo && <AccountSwitcher scopeRepoId={repo.id} />}
       </div>
 
-      <ShareDialog
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        repoPath={repoPath}
-        onPushed={() => onRefresh?.()}
-      />
-      <ReleaseDialog
-        open={releaseOpen}
-        onClose={() => setReleaseOpen(false)}
-        repoPath={repoPath}
-        accountId={currentAccount?.id ?? null}
-        onReleased={() => onRefresh?.()}
-      />
-      <CreateBranchDialog
-        open={createBranchOpen}
-        onClose={() => setCreateBranchOpen(false)}
-        repoPath={repoPath}
-        currentBranch={branch.name ?? null}
-        branches={branchList}
-        onCreated={() => onRefresh?.()}
-      />
+      {hasOpenedShare && (
+        <Suspense fallback={null}>
+          <ShareDialog
+            open={shareOpen}
+            onClose={() => setShareOpen(false)}
+            repoPath={repoPath}
+            onPushed={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedRelease && (
+        <Suspense fallback={null}>
+          <ReleaseDialog
+            open={releaseOpen}
+            onClose={() => setReleaseOpen(false)}
+            repoPath={repoPath}
+            accountId={currentAccount?.id ?? null}
+            onReleased={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedCreateBranch && (
+        <Suspense fallback={null}>
+          <CreateBranchDialog
+            open={createBranchOpen}
+            onClose={() => setCreateBranchOpen(false)}
+            repoPath={repoPath}
+            currentBranch={branch.name ?? null}
+            branches={branchList}
+            onCreated={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "GitPilot",
         "width": 1280,
         "height": 800,
@@ -21,7 +22,8 @@
         "decorations": true,
         "transparent": false,
         "fullscreen": false,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "visible": false
       }
     ],
     "security": {
