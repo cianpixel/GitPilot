@@ -999,6 +999,15 @@ pub async fn stash_list(repo_path: String) -> CommandResult<Vec<gc::StashEntry>>
 pub struct StashIndexInput {
     pub repo_path: String,
     pub index: usize,
+    #[serde(default)]
+    pub reinstate_index: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StashBranchInput {
+    pub repo_path: String,
+    pub index: usize,
+    pub branch_name: String,
 }
 
 #[tauri::command]
@@ -1010,7 +1019,33 @@ pub async fn stash_drop(input: StashIndexInput) -> CommandResult<()> {
 #[tauri::command]
 pub async fn stash_pop(input: StashIndexInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
-    blocking(move || gc::ops::stash_pop(&handle, input.index)).await
+    let reinstate = input.reinstate_index.unwrap_or(false);
+    blocking(move || gc::ops::stash_pop(&handle, input.index, reinstate)).await
+}
+
+#[tauri::command]
+pub async fn stash_apply(input: StashIndexInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    let reinstate = input.reinstate_index.unwrap_or(false);
+    blocking(move || gc::ops::stash_apply(&handle, input.index, reinstate)).await
+}
+
+#[tauri::command]
+pub async fn stash_branch(input: StashBranchInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::ops::stash_branch(&handle, input.index, &input.branch_name)).await
+}
+
+#[tauri::command]
+pub async fn stash_clear(repo_path: String) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    blocking(move || gc::ops::stash_clear(&handle)).await
+}
+
+#[tauri::command]
+pub async fn stash_show(input: StashIndexInput) -> CommandResult<gc::StashDetail> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::ops::stash_show(&handle, input.index)).await
 }
 
 // ----- Branch operations -----

@@ -32,12 +32,14 @@ import {
   Eye,
   FileCode,
   AlertTriangle,
+  Archive,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useGitIdentityStore } from "@/features/identities/store";
 import { GitIdentityPicker } from "@/features/identities/GitIdentityPicker";
+import { useStashStore } from "@/features/stash/store";
 import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDialog";
 import { cn, pathsEqual, joinPath, getFileName, getFileExt, getDirName } from "@/lib/utils";
 import { notify } from "@/lib/toast";
@@ -1215,6 +1217,18 @@ export function ChangesPane({
                   count: checkedCount,
                 })}
             </button>
+            {isGitRepo && (
+              <button
+                type="button"
+                onClick={() => useStashStore.getState().setSaveDialogOpen(true, false)}
+                disabled={committing || (status?.entries.length ?? 0) === 0}
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40"
+                title={t("toolbar.stash", "Stash changes")}
+              >
+                <Archive className="size-3" />
+                <span className="hidden xl:inline">{t("toolbar.stash", "Stash")}</span>
+              </button>
+            )}
           </div>
           <button
             onClick={() => doCommit()}

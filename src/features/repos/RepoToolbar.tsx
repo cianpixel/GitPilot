@@ -7,15 +7,16 @@ import {
   Loader2,
   Plus,
   Trash2,
-  ArrowLeftToLine,
-  ArrowRightToLine,
-  GitMerge,
   Github,
   Share2,
   ArrowUp,
   ArrowDown,
   Rocket,
   X,
+  Archive,
+  Play,
+  RotateCcw,
+  Layers,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -32,6 +33,13 @@ const ReleaseDialog = lazy(() =>
 const CreateBranchDialog = lazy(() =>
   import("@/features/repos/CreateBranchDialog").then((m) => ({ default: m.CreateBranchDialog })),
 );
+const SaveStashDialog = lazy(() =>
+  import("@/features/stash/SaveStashDialog").then((m) => ({ default: m.SaveStashDialog })),
+);
+const StashManageModal = lazy(() =>
+  import("@/features/stash/StashManageModal").then((m) => ({ default: m.StashManageModal })),
+);
+import { useStashStore } from "@/features/stash/store";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { cn, formatPushProgressDetail } from "@/lib/utils";
@@ -40,6 +48,13 @@ interface Props {
   refreshKey: number;
   onRefresh?: () => void;
   isRepoReady?: boolean;
+  onInspectCommitDiff?: (context: {
+    commitId: string;
+    parentId: string | null;
+    summary: string;
+    files: ipc.FileDiff[];
+    focusFile?: string;
+  }) => void;
 }
 
 /**
@@ -68,7 +83,12 @@ export function FetchIcon({ className }: { className?: string }) {
   );
 }
 
-export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Props) {
+export function RepoToolbar({
+  refreshKey,
+  onRefresh,
+  isRepoReady = false,
+  onInspectCommitDiff,
+}: Props) {
   const { t: tr } = useTranslation();
   // Always call all hooks first (Rules of Hooks)
   const repos = useRepoStore((s) => s.repos);
@@ -85,6 +105,14 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const currentAccount = accountForRepo ?? globalAccount;
   const setSwitcherOpen = useAccountStore((s) => s.setSwitcherOpen);
 
+  const storeStashes = useStashStore((s) => s.stashes);
+  const loadStoreStashes = useStashStore((s) => s.loadStashes);
+  const storeSaveOpen = useStashStore((s) => s.saveDialogOpen);
+  const setStoreSaveOpen = useStashStore((s) => s.setSaveDialogOpen);
+  const storeManageOpen = useStashStore((s) => s.manageModalOpen);
+  const setStoreManageOpen = useStashStore((s) => s.setManageModalOpen);
+  const stagedOnlyForSave = useStashStore((s) => s.stagedOnlyForSave);
+
   const branch = useBranch(repo?.id ?? null, refreshKey);
   const [branchList, setBranchList] = useState<ipc.BranchSummary[]>([]);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -94,7 +122,6 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const isPushActive = opBusy === "push" || isPushingStore;
   const [stashMenuOpen, setStashMenuOpen] = useState(false);
   const [pushMenuOpen, setPushMenuOpen] = useState(false);
-  const [stashList, setStashList] = useState<ipc.StashEntry[]>([]);
   const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
@@ -102,6 +129,16 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   const [hasOpenedShare, setHasOpenedShare] = useState(false);
   const [hasOpenedRelease, setHasOpenedRelease] = useState(false);
   const [hasOpenedCreateBranch, setHasOpenedCreateBranch] = useState(false);
+  const [hasOpenedSaveStash, setHasOpenedSaveStash] = useState(false);
+  const [hasOpenedManageStash, setHasOpenedManageStash] = useState(false);
+
+  useEffect(() => {
+    if (storeSaveOpen) setHasOpenedSaveStash(true);
+  }, [storeSaveOpen]);
+
+  useEffect(() => {
+    if (storeManageOpen) setHasOpenedManageStash(true);
+  }, [storeManageOpen]);
 
   useEffect(() => {
     if (shareOpen) setHasOpenedShare(true);
@@ -159,12 +196,9 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
   }, [hasRepo, repoPath, refreshKey, isRepoReady]);
 
   useEffect(() => {
-    if (!hasRepo || !isRepoReady || !stashMenuOpen) return;
-    ipc.stash
-      .list(repoPath)
-      .then(setStashList)
-      .catch((e) => notify.error(e));
-  }, [hasRepo, repoPath, stashMenuOpen, refreshKey, isRepoReady]);
+    if (!hasRepo || !isRepoReady) return;
+    loadStoreStashes(repoPath);
+  }, [hasRepo, repoPath, refreshKey, isRepoReady, loadStoreStashes]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -664,16 +698,20 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
           )}
           onClick={(e) => {
             e.stopPropagation();
-            setStashMenuOpen((v) => !v);
+            if (storeStashes.length === 0) {
+              setStoreSaveOpen(true, false);
+            } else {
+              setStashMenuOpen((v) => !v);
+            }
           }}
           disabled={busy}
           title={tr("toolbar.stash", "Stash")}
         >
-          <GitMerge className="size-3.5" />
+          <Archive className="size-3.5" />
           <span className="hidden sm:inline">{tr("toolbar.stash", "Stash")}</span>
-          {stashList.length > 0 && (
+          {storeStashes.length > 0 && (
             <span className="rounded bg-muted px-1 text-[10px] font-bold">
-              {stashList.length}
+              {storeStashes.length}
             </span>
           )}
           <ChevronDown className="size-3 text-muted-foreground" />
@@ -681,104 +719,157 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
 
         {stashMenuOpen && (
           <div
-            className="absolute left-0 top-full z-50 mt-1 w-64 overflow-y-auto rounded-md border bg-popover p-1 shadow-lg"
+            className="absolute left-0 top-full z-50 mt-1 w-72 overflow-hidden rounded-lg border bg-popover p-1.5 shadow-xl text-xs select-none"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* Save Stash action */}
             <button
-              className="flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              onClick={async () => {
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-foreground font-medium transition-colors hover:bg-accent cursor-pointer"
+              onClick={() => {
                 setStashMenuOpen(false);
-                setOpBusy("stash");
-                try {
-                  await notify.promise(
-                    ipc.stash.save(repoPath, {}),
-                    {
-                      loading: tr("toolbar.stashing", "Stashing…"),
-                      success: tr("toolbar.stashed", "Stashed changes"),
-                      error: tr("toolbar.stashFailed", "Stash failed"),
-                    },
-                  );
-                  onRefresh?.();
-                } finally {
-                  setOpBusy(null);
-                }
+                setStoreSaveOpen(true, false);
               }}
             >
-              <ArrowLeftToLine className="size-3" />
-              {tr("toolbar.stashSave", "Save stash")}
+              <Plus className="size-3.5 text-primary" />
+              <span>{tr("stash.quickSave", "Save stash…")}</span>
             </button>
 
-            {stashList.length > 0 ? (
-              <div className="my-1 border-t pt-1">
-                <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {tr("toolbar.stashList", "Saved stashes")}
-                </div>
-                {stashList.map((entry) => (
-                  <div
-                    key={entry.index}
-                    className="flex items-center gap-1 rounded px-2 py-1 text-xs"
+            {storeStashes.length > 0 ? (
+              <div className="my-1 border-t border-border/50 pt-1">
+                <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span>{tr("toolbar.stashList", "Saved stashes")}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStashMenuOpen(false);
+                      setStoreManageOpen(true);
+                    }}
+                    className="text-primary hover:underline lowercase font-normal cursor-pointer"
                   >
-                    <span className="flex-1 truncate font-mono text-muted-foreground">
-                      {entry.message ??
-                        tr("toolbar.stashEntry", "Stash #{{n}}", { n: entry.index })}
-                    </span>
-                    <button
-                      className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={async () => {
+                    {tr("common.viewAll", "view all")}
+                  </button>
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-0.5 scrollbar-thin">
+                  {storeStashes.slice(0, 5).map((entry) => (
+                    <div
+                      key={entry.index}
+                      onClick={() => {
                         setStashMenuOpen(false);
-                        setOpBusy("stash");
-                        try {
-                          await notify.promise(
-                            ipc.stash.pop(repoPath, entry.index),
-                            {
-                              loading: tr("toolbar.popping", "Popping stash…"),
-                              success: tr("toolbar.popped", "Stash restored"),
-                              error: tr("toolbar.popFailed", "Restore stash failed"),
-                            },
-                          );
-                          onRefresh?.();
-                        } finally {
-                          setOpBusy(null);
-                        }
+                        setStoreManageOpen(true, entry.index);
                       }}
-                      title={tr("toolbar.stashPop", "Restore")}
+                      className="group flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-accent/60 cursor-pointer"
                     >
-                      <ArrowRightToLine className="size-3" />
-                    </button>
-                    <button
-                      className="shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive"
-                      onClick={async () => {
-                        setStashMenuOpen(false);
-                        const confirmed = await confirmAction({
-                          title: tr("toolbar.dropStashTitle", "Delete Stash"),
-                          description: tr(
-                            "toolbar.confirmDropStash",
-                            'Are you sure you want to delete stash "{{message}}"? This action cannot be undone.',
-                            { message: entry.message || `stash@{${entry.index}}` },
-                          ),
-                          confirmText: tr("actions.delete", "Delete"),
-                          cancelText: tr("actions.cancel", "Cancel"),
-                          variant: "danger",
-                        });
-                        if (!confirmed) return;
-                        ipc.stash
-                          .drop(repoPath, entry.index)
-                          .then(() => {
-                            setStashList((l) => l.filter((e) => e.index !== entry.index));
-                            notify.success(tr("toolbar.stashDropped", "Stash deleted"));
-                            onRefresh?.();
-                          })
-                          .catch((e) => notify.error(e));
-                      }}
-                      title={tr("toolbar.stashDrop", "Delete")}
-                    >
-                      <Trash2 className="size-3" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="shrink-0 rounded bg-muted px-1 py-0.2 font-mono text-[9px] font-semibold text-muted-foreground">
+                          #{entry.index}
+                        </span>
+                        <span className="truncate text-foreground font-medium text-[11px]">
+                          {entry.message || `stash@{${entry.index}}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                        {/* Quick Apply */}
+                        <button
+                          type="button"
+                          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            setStashMenuOpen(false);
+                            setOpBusy("stash");
+                            try {
+                              await notify.promise(ipc.stash.apply(repoPath, entry.index), {
+                                loading: tr("stash.applying", "Applying stash…"),
+                                success: tr("stash.applySuccess", "Stash applied"),
+                                error: (err) => `${tr("stash.actionFailed", "Failed")}: ${err instanceof Error ? err.message : String(err)}`,
+                              });
+                              onRefresh?.();
+                            } finally {
+                              setOpBusy(null);
+                            }
+                          }}
+                          title={tr("stash.apply", "Apply")}
+                        >
+                          <Play className="size-3 fill-current" />
+                        </button>
+                        {/* Quick Pop */}
+                        <button
+                          type="button"
+                          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            setStashMenuOpen(false);
+                            setOpBusy("stash");
+                            try {
+                              await notify.promise(ipc.stash.pop(repoPath, entry.index), {
+                                loading: tr("toolbar.popping", "Popping stash…"),
+                                success: tr("toolbar.popped", "Stash restored"),
+                                error: tr("toolbar.popFailed", "Restore stash failed"),
+                              });
+                              onRefresh?.();
+                            } finally {
+                              setOpBusy(null);
+                            }
+                          }}
+                          title={tr("toolbar.stashPop", "Restore & Delete (Pop)")}
+                        >
+                          <RotateCcw className="size-3" />
+                        </button>
+                        {/* Quick Drop */}
+                        <button
+                          type="button"
+                          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            setStashMenuOpen(false);
+                            const confirmed = await confirmAction({
+                              title: tr("toolbar.dropStashTitle", "Delete Stash"),
+                              description: tr(
+                                "toolbar.confirmDropStash",
+                                'Are you sure you want to delete stash "{{message}}"? This action cannot be undone.',
+                                { message: entry.message || `stash@{${entry.index}}` },
+                              ),
+                              confirmText: tr("actions.delete", "Delete"),
+                              cancelText: tr("actions.cancel", "Cancel"),
+                              variant: "danger",
+                            });
+                            if (!confirmed) return;
+                            setOpBusy("stash");
+                            try {
+                              await ipc.stash.drop(repoPath, entry.index);
+                              notify.success(tr("toolbar.stashDropped", "Stash deleted"));
+                              loadStoreStashes(repoPath);
+                              onRefresh?.();
+                            } catch (err) {
+                              notify.error(err instanceof Error ? err.message : String(err));
+                            } finally {
+                              setOpBusy(null);
+                            }
+                          }}
+                          title={tr("toolbar.stashDrop", "Delete")}
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-1 border-t border-border/50 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStashMenuOpen(false);
+                      setStoreManageOpen(true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                  >
+                    <Layers className="size-3" />
+                    <span>{tr("stash.manageStashes", "Manage stashes…")}</span>
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="mt-1 px-2 py-1 text-xs text-muted-foreground">
+              <div className="px-2 py-2 text-center text-[11px] text-muted-foreground">
                 {tr("toolbar.noStash", "No stashes")}
               </div>
             )}
@@ -820,6 +911,30 @@ export function RepoToolbar({ refreshKey, onRefresh, isRepoReady = false }: Prop
             currentBranch={branch.name ?? null}
             branches={branchList}
             onCreated={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedSaveStash && (
+        <Suspense fallback={null}>
+          <SaveStashDialog
+            open={storeSaveOpen}
+            onClose={() => setStoreSaveOpen(false)}
+            repoPath={repoPath}
+            currentBranch={branch.name ?? null}
+            stagedOnly={stagedOnlyForSave}
+            onSaved={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedManageStash && (
+        <Suspense fallback={null}>
+          <StashManageModal
+            open={storeManageOpen}
+            onClose={() => setStoreManageOpen(false)}
+            repoPath={repoPath}
+            currentBranch={branch.name ?? null}
+            onInspectInWorkspace={onInspectCommitDiff}
+            onMutated={() => onRefresh?.()}
           />
         </Suspense>
       )}

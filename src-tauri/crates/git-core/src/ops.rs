@@ -95,10 +95,14 @@ pub struct CleanOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StashSaveOptions {
     pub message: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "include_untracked")]
     pub include_tracked: bool,
     #[serde(default)]
     pub keep_index: bool,
+    #[serde(default)]
+    pub staged_only: bool,
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 // ----- Credentials -----
@@ -1423,20 +1427,60 @@ pub struct StashEntry {
     pub message: Option<String>,
     pub parent_oid: Option<String>,
     pub oid: String,
+    #[serde(default)]
+    pub timestamp: i64,
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StashDetail {
+    pub index: usize,
+    pub oid: String,
+    pub message: Option<String>,
+    pub timestamp: i64,
+    pub branch: Option<String>,
+    pub files: Vec<crate::diff::FileDiff>,
+}
+
+fn parse_branch_from_stash_message(msg: Option<&str>) -> Option<String> {
+    let msg = msg?.trim();
+    if let Some(rest) = msg.strip_prefix("WIP on ") {
+        if let Some((b, _)) = rest.split_once(':') {
+            return Some(b.trim().to_string());
+        }
+    }
+    if let Some(rest) = msg.strip_prefix("On ") {
+        if let Some((b, _)) = rest.split_once(':') {
+            return Some(b.trim().to_string());
+        }
+    }
+    None
 }
 
 pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option<StashEntry>> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         let mut cmd = crate::silent_command("git");
         cmd.args(["stash", "push"]);
-        if let Some(ref m) = opts.message {
-            cmd.args(["-m", m]);
+        if opts.staged_only {
+            cmd.arg("--staged");
         }
-        if opts.include_tracked {
+        if let Some(ref m) = opts.message {
+            if !m.trim().is_empty() {
+                cmd.args(["-m", m.trim()]);
+            }
+        }
+        if opts.include_tracked && !opts.staged_only {
             cmd.arg("-u");
         }
-        if opts.keep_index {
+        if opts.keep_index && !opts.staged_only {
             cmd.arg("--keep-index");
+        }
+        if !opts.paths.is_empty() {
+            cmd.arg("--");
+            for p in &opts.paths {
+                cmd.arg(p);
+            }
         }
         cmd.current_dir(&workdir);
 
@@ -1446,6 +1490,17 @@ pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option
                     tracing::info!("[GitPilot BE] ✅ Stash saved via Native Git CLI");
                     return Ok(stashes.into_iter().next());
                 }
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let msg = if !err.trim().is_empty() {
+                    err.trim().to_string()
+                } else if !stdout.trim().is_empty() {
+                    stdout.trim().to_string()
+                } else {
+                    "Failed to save stash".to_string()
+                };
+                return Err(GitError::Invalid(msg));
             }
         }
     }
@@ -1472,11 +1527,15 @@ pub fn stash_save(repo: &RepoHandle, opts: StashSaveOptions) -> GitResult<Option
             return Ok(None);
         }
         let commit = r.find_commit(oid)?;
+        let msg = commit.message().map(|m| m.trim().to_string());
+        let branch = parse_branch_from_stash_message(msg.as_deref());
         Ok(Some(StashEntry {
             index: 0,
-            message: commit.message().map(|m| m.to_string()),
+            message: msg,
             parent_oid: commit.parent_id(0).ok().map(|p| p.to_string()),
             oid: oid.to_string(),
+            timestamp: commit.time().seconds(),
+            branch,
         }))
     })
 }
@@ -1495,11 +1554,15 @@ pub fn stash_list(repo: &RepoHandle) -> GitResult<Vec<StashEntry>> {
         let mut entries = Vec::new();
         for (idx, oid) in oids {
             if let Ok(commit) = r.find_commit(oid) {
+                let msg = commit.message().map(|m| m.trim().to_string());
+                let branch = parse_branch_from_stash_message(msg.as_deref());
                 entries.push(StashEntry {
                     index: idx,
-                    message: commit.message().map(|m| m.trim().to_string()),
+                    message: msg,
                     parent_oid: commit.parent_id(0).ok().map(|p| p.to_string()),
                     oid: oid.to_string(),
+                    timestamp: commit.time().seconds(),
+                    branch,
                 });
             }
         }
@@ -1518,6 +1581,9 @@ pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
             if out.status.success() {
                 tracing::info!("[GitPilot BE] ✅ Stash dropped via Native Git CLI: {stash_ref}");
                 return Ok(());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(GitError::Invalid(err.trim().to_string()));
             }
         }
     }
@@ -1525,22 +1591,199 @@ pub fn stash_drop(repo: &RepoHandle, index: usize) -> GitResult<()> {
     repo.with_mut(|r| r.stash_drop(index).map_err(GitError::Git2))
 }
 
-pub fn stash_pop(repo: &RepoHandle, index: usize) -> GitResult<()> {
+pub fn stash_pop(repo: &RepoHandle, index: usize, reinstate_index: bool) -> GitResult<()> {
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
         let stash_ref = format!("stash@{{{index}}}");
-        let out = crate::silent_command("git")
-            .args(["stash", "pop", &stash_ref])
-            .current_dir(&workdir)
-            .output();
-        if let Ok(out) = out {
+        let mut cmd = crate::silent_command("git");
+        cmd.args(["stash", "pop"]);
+        if reinstate_index {
+            cmd.arg("--index");
+        }
+        cmd.arg(&stash_ref);
+        cmd.current_dir(&workdir);
+        if let Ok(out) = cmd.output() {
             if out.status.success() {
                 tracing::info!("[GitPilot BE] ✅ Stash popped via Native Git CLI: {stash_ref}");
+                return Ok(());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let msg = if !err.trim().is_empty() {
+                    err.trim().to_string()
+                } else if !stdout.trim().is_empty() {
+                    stdout.trim().to_string()
+                } else {
+                    format!("Failed to pop stash {stash_ref}")
+                };
+                return Err(GitError::Invalid(msg));
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
+        let mut opts = git2::StashApplyOptions::new();
+        if reinstate_index {
+            opts.reinstantiate_index();
+        }
+        r.stash_pop(index, Some(&mut opts)).map_err(GitError::Git2)
+    })
+}
+
+pub fn stash_apply(repo: &RepoHandle, index: usize, reinstate_index: bool) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let stash_ref = format!("stash@{{{index}}}");
+        let mut cmd = crate::silent_command("git");
+        cmd.args(["stash", "apply"]);
+        if reinstate_index {
+            cmd.arg("--index");
+        }
+        cmd.arg(&stash_ref);
+        cmd.current_dir(&workdir);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Stash applied via Native Git CLI: {stash_ref}");
+                return Ok(());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let msg = if !err.trim().is_empty() {
+                    err.trim().to_string()
+                } else if !stdout.trim().is_empty() {
+                    stdout.trim().to_string()
+                } else {
+                    format!("Failed to apply stash {stash_ref}")
+                };
+                return Err(GitError::Invalid(msg));
+            }
+        }
+    }
+
+    repo.with_mut(|r| {
+        let mut opts = git2::StashApplyOptions::new();
+        if reinstate_index {
+            opts.reinstantiate_index();
+        }
+        r.stash_apply(index, Some(&mut opts)).map_err(GitError::Git2)
+    })
+}
+
+pub fn stash_branch(repo: &RepoHandle, index: usize, branch_name: &str) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let stash_ref = format!("stash@{{{index}}}");
+        let mut cmd = crate::silent_command("git");
+        cmd.args(["stash", "branch", branch_name, &stash_ref]);
+        cmd.current_dir(&workdir);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Stash branch created: {branch_name} from {stash_ref}");
+                return Ok(());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let msg = if !err.trim().is_empty() {
+                    err.trim().to_string()
+                } else if !stdout.trim().is_empty() {
+                    stdout.trim().to_string()
+                } else {
+                    format!("Failed to create branch from stash {stash_ref}")
+                };
+                return Err(GitError::Invalid(msg));
+            }
+        }
+    }
+
+    Err(GitError::Invalid("Git CLI required to create branch from stash".into()))
+}
+
+pub fn stash_clear(repo: &RepoHandle) -> GitResult<()> {
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let mut cmd = crate::silent_command("git");
+        cmd.args(["stash", "clear"]);
+        cmd.current_dir(&workdir);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                tracing::info!("[GitPilot BE] ✅ Stashes cleared via Native Git CLI");
                 return Ok(());
             }
         }
     }
 
-    repo.with_mut(|r| r.stash_pop(index, None).map_err(GitError::Git2))
+    repo.with_mut(|r| {
+        while r.stash_drop(0).is_ok() {}
+        Ok(())
+    })
+}
+
+pub fn stash_show(repo: &RepoHandle, index: usize) -> GitResult<StashDetail> {
+    let stash_ref = format!("stash@{{{index}}}");
+    if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+        let log_cmd = crate::silent_command("git")
+            .args(["log", "-1", "--format=%H%x00%s%x00%at", &stash_ref])
+            .current_dir(&workdir)
+            .output();
+
+        let show_cmd = crate::silent_command("git")
+            .args(["stash", "show", "-p", "-u", &stash_ref])
+            .current_dir(&workdir)
+            .output();
+
+        if let (Ok(l_out), Ok(s_out)) = (log_cmd, show_cmd) {
+            if l_out.status.success() && s_out.status.success() {
+                let l_str = String::from_utf8_lossy(&l_out.stdout);
+                let parts: Vec<&str> = l_str.trim().split('\0').collect();
+                let oid = parts.get(0).unwrap_or(&"").to_string();
+                let msg = parts.get(1).map(|s| s.to_string());
+                let timestamp = parts.get(2).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                let branch = parse_branch_from_stash_message(msg.as_deref());
+
+                let diff_str = String::from_utf8_lossy(&s_out.stdout);
+                let files = crate::ai_diff::parse_unified_diff(&diff_str);
+
+                return Ok(StashDetail {
+                    index,
+                    oid,
+                    message: msg,
+                    timestamp,
+                    branch,
+                    files,
+                });
+            }
+        }
+    }
+
+    // Libgit2 fallback
+    repo.with_mut(|r| {
+        let mut target_oid = None;
+        let mut target_msg = None;
+        r.stash_foreach(|idx, msg, oid| {
+            if idx == index {
+                target_oid = Some(*oid);
+                target_msg = Some(msg.to_string());
+                false
+            } else {
+                true
+            }
+        })?;
+
+        let oid = target_oid.ok_or_else(|| GitError::Invalid(format!("Stash #{index} not found")))?;
+        let commit = r.find_commit(oid)?;
+        let stash_tree = commit.tree()?;
+        let parent = commit.parent(0).ok();
+        let parent_tree = parent.as_ref().and_then(|p| p.tree().ok());
+
+        let mut diff_opts = git2::DiffOptions::new();
+        let diff = r.diff_tree_to_tree(parent_tree.as_ref(), Some(&stash_tree), Some(&mut diff_opts))?;
+        let files = crate::diff::collect_deltas(diff, true)?;
+
+        Ok(StashDetail {
+            index,
+            oid: oid.to_string(),
+            message: commit.message().map(|m| m.trim().to_string()).or(target_msg),
+            timestamp: commit.time().seconds(),
+            branch: parse_branch_from_stash_message(commit.message()),
+            files,
+        })
+    })
 }
 
 // ----- Clone -----

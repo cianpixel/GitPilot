@@ -7,6 +7,7 @@ import { useThemeStore } from "@/app/theme";
 import { useEditorStore } from "@/features/editor/store";
 import { useSearchStore } from "@/features/search/store";
 import { useTerminalStore } from "@/features/terminal/store";
+import { useStashStore } from "@/features/stash/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -318,18 +319,18 @@ export function useCommandBridge() {
         }),
         register({
           id: "git.stash",
-          label: tr("cmd.stash", "Stash changes"),
+          label: tr("cmd.stash", "Stash changes…"),
           group: "Git",
-          perform: async () => {
-            try {
-              await notify.promise(ipc.stash.save(activeRepo.path, {}), {
-                loading: tr("cmd.stashing", "Stashing…"),
-                success: tr("cmd.stashed", "Stashed"),
-                error: tr("cmd.stashFailed", "Stash failed"),
-              });
-            } catch (_e) {
-              // already toasted
-            }
+          perform: () => {
+            useStashStore.getState().setSaveDialogOpen(true, false);
+          },
+        }),
+        register({
+          id: "git.stashManage",
+          label: tr("cmd.stashManage", "Manage stashes…"),
+          group: "Git",
+          perform: () => {
+            useStashStore.getState().setManageModalOpen(true);
           },
         }),
       );
