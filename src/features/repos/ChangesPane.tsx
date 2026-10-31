@@ -1774,6 +1774,16 @@ function FileList({
           <span className="tabular-nums font-mono text-xs">
             {checked.size} / {allPaths.length} {t("common.selected", "selected")}
           </span>
+          {checked.size > 0 && (
+            <button
+              onClick={() => useStashStore.getState().setSaveDialogOpen(true, false, Array.from(checked))}
+              className="inline-flex items-center gap-1 rounded bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary hover:text-sky-400 transition-colors"
+              title={t("stash.stashSelected", "Stash selected files")}
+            >
+              <Archive className="size-3 text-sky-400" />
+              <span>{t("stash.stashSelectedBtn", "Stash ({{count}})", { count: checked.size })}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -2175,6 +2185,7 @@ function FileList({
           onUnstagePaths={onUnstagePaths}
           onDiscardPaths={onDiscardPaths}
           onDeletePaths={onDeletePaths}
+          onStashPaths={(paths) => useStashStore.getState().setSaveDialogOpen(true, false, paths)}
           onIgnore={onIgnore}
           onReveal={onReveal}
           onOpenInEditor={onOpenInEditor}
@@ -2408,6 +2419,7 @@ function ContextMenu({
   onUnstagePaths,
   onDiscardPaths,
   onDeletePaths,
+  onStashPaths,
   onIgnore,
   onReveal,
   onOpenInEditor,
@@ -2421,6 +2433,7 @@ function ContextMenu({
   onUnstagePaths?: (paths: string[]) => void;
   onDiscardPaths?: (paths: string[], isStaged?: boolean) => void;
   onDeletePaths?: (paths: string[]) => void;
+  onStashPaths?: (paths: string[]) => void;
   onIgnore?: (pattern: string) => void;
   onReveal?: (relPath?: string) => void;
   onOpenInEditor?: (relPath: string) => void;
@@ -2533,6 +2546,23 @@ function ContextMenu({
         <Undo2 className="size-3.5 text-amber-500" />
         <span>{t("changes.rollback", "Rollback Changes...")}</span>
         <span className="ml-auto text-[10px] text-muted-foreground font-mono">⌘Z</span>
+      </button>
+
+      {/* Stash File(s) */}
+      <button
+        type="button"
+        onClick={() => {
+          onStashPaths?.(menu.paths);
+          onClose();
+        }}
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-sky-400 transition-colors"
+      >
+        <Archive className="size-3.5 text-sky-400" />
+        <span>
+          {menu.paths.length > 1
+            ? t("stash.stashSelectedCount", "Stash {{count}} files...", { count: menu.paths.length })
+            : t("stash.stashThisFile", "Stash this file...")}
+        </span>
       </button>
 
       <div className="my-1 border-t border-border/60" />

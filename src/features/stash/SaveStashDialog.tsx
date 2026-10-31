@@ -11,6 +11,7 @@ interface Props {
   repoPath: string;
   currentBranch?: string | null;
   stagedOnly?: boolean;
+  paths?: string[] | null;
   onSaved?: () => void;
 }
 
@@ -20,6 +21,7 @@ export function SaveStashDialog({
   repoPath,
   currentBranch,
   stagedOnly = false,
+  paths: propPaths,
   onSaved,
 }: Props) {
   const { t } = useTranslation();
@@ -27,8 +29,12 @@ export function SaveStashDialog({
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [keepIndex, setKeepIndex] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [showFileList, setShowFileList] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const saveStash = useStashStore((s) => s.saveStash);
+  const storePaths = useStashStore((s) => s.selectedPathsForSave);
+
+  const selectedPaths = propPaths !== undefined ? propPaths : storePaths;
 
   useEffect(() => {
     if (open) {
@@ -62,7 +68,9 @@ export function SaveStashDialog({
 
     setBusy(true);
     try {
-      const defaultMsg = currentBranch
+      const defaultMsg = selectedPaths && selectedPaths.length > 0
+        ? `WIP on ${currentBranch || "HEAD"}: ${selectedPaths.length} selected files`
+        : currentBranch
         ? `WIP on ${currentBranch}`
         : "WIP on HEAD";
       const finalMsg = message.trim() || defaultMsg;
@@ -73,6 +81,7 @@ export function SaveStashDialog({
           include_tracked: includeUntracked,
           keep_index: keepIndex,
           staged_only: stagedOnly,
+          paths: selectedPaths && selectedPaths.length > 0 ? selectedPaths : undefined,
         }),
         {
           loading: t("stash.saving", "Saving stash…"),
@@ -117,7 +126,9 @@ export function SaveStashDialog({
                 </div>
                 <div>
                   <h3 className="text-sm font-semibold text-foreground">
-                    {stagedOnly
+                    {selectedPaths && selectedPaths.length > 0
+                      ? t("stash.stashSelectedTitle", "Stash Selected Files")
+                      : stagedOnly
                       ? t("stash.stashStagedTitle", "Stash staged changes")
                       : t("stash.saveTitle", "Save to Stash")}
                   </h3>
@@ -141,6 +152,35 @@ export function SaveStashDialog({
 
             {/* Form */}
             <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              {/* Selected files indicator */}
+              {selectedPaths && selectedPaths.length > 0 && (
+                <div className="rounded-lg border border-sky-500/20 bg-sky-500/10 p-2.5 text-xs text-sky-400">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium">
+                      {t("stash.stashingSelectedCount", "Stashing {{count}} selected file(s)", {
+                        count: selectedPaths.length,
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowFileList((v) => !v)}
+                      className="text-[11px] underline hover:text-sky-300"
+                    >
+                      {showFileList ? t("common.hide", "Hide") : t("common.view", "View")}
+                    </button>
+                  </div>
+                  {showFileList && (
+                    <ul className="mt-2 max-h-28 overflow-y-auto space-y-1 font-mono text-[11px] text-muted-foreground border-t border-sky-500/20 pt-1.5">
+                      {selectedPaths.map((p) => (
+                        <li key={p} className="truncate" title={p}>
+                          • {p}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-foreground mb-1.5">
                   {t("stash.messageLabel", "Stash message (optional)")}
@@ -151,7 +191,9 @@ export function SaveStashDialog({
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder={
-                    currentBranch
+                    selectedPaths && selectedPaths.length > 0
+                      ? `WIP on ${currentBranch || "HEAD"}: ${selectedPaths.length} selected files`
+                      : currentBranch
                       ? `WIP on ${currentBranch}…`
                       : "WIP on HEAD…"
                   }

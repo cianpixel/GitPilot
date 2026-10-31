@@ -136,23 +136,36 @@ export function StashManageModal({
         ? popStash(repoPath, activeStashIndex, reinstateIndex)
         : applyStash(repoPath, activeStashIndex, reinstateIndex);
 
-      await notify.promise(action, {
-        loading: popAfter
-          ? t("stash.popping", "Popping stash…")
-          : t("stash.applying", "Applying stash…"),
-        success: popAfter
+      await action;
+
+      notify.success(
+        popAfter
           ? t("stash.popSuccess", "Stash popped and restored")
           : t("stash.applySuccess", "Stash applied to working tree"),
-        error: (err) =>
-          `${t("stash.actionFailed", "Operation failed")}: ${err instanceof Error ? err.message : String(err)}`,
-      });
+      );
 
       onMutated?.();
       if (popAfter) {
         onClose();
       }
-    } catch {
-      // error handled by notify.promise
+    } catch (err: any) {
+      const errMsg = String(err?.message || err);
+      const isConflict =
+        errMsg.toLowerCase().includes("conflict") ||
+        errMsg.toLowerCase().includes("merge conflict");
+
+      if (isConflict) {
+        notify.warning(
+          t(
+            "stash.applyConflictWarning",
+            "Stash was applied with conflicts. The stash has been preserved safely so you can resolve the merge conflicts.",
+          ),
+        );
+        onMutated?.();
+        onClose();
+      } else {
+        notify.error(`${t("stash.actionFailed", "Operation failed")}: ${errMsg}`);
+      }
     } finally {
       setBusyOp(null);
     }
