@@ -39,6 +39,9 @@ const SaveStashDialog = lazy(() =>
 const StashManageModal = lazy(() =>
   import("@/features/stash/StashManageModal").then((m) => ({ default: m.StashManageModal })),
 );
+const SmartCheckoutModal = lazy(() =>
+  import("@/features/repos/SmartCheckoutModal").then((m) => ({ default: m.SmartCheckoutModal })),
+);
 import { useStashStore } from "@/features/stash/store";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
@@ -130,6 +133,15 @@ export function RepoToolbar({
   const [hasOpenedRelease, setHasOpenedRelease] = useState(false);
   const [hasOpenedCreateBranch, setHasOpenedCreateBranch] = useState(false);
   const [hasOpenedSaveStash, setHasOpenedSaveStash] = useState(false);
+  const [smartCheckoutState, setSmartCheckoutState] = useState<{
+    open: boolean;
+    targetBranch: string;
+    conflictingFiles: string[];
+  }>({
+    open: false,
+    targetBranch: "",
+    conflictingFiles: [],
+  });
   const [hasOpenedManageStash, setHasOpenedManageStash] = useState(false);
 
   useEffect(() => {
@@ -361,17 +373,50 @@ export function RepoToolbar({
     setBranchMenuOpen(false);
     setOpBusy("switch");
     try {
-      await notify.promise(
-        ipc.branches.switch(repoPath, { target }),
-        {
-          loading: tr("toolbar.switching", "Switching…"),
-          success: tr("toolbar.switched", "Switched to {{name}}", { name: target }),
-          error: tr("toolbar.switchFailed", "Switch failed"),
-        },
-      );
+      await ipc.branches.switch(repoPath, { target });
+      notify.success(tr("toolbar.switched", "Switched to {{name}}", { name: target }));
       onRefresh?.();
-    } catch {
-      // handled
+    } catch (err: any) {
+      const errMsg = String(err?.message || err);
+      const isConflict =
+        errMsg.toLowerCase().includes("overwritten by checkout") ||
+        errMsg.toLowerCase().includes("conflict prevents checkout") ||
+        errMsg.toLowerCase().includes("stash them before you switch") ||
+        (errMsg.toLowerCase().includes("local changes") && errMsg.toLowerCase().includes("switch"));
+
+      if (isConflict) {
+        // Parse conflicting files
+        const lines = errMsg.split("\n");
+        const files: string[] = [];
+        let inFileList = false;
+        for (const line of lines) {
+          if (line.includes("overwritten by checkout:")) {
+            inFileList = true;
+            continue;
+          }
+          if (inFileList) {
+            const trimmed = line.trim();
+            if (
+              !trimmed ||
+              trimmed.startsWith("Please") ||
+              trimmed.startsWith("Aborting") ||
+              trimmed.startsWith("error:")
+            ) {
+              inFileList = false;
+              continue;
+            }
+            files.push(trimmed);
+          }
+        }
+
+        setSmartCheckoutState({
+          open: true,
+          targetBranch: target,
+          conflictingFiles: files,
+        });
+      } else {
+        notify.error(`${tr("toolbar.switchFailed", "Switch failed")}: ${errMsg}`);
+      }
     } finally {
       setOpBusy(null);
     }
@@ -777,12 +822,19 @@ export function RepoToolbar({
                             setStashMenuOpen(false);
                             setOpBusy("stash");
                             try {
-                              await notify.promise(ipc.stash.apply(repoPath, entry.index), {
-                                loading: tr("stash.applying", "Applying stash…"),
-                                success: tr("stash.applySuccess", "Stash applied"),
-                                error: (err) => `${tr("stash.actionFailed", "Failed")}: ${err instanceof Error ? err.message : String(err)}`,
-                              });
+                              await ipc.stash.apply(repoPath, entry.index);
+                              notify.success(tr("stash.applySuccess", "Stash applied"));
                               onRefresh?.();
+                            } catch (err: any) {
+                              const errMsg = String(err?.message || err);
+                              if (errMsg.toLowerCase().includes("conflict") || errMsg.toLowerCase().includes("merge conflict")) {
+                                notify.warning(
+                                  tr("stash.applyConflictWarning", "Stash applied with conflicts. Stash was preserved safely."),
+                                );
+                                onRefresh?.();
+                              } else {
+                                notify.error(`${tr("stash.actionFailed", "Failed")}: ${errMsg}`);
+                              }
                             } finally {
                               setOpBusy(null);
                             }
@@ -800,12 +852,19 @@ export function RepoToolbar({
                             setStashMenuOpen(false);
                             setOpBusy("stash");
                             try {
-                              await notify.promise(ipc.stash.pop(repoPath, entry.index), {
-                                loading: tr("toolbar.popping", "Popping stash…"),
-                                success: tr("toolbar.popped", "Stash restored"),
-                                error: tr("toolbar.popFailed", "Restore stash failed"),
-                              });
+                              await ipc.stash.pop(repoPath, entry.index);
+                              notify.success(tr("toolbar.popped", "Stash restored"));
                               onRefresh?.();
+                            } catch (err: any) {
+                              const errMsg = String(err?.message || err);
+                              if (errMsg.toLowerCase().includes("conflict") || errMsg.toLowerCase().includes("merge conflict")) {
+                                notify.warning(
+                                  tr("stash.applyConflictWarning", "Stash applied with conflicts. Stash was preserved safely."),
+                                );
+                                onRefresh?.();
+                              } else {
+                                notify.error(`${tr("toolbar.popFailed", "Restore stash failed")}: ${errMsg}`);
+                              }
                             } finally {
                               setOpBusy(null);
                             }
@@ -935,6 +994,18 @@ export function RepoToolbar({
             currentBranch={branch.name ?? null}
             onInspectInWorkspace={onInspectCommitDiff}
             onMutated={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {smartCheckoutState.open && (
+        <Suspense fallback={null}>
+          <SmartCheckoutModal
+            open={smartCheckoutState.open}
+            repoPath={repoPath}
+            targetBranch={smartCheckoutState.targetBranch}
+            conflictingFiles={smartCheckoutState.conflictingFiles}
+            onClose={() => setSmartCheckoutState((p) => ({ ...p, open: false }))}
+            onSuccess={() => onRefresh?.()}
           />
         </Suspense>
       )}

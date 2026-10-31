@@ -10,8 +10,9 @@ interface StashState {
   saveDialogOpen: boolean;
   manageModalOpen: boolean;
   stagedOnlyForSave: boolean;
+  selectedPathsForSave: string[] | null;
 
-  setSaveDialogOpen: (open: boolean, stagedOnly?: boolean) => void;
+  setSaveDialogOpen: (open: boolean, stagedOnly?: boolean, paths?: string[] | null) => void;
   setManageModalOpen: (open: boolean, initialIndex?: number) => void;
   setActiveStashIndex: (index: number | null) => void;
 
@@ -34,9 +35,10 @@ export const useStashStore = create<StashState>((set, get) => ({
   saveDialogOpen: false,
   manageModalOpen: false,
   stagedOnlyForSave: false,
+  selectedPathsForSave: null,
 
-  setSaveDialogOpen: (open, stagedOnly = false) => {
-    set({ saveDialogOpen: open, stagedOnlyForSave: stagedOnly });
+  setSaveDialogOpen: (open, stagedOnly = false, paths = null) => {
+    set({ saveDialogOpen: open, stagedOnlyForSave: stagedOnly, selectedPathsForSave: paths });
   },
 
   setManageModalOpen: (open, initialIndex) => {

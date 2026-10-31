@@ -386,6 +386,12 @@ pub fn switch_branch(repo: &RepoHandle, input: SwitchBranchInput) -> GitResult<(
             if out.status.success() {
                 tracing::info!("[GitPilot BE] ✅ Branch switched via Native Git CLI: {target}");
                 return Ok(());
+            } else {
+                let err_msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !err_msg.is_empty() {
+                    tracing::warn!("[GitPilot BE] ⚠️ Git checkout failed: {err_msg}");
+                    return Err(GitError::Invalid(err_msg));
+                }
             }
         }
     }
