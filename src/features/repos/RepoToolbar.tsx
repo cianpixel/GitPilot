@@ -17,6 +17,7 @@ import {
   Play,
   RotateCcw,
   Layers,
+  GitFork,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -42,10 +43,17 @@ const StashManageModal = lazy(() =>
 const SmartCheckoutModal = lazy(() =>
   import("@/features/repos/SmartCheckoutModal").then((m) => ({ default: m.SmartCheckoutModal })),
 );
+const WorktreeManageModal = lazy(() =>
+  import("@/features/worktrees/WorktreeManageModal").then((m) => ({ default: m.WorktreeManageModal })),
+);
+const AddWorktreeDialog = lazy(() =>
+  import("@/features/worktrees/AddWorktreeDialog").then((m) => ({ default: m.AddWorktreeDialog })),
+);
 import { useStashStore } from "@/features/stash/store";
+import { useWorktreeStore } from "@/features/worktrees/store";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
-import { cn, formatPushProgressDetail } from "@/lib/utils";
+import { cn, formatPushProgressDetail, pathsEqual } from "@/lib/utils";
 
 interface Props {
   refreshKey: number;
@@ -143,6 +151,25 @@ export function RepoToolbar({
     conflictingFiles: [],
   });
   const [hasOpenedManageStash, setHasOpenedManageStash] = useState(false);
+  const [worktreeMenuOpen, setWorktreeMenuOpen] = useState(false);
+  const [hasOpenedWorktreeManage, setHasOpenedWorktreeManage] = useState(false);
+  const [hasOpenedAddWorktree, setHasOpenedAddWorktree] = useState(false);
+
+  const storeWorktrees = useWorktreeStore((s) => s.worktrees);
+  const storeWorktreeManageOpen = useWorktreeStore((s) => s.manageModalOpen);
+  const setStoreWorktreeManageOpen = useWorktreeStore((s) => s.setManageModalOpen);
+  const storeWorktreeAddOpen = useWorktreeStore((s) => s.addDialogOpen);
+  const setStoreWorktreeAddOpen = useWorktreeStore((s) => s.setAddDialogOpen);
+  const loadWorktrees = useWorktreeStore((s) => s.loadWorktrees);
+  const openWorktreeInGitPilot = useWorktreeStore((s) => s.openWorktreeInGitPilot);
+
+  useEffect(() => {
+    if (storeWorktreeManageOpen) setHasOpenedWorktreeManage(true);
+  }, [storeWorktreeManageOpen]);
+
+  useEffect(() => {
+    if (storeWorktreeAddOpen) setHasOpenedAddWorktree(true);
+  }, [storeWorktreeAddOpen]);
 
   useEffect(() => {
     if (storeSaveOpen) setHasOpenedSaveStash(true);
@@ -167,6 +194,12 @@ export function RepoToolbar({
   // Derived values from hooks
   const repoPath = repo?.path ?? "";
   const hasRepo = repo !== null;
+
+  useEffect(() => {
+    if (repoPath) {
+      loadWorktrees(repoPath);
+    }
+  }, [repoPath, refreshKey, loadWorktrees]);
 
   /**
    * Verify the user has linked an account before any remote operation.
@@ -214,15 +247,16 @@ export function RepoToolbar({
 
   // Close menus on outside click
   useEffect(() => {
-    if (!branchMenuOpen && !stashMenuOpen && !pushMenuOpen) return;
+    if (!branchMenuOpen && !stashMenuOpen && !pushMenuOpen && !worktreeMenuOpen) return;
     const close = () => {
       setBranchMenuOpen(false);
       setStashMenuOpen(false);
       setPushMenuOpen(false);
+      setWorktreeMenuOpen(false);
     };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
-  }, [branchMenuOpen, stashMenuOpen, pushMenuOpen]);
+  }, [branchMenuOpen, stashMenuOpen, pushMenuOpen, worktreeMenuOpen]);
 
   const getDefaultRemote = useCallback(() => remotes[0]?.name ?? "origin", [remotes]);
 
@@ -480,23 +514,46 @@ export function RepoToolbar({
             </div>
             {branchList
               .filter((b) => b.is_local)
-              .map((b) => (
-                <button
-                  key={b.name}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors",
-                    "hover:bg-accent",
-                    b.is_current && "bg-accent font-medium text-accent-foreground",
-                  )}
-                  onClick={() => doSwitchBranch(b.name)}
-                >
-                  <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate font-mono">{b.name}</span>
-                  {b.is_current && (
-                    <span className="text-[10px] text-muted-foreground">✓</span>
-                  )}
-                </button>
-              ))}
+              .map((b) => {
+                const worktreeForBranch = storeWorktrees.find(
+                  (w) => w.branch === b.name && !pathsEqual(w.path, repoPath),
+                );
+                return (
+                  <button
+                    key={b.name}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors",
+                      "hover:bg-accent",
+                      b.is_current && "bg-accent font-medium text-accent-foreground",
+                    )}
+                    onClick={() => {
+                      if (worktreeForBranch) {
+                        setBranchMenuOpen(false);
+                        openWorktreeInGitPilot(worktreeForBranch.path);
+                      } else {
+                        doSwitchBranch(b.name);
+                      }
+                    }}
+                    title={
+                      worktreeForBranch
+                        ? tr("worktree.switchWorktreeTooltip", "Checked out in worktree at {{path}}. Click to switch to it.", { path: worktreeForBranch.path })
+                        : undefined
+                    }
+                  >
+                    <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="flex-1 truncate font-mono">{b.name}</span>
+                    {worktreeForBranch && (
+                      <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1 py-0.2 text-[9px] font-sans font-medium text-amber-500 shrink-0">
+                        <GitFork className="size-2.5" />
+                        <span>worktree</span>
+                      </span>
+                    )}
+                    {b.is_current && (
+                      <span className="text-[10px] text-muted-foreground">✓</span>
+                    )}
+                  </button>
+                );
+              })}
             <div className="my-1 border-t" />
             <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
               {tr("toolbar.remote", "Remote")}
@@ -940,6 +997,135 @@ export function RepoToolbar({
         {repo && <AccountSwitcher scopeRepoId={repo.id} />}
       </div>
 
+      {/* Worktrees */}
+      <div className="relative">
+        <button
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
+            "hover:bg-muted",
+            (busy || worktreeMenuOpen) && "opacity-50",
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (storeWorktrees.length <= 1) {
+              setHasOpenedAddWorktree(true);
+              setStoreWorktreeAddOpen(true);
+            } else {
+              setWorktreeMenuOpen((v) => !v);
+            }
+          }}
+          disabled={busy}
+          title={tr("worktree.title", "Worktree")}
+        >
+          <GitFork className="size-3.5" />
+          <span className="hidden sm:inline">{tr("worktree.title", "Worktree")}</span>
+          {storeWorktrees.length > 1 && (
+            <span className="rounded bg-muted px-1 text-[10px] font-bold">
+              {storeWorktrees.length}
+            </span>
+          )}
+          <ChevronDown className="size-3 text-muted-foreground" />
+        </button>
+
+        {worktreeMenuOpen && (
+          <div
+            className="absolute left-0 top-full z-50 mt-1 w-72 overflow-hidden rounded-lg border bg-popover p-1.5 shadow-xl text-xs select-none"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* New Worktree action */}
+            <button
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs text-foreground font-medium transition-colors hover:bg-accent cursor-pointer"
+              onClick={() => {
+                setWorktreeMenuOpen(false);
+                setHasOpenedAddWorktree(true);
+                setStoreWorktreeAddOpen(true);
+              }}
+            >
+              <Plus className="size-3.5 text-primary" />
+              <span>{tr("worktree.quickAdd", "New worktree…")}</span>
+            </button>
+
+            {storeWorktrees.length > 0 && (
+              <div className="my-1 border-t border-border/50 pt-1">
+                <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span>{tr("worktree.listTitle", "Linked Worktrees")}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorktreeMenuOpen(false);
+                      setHasOpenedWorktreeManage(true);
+                      setStoreWorktreeManageOpen(true);
+                    }}
+                    className="text-primary hover:underline lowercase font-normal cursor-pointer"
+                  >
+                    {tr("common.manage", "manage")}
+                  </button>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto space-y-0.5 scrollbar-thin">
+                  {storeWorktrees.map((w) => {
+                    const isActive = pathsEqual(w.path, repoPath);
+                    return (
+                      <div
+                        key={w.path}
+                        onClick={() => {
+                          if (!isActive) {
+                            setWorktreeMenuOpen(false);
+                            openWorktreeInGitPilot(w.path);
+                          }
+                        }}
+                        className={cn(
+                          "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                          isActive
+                            ? "bg-primary/10 text-primary font-medium"
+                            : "hover:bg-accent/60 text-foreground",
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <GitBranch className="size-3 text-muted-foreground shrink-0" />
+                          <span className="truncate text-[11px] font-mono">
+                            {w.branch || (w.is_detached ? "detached" : "HEAD")}
+                          </span>
+                          {w.is_main && (
+                            <span className="rounded bg-sky-500/10 px-1 py-0.2 font-sans text-[9px] text-sky-400">
+                              main
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className="size-1.5 rounded-full bg-emerald-400 shrink-0" />
+                          )}
+                        </div>
+
+                        {!isActive && (
+                          <span className="text-[10px] text-muted-foreground group-hover:text-primary transition-colors shrink-0">
+                            {tr("worktree.switch", "Switch")}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-1 border-t border-border/50 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorktreeMenuOpen(false);
+                      setHasOpenedWorktreeManage(true);
+                      setStoreWorktreeManageOpen(true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                  >
+                    <Layers className="size-3" />
+                    <span>{tr("worktree.manageAll", "Manage worktrees…")}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {hasOpenedShare && (
         <Suspense fallback={null}>
           <ShareDialog
@@ -1006,6 +1192,32 @@ export function RepoToolbar({
             conflictingFiles={smartCheckoutState.conflictingFiles}
             onClose={() => setSmartCheckoutState((p) => ({ ...p, open: false }))}
             onSuccess={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedWorktreeManage && (
+        <Suspense fallback={null}>
+          <WorktreeManageModal
+            open={storeWorktreeManageOpen}
+            onClose={() => setStoreWorktreeManageOpen(false)}
+            repoPath={repoPath}
+            onOpenAdd={() => {
+              setHasOpenedAddWorktree(true);
+              setStoreWorktreeAddOpen(true);
+            }}
+            onMutated={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedAddWorktree && (
+        <Suspense fallback={null}>
+          <AddWorktreeDialog
+            open={storeWorktreeAddOpen}
+            onClose={() => setStoreWorktreeAddOpen(false)}
+            repoPath={repoPath}
+            currentBranch={branch.name ?? null}
+            branches={branchList}
+            onCreated={() => onRefresh?.()}
           />
         </Suspense>
       )}

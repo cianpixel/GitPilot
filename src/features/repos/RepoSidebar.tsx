@@ -12,10 +12,12 @@ import {
   GripVertical,
   Search,
   X,
+  GitFork,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
+import { useWorktreeStore } from "@/features/worktrees/store";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { AddRepoDialog } from "@/features/repos/AddRepoDialog";
 import { RepoManageDialog } from "@/features/repos/RepoManageDialog";
@@ -423,6 +425,17 @@ export function RepoSidebar({ onAddRepo, onRepoMutated }: Props) {
                         >
                           <FolderCog className="size-3.5" />
                           {t("actions.manage", "Manage")}
+                        </button>
+                        <button
+                          onClick={() => {
+                            setMenuFor(null);
+                            selectRepo(r.id);
+                            useWorktreeStore.getState().setManageModalOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent cursor-pointer"
+                        >
+                          <GitFork className="size-3.5 text-primary" />
+                          {t("worktree.manageTitle", "Worktrees…")}
                         </button>
                         <button
                           onClick={() => {

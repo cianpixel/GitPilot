@@ -8,6 +8,7 @@ import { useEditorStore } from "@/features/editor/store";
 import { useSearchStore } from "@/features/search/store";
 import { useTerminalStore } from "@/features/terminal/store";
 import { useStashStore } from "@/features/stash/store";
+import { useWorktreeStore } from "@/features/worktrees/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
@@ -331,6 +332,22 @@ export function useCommandBridge() {
           group: "Git",
           perform: () => {
             useStashStore.getState().setManageModalOpen(true);
+          },
+        }),
+        register({
+          id: "git.worktreeAdd",
+          label: tr("cmd.worktreeAdd", "Worktree: Add new worktree…"),
+          group: "Git",
+          perform: () => {
+            useWorktreeStore.getState().setAddDialogOpen(true);
+          },
+        }),
+        register({
+          id: "git.worktreeManage",
+          label: tr("cmd.worktreeManage", "Worktree: Manage worktrees…"),
+          group: "Git",
+          perform: () => {
+            useWorktreeStore.getState().setManageModalOpen(true);
           },
         }),
       );
