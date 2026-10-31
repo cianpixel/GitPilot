@@ -1048,6 +1048,44 @@ pub async fn stash_show(input: StashIndexInput) -> CommandResult<gc::StashDetail
     blocking(move || gc::ops::stash_show(&handle, input.index)).await
 }
 
+// ----- Worktree operations -----
+
+#[tauri::command]
+pub async fn worktree_list(repo_path: String) -> CommandResult<Vec<gc::WorktreeInfo>> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    blocking(move || gc::worktree_list(&handle)).await
+}
+
+#[tauri::command]
+pub async fn worktree_add(input: gc::AddWorktreeInput) -> CommandResult<gc::WorktreeInfo> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::worktree_add(&handle, input)).await
+}
+
+#[tauri::command]
+pub async fn worktree_remove(input: gc::RemoveWorktreeInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::worktree_remove(&handle, input)).await
+}
+
+#[tauri::command]
+pub async fn worktree_lock(input: gc::LockWorktreeInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::worktree_lock(&handle, input)).await
+}
+
+#[tauri::command]
+pub async fn worktree_unlock(input: gc::UnlockWorktreeInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::worktree_unlock(&handle, input)).await
+}
+
+#[tauri::command]
+pub async fn worktree_prune(input: gc::PruneWorktreeInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::worktree_prune(&handle)).await
+}
+
 // ----- Branch operations -----
 
 #[tauri::command]

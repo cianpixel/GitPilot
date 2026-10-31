@@ -14,6 +14,7 @@ pub mod ops;
 pub mod search;
 pub mod show;
 pub mod status;
+pub mod worktree;
 
 pub use ai_diff::{build_ai_diff, build_ai_diff_with_options, AiDiffPayload};
 pub use branch::{
@@ -49,6 +50,11 @@ pub use show::{show as show_commit, CommitDetail};
 pub use status::{
     read_project_directory, scan_project_tree, scan_uninitialized_directory, FileStatus,
     ProjectFileEntry, StatusEntry, WorkingTreeStatus,
+};
+pub use worktree::{
+    worktree_add, worktree_list, worktree_lock, worktree_prune, worktree_remove, worktree_unlock,
+    AddWorktreeInput, LockWorktreeInput, PruneWorktreeInput, RemoveWorktreeInput,
+    UnlockWorktreeInput, WorktreeInfo,
 };
 
 /// Create a std::process::Command with CREATE_NO_WINDOW on Windows OS so background operations never pop up console windows.

@@ -559,6 +559,66 @@ export const stash = {
     tauriInvoke<void>("stash_clear", { repoPath }),
 };
 
+// ----- Worktree -----
+
+export interface WorktreeInfo {
+  path: string;
+  head_oid: string;
+  branch: string | null;
+  is_detached: boolean;
+  is_locked: boolean;
+  lock_reason: string | null;
+  is_prunable: boolean;
+  prune_reason: string | null;
+  is_main: boolean;
+}
+
+export interface AddWorktreeInput {
+  repo_path: string;
+  path: string;
+  branch?: string | null;
+  new_branch?: string | null;
+  detach?: boolean;
+  lock?: boolean;
+  lock_reason?: string | null;
+}
+
+export interface RemoveWorktreeInput {
+  repo_path: string;
+  worktree_path: string;
+  force?: boolean;
+}
+
+export interface LockWorktreeInput {
+  repo_path: string;
+  worktree_path: string;
+  reason?: string | null;
+}
+
+export interface UnlockWorktreeInput {
+  repo_path: string;
+  worktree_path: string;
+}
+
+export interface PruneWorktreeInput {
+  repo_path: string;
+}
+
+export const worktree = {
+  list: (repoPath: string) =>
+    tauriInvoke<WorktreeInfo[]>("worktree_list", { repoPath }),
+  add: (input: AddWorktreeInput) =>
+    tauriInvoke<WorktreeInfo>("worktree_add", { input }),
+  remove: (input: RemoveWorktreeInput) =>
+    tauriInvoke<void>("worktree_remove", { input }),
+  lock: (input: LockWorktreeInput) =>
+    tauriInvoke<void>("worktree_lock", { input }),
+  unlock: (input: UnlockWorktreeInput) =>
+    tauriInvoke<void>("worktree_unlock", { input }),
+  prune: (repoPath: string) =>
+    tauriInvoke<void>("worktree_prune", { input: { repo_path: repoPath } }),
+};
+
 // ----- History: show + per-commit ops -----
 
 export interface CherryPickResult {
