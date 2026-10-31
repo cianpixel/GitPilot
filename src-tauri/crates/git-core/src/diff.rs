@@ -335,7 +335,7 @@ pub fn diff_commit_with_hunks<'a>(
     collect_deltas(diff, include_hunks)
 }
 
-fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDiff>> {
+pub(crate) fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult<Vec<FileDiff>> {
     use std::cell::RefCell;
     let out: RefCell<Vec<FileDiff>> = RefCell::new(Vec::new());
 

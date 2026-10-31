@@ -295,7 +295,7 @@ fn collect_untracked(repo: &RepoHandle) -> Vec<(String, DiffStatus)> {
 /// This is a focused parser: it understands `diff --git`, `--- / +++`,
 /// `@@` hunk headers and the `+ / - / space` line prefixes. It deliberately
 /// ignores mode-change-only headers and "\ No newline at end of file".
-fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
+pub(crate) fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut current: Option<FileDiff> = None;
     let mut current_hunk: Option<Hunk> = None;

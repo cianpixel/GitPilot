@@ -1071,6 +1071,17 @@ export default function App() {
                 refreshKey={refreshKey}
                 onRefresh={triggerRefresh}
                 isRepoReady={isRepoReady}
+                onInspectCommitDiff={(context) => {
+                  setCommitDiffContext({
+                    commitId: context.commitId,
+                    parentId: context.parentId,
+                    summary: context.summary,
+                    files: context.files,
+                    focusFile: context.focusFile ?? "",
+                  });
+                  if (context.focusFile) setFocusFile(context.focusFile);
+                  setViewMode("changes");
+                }}
               />
             </div>
 

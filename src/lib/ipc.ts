@@ -496,12 +496,26 @@ export interface StashEntry {
   message: string | null;
   parent_oid: string | null;
   oid: string;
+  timestamp?: number;
+  branch?: string | null;
 }
 
 export interface StashSaveOptions {
   message?: string | null;
   include_tracked?: boolean;
+  include_untracked?: boolean;
   keep_index?: boolean;
+  staged_only?: boolean;
+  paths?: string[];
+}
+
+export interface StashDetail {
+  index: number;
+  oid: string;
+  message: string | null;
+  timestamp: number;
+  branch: string | null;
+  files: FileDiff[];
 }
 
 export const stash = {
@@ -509,14 +523,40 @@ export const stash = {
     tauriInvoke<StashEntry | null>("stash_save", { repoPath, input }),
   list: (repoPath: string) =>
     tauriInvoke<StashEntry[]>("stash_list", { repoPath }),
+  show: (repoPath: string, index: number) =>
+    tauriInvoke<StashDetail>("stash_show", {
+      input: { repo_path: repoPath, index },
+    }),
+  apply: (repoPath: string, index: number, reinstateIndex?: boolean) =>
+    tauriInvoke<void>("stash_apply", {
+      input: {
+        repo_path: repoPath,
+        index,
+        reinstate_index: reinstateIndex ?? false,
+      },
+    }),
+  pop: (repoPath: string, index: number, reinstateIndex?: boolean) =>
+    tauriInvoke<void>("stash_pop", {
+      input: {
+        repo_path: repoPath,
+        index,
+        reinstate_index: reinstateIndex ?? false,
+      },
+    }),
+  branch: (repoPath: string, index: number, branchName: string) =>
+    tauriInvoke<void>("stash_branch", {
+      input: {
+        repo_path: repoPath,
+        index,
+        branch_name: branchName,
+      },
+    }),
   drop: (repoPath: string, index: number) =>
     tauriInvoke<void>("stash_drop", {
       input: { repo_path: repoPath, index },
     }),
-  pop: (repoPath: string, index: number) =>
-    tauriInvoke<void>("stash_pop", {
-      input: { repo_path: repoPath, index },
-    }),
+  clear: (repoPath: string) =>
+    tauriInvoke<void>("stash_clear", { repoPath }),
 };
 
 // ----- History: show + per-commit ops -----
