@@ -49,9 +49,9 @@ export function DeleteBranchDialog({
       );
       onDeleted?.();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("branch.deleteFailed", "Xóa branch thất bại")}: ${err?.message || String(err)}`,
+        `${t("branch.deleteFailed", "Xóa branch thất bại")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);

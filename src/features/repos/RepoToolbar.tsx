@@ -434,8 +434,8 @@ export function RepoToolbar({
       await ipc.branches.switch(repoPath, { target });
       notify.success(tr("toolbar.switched", "Switched to {{name}}", { name: target }));
       onRefresh?.();
-    } catch (err: any) {
-      const errMsg = String(err?.message || err);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       const isConflict =
         errMsg.toLowerCase().includes("overwritten by checkout") ||
         errMsg.toLowerCase().includes("conflict prevents checkout") ||
@@ -507,8 +507,8 @@ export function RepoToolbar({
       }
       refreshBranches();
       onRefresh?.();
-    } catch (err: any) {
-      notify.error(`${tr("toolbar.switchFailed", "Switch failed")}: ${err?.message || String(err)}`);
+    } catch (err: unknown) {
+      notify.error(`${tr("toolbar.switchFailed", "Switch failed")}: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setOpBusy(null);
     }
@@ -1040,8 +1040,8 @@ export function RepoToolbar({
                               await ipc.stash.apply(repoPath, entry.index);
                               notify.success(tr("stash.applySuccess", "Stash applied"));
                               onRefresh?.();
-                            } catch (err: any) {
-                              const errMsg = String(err?.message || err);
+                            } catch (err: unknown) {
+                              const errMsg = err instanceof Error ? err.message : String(err);
                               if (errMsg.toLowerCase().includes("conflict") || errMsg.toLowerCase().includes("merge conflict")) {
                                 notify.warning(
                                   tr("stash.applyConflictWarning", "Stash applied with conflicts. Stash was preserved safely."),
@@ -1070,8 +1070,8 @@ export function RepoToolbar({
                               await ipc.stash.pop(repoPath, entry.index);
                               notify.success(tr("toolbar.popped", "Stash restored"));
                               onRefresh?.();
-                            } catch (err: any) {
-                              const errMsg = String(err?.message || err);
+                            } catch (err: unknown) {
+                              const errMsg = err instanceof Error ? err.message : String(err);
                               if (errMsg.toLowerCase().includes("conflict") || errMsg.toLowerCase().includes("merge conflict")) {
                                 notify.warning(
                                   tr("stash.applyConflictWarning", "Stash applied with conflicts. Stash was preserved safely."),

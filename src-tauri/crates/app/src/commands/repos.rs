@@ -1385,7 +1385,11 @@ fn update_cargo_lock_version(
     }
 
     if modified {
-        let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+        let eol = if content.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let mut res = lines.join(eol);
         if content.ends_with('\n') {
             res.push_str(eol);
@@ -1499,7 +1503,9 @@ pub async fn bump_project_version(
 
                 // First apply direct in-memory patch for local workspace packages
                 if let Ok(c) = std::fs::read_to_string(&cl) {
-                    if let Some(new_c) = update_cargo_lock_version(&c, &local_packages, &new_version) {
+                    if let Some(new_c) =
+                        update_cargo_lock_version(&c, &local_packages, &new_version)
+                    {
                         if std::fs::write(&cl, new_c).is_ok() {
                             updated = true;
                         }

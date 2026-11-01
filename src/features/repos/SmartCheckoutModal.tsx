@@ -90,9 +90,9 @@ export function SmartCheckoutModal({
 
       onSuccess();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("stash.smartCheckoutFailed", "Smart Checkout failed")}: ${err?.message || String(err)}`,
+        `${t("stash.smartCheckoutFailed", "Smart Checkout failed")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusyAction(null);
@@ -121,9 +121,9 @@ export function SmartCheckoutModal({
 
       onSuccess();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("toolbar.switchFailed", "Switch failed")}: ${err?.message || String(err)}`,
+        `${t("toolbar.switchFailed", "Switch failed")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusyAction(null);
@@ -141,9 +141,9 @@ export function SmartCheckoutModal({
       );
       onSuccess();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("toolbar.switchFailed", "Switch failed")}: ${err?.message || String(err)}`,
+        `${t("toolbar.switchFailed", "Switch failed")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusyAction(null);

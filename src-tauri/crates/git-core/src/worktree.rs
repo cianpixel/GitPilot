@@ -1,6 +1,6 @@
+use crate::{GitError, GitResult, RepoHandle};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use crate::{GitError, GitResult, RepoHandle};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorktreeInfo {
@@ -265,9 +265,7 @@ pub fn worktree_add(repo: &RepoHandle, input: AddWorktreeInput) -> GitResult<Wor
     let list = worktree_list(repo)?;
     let normalized_target = resolved_path.to_string_lossy().replace('\\', "/");
     list.into_iter()
-        .find(|w| {
-            paths_match(&w.path, &normalized_target)
-        })
+        .find(|w| paths_match(&w.path, &normalized_target))
         .ok_or_else(|| {
             GitError::Invalid(format!(
                 "Worktree added but not found at path: {normalized_target}"
@@ -275,6 +273,7 @@ pub fn worktree_add(repo: &RepoHandle, input: AddWorktreeInput) -> GitResult<Wor
         })
 }
 
+#[allow(clippy::permissions_set_readonly_false)]
 fn remove_readonly_attributes_recursive(path: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(path) {
         for entry in entries.flatten() {
@@ -329,12 +328,18 @@ pub fn worktree_remove(repo: &RepoHandle, input: RemoveWorktreeInput) -> GitResu
         let mut unlinked = false;
         if is_dir_deletion_issue {
             let list = worktree_list(repo).unwrap_or_default();
-            if !list.iter().any(|w| paths_match(&w.path, &input.worktree_path)) {
+            if !list
+                .iter()
+                .any(|w| paths_match(&w.path, &input.worktree_path))
+            {
                 unlinked = true;
             } else {
                 let _ = worktree_prune(repo);
                 let check_again = worktree_list(repo).unwrap_or_default();
-                if !check_again.iter().any(|w| paths_match(&w.path, &input.worktree_path)) {
+                if !check_again
+                    .iter()
+                    .any(|w| paths_match(&w.path, &input.worktree_path))
+                {
                     unlinked = true;
                 }
             }

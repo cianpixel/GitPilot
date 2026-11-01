@@ -195,9 +195,9 @@ export function AddWorktreeDialog({
 
       onCreated?.();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("worktree.createFailed", "Failed to create worktree")}: ${err?.message || String(err)}`,
+        `${t("worktree.createFailed", "Failed to create worktree")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);

@@ -37,8 +37,8 @@ pub use log::{CommitInfo, CommitLog};
 pub use ops::{
     create_tag, delete_files, discard_changes, ignore_path, list_tags, CleanOptions, CommitOptions,
     Credentials, FetchOpts, FetchProgress, FetchResult, PullOptions, PullResult, PushOpts,
-    PushResult, RefUpdate, ResetKind, ResetOptions, StashDetail, StashEntry, StashSaveOptions, TagInfo,
-    UpdatedRef,
+    PushResult, RefUpdate, ResetKind, ResetOptions, StashDetail, StashEntry, StashSaveOptions,
+    TagInfo, UpdatedRef,
 };
 pub use search::{
     preview_replace_file, replace_in_project, replace_single_match, search_in_project,
