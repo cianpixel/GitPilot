@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/toast";
-import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
 import { useWorktreeStore } from "./store";
 import { pathsEqual } from "@/lib/utils";
@@ -52,6 +51,11 @@ export function WorktreeManageModal({
   } = useWorktreeStore();
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<ipc.WorktreeInfo | null>(null);
+  const [deleteDirectory, setDeleteDirectory] = useState(true);
+  const [deleteBranch, setDeleteBranch] = useState(false);
+  const [forceRemove, setForceRemove] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   useEffect(() => {
     if (open && repoPath) {
@@ -108,62 +112,45 @@ export function WorktreeManageModal({
     }
   };
 
-  const handleRemove = async (w: ipc.WorktreeInfo) => {
-    if (!repoPath || busyAction || w.is_main) return;
+  const handleOpenRemoveModal = (w: ipc.WorktreeInfo) => {
+    if (w.is_main) return;
+    setRemoveTarget(w);
+    setDeleteDirectory(true);
+    setDeleteBranch(false);
+    setForceRemove(false);
+  };
 
-    const confirmed = await confirmAction({
-      title: t("worktree.confirmRemoveTitle", "Remove Worktree"),
-      description: t(
-        "worktree.confirmRemoveDesc",
-        'Are you sure you want to remove worktree at "{{path}}"? The directory and its linked git state will be removed.',
-        { path: w.path },
-      ),
-      confirmText: t("common.delete", "Delete"),
-      variant: "danger",
-    });
-
-    if (!confirmed) return;
-
-    setBusyAction(`remove-${w.path}`);
+  const confirmAndRemove = async () => {
+    if (!removeTarget || !repoPath || isRemoving) return;
+    setIsRemoving(true);
     try {
-      await removeWorktree(repoPath, w.path, false);
+      await removeWorktree(repoPath, removeTarget.path, {
+        force: forceRemove,
+        deleteDirectory,
+        deleteBranch: deleteBranch ? removeTarget.branch : null,
+      });
       notify.success(t("worktree.removedSuccess", "Worktree removed successfully"));
       onMutated?.();
+      setRemoveTarget(null);
     } catch (err: any) {
       const errMsg = String(err?.message || err);
-      // If worktree contains modified or untracked files, Git refuses removal without --force
       if (
         errMsg.toLowerCase().includes("modified or untracked files") ||
         errMsg.toLowerCase().includes("use --force") ||
         errMsg.toLowerCase().includes("force")
       ) {
-        const forceConfirmed = await confirmAction({
-          title: t("worktree.forceRemoveTitle", "Force Remove Worktree"),
-          description: t(
-            "worktree.forceRemoveDesc",
-            'This worktree contains modified or untracked changes. Force removing will permanently discard all changes at "{{path}}". Proceed?',
-            { path: w.path },
+        setForceRemove(true);
+        notify.warning(
+          t(
+            "worktree.needsForceWarning",
+            "This worktree has modified or untracked files. Please check 'Force remove' to confirm deleting.",
           ),
-          confirmText: t("worktree.forceRemoveBtn", "Force Remove"),
-          variant: "danger",
-        });
-
-        if (forceConfirmed) {
-          try {
-            await removeWorktree(repoPath, w.path, true);
-            notify.success(t("worktree.removedSuccess", "Worktree force removed successfully"));
-            onMutated?.();
-          } catch (forceErr: any) {
-            notify.error(
-              `${t("worktree.removeFailed", "Failed to remove worktree")}: ${forceErr?.message || String(forceErr)}`,
-            );
-          }
-        }
+        );
       } else {
         notify.error(`${t("worktree.removeFailed", "Failed to remove worktree")}: ${errMsg}`);
       }
     } finally {
-      setBusyAction(null);
+      setIsRemoving(false);
     }
   };
 
@@ -451,7 +438,7 @@ export function WorktreeManageModal({
                             {/* Remove Worktree */}
                             <button
                               type="button"
-                              onClick={() => handleRemove(w)}
+                              onClick={() => handleOpenRemoveModal(w)}
                               disabled={isBusy}
                               className="inline-flex items-center gap-1 rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50 transition-colors"
                               title={t("worktree.removeTooltip", "Remove worktree")}
@@ -485,6 +472,144 @@ export function WorktreeManageModal({
             </button>
           </div>
         </motion.div>
+
+        {/* Dedicated Interactive Remove Worktree Dialog */}
+        {removeTarget && (
+          <div
+            className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+            onClick={() => !isRemoving && setRemoveTarget(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="w-full max-w-md rounded-xl border border-border bg-card shadow-2xl p-5 text-xs space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+                  <Trash2 className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-semibold text-foreground">
+                    {t("worktree.confirmRemoveTitle", "Remove Worktree")}
+                  </h4>
+                  <p className="text-[11px] font-mono text-muted-foreground truncate" title={removeTarget.path}>
+                    {removeTarget.path}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5">
+                {/* Option 1: Delete directory from disk */}
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deleteDirectory}
+                    onChange={(e) => setDeleteDirectory(e.target.checked)}
+                    disabled={isRemoving}
+                    className="mt-0.5 rounded border-border text-primary focus:ring-primary"
+                  />
+                  <div>
+                    <span className="font-medium text-foreground">
+                      {t("worktree.deleteFolderCheckbox", "Move folder to Recycle Bin / Trash")}
+                    </span>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t(
+                        "worktree.deleteFolderDesc",
+                        "Safely removes the directory and untracked files (e.g. node_modules, build outputs).",
+                      )}
+                    </p>
+                  </div>
+                </label>
+
+                {/* Option 2: Delete branch if exists */}
+                {removeTarget.branch && (
+                  <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-border/40">
+                    <input
+                      type="checkbox"
+                      checked={deleteBranch}
+                      onChange={(e) => setDeleteBranch(e.target.checked)}
+                      disabled={isRemoving}
+                      className="mt-0.5 rounded border-border text-primary focus:ring-primary"
+                    />
+                    <div>
+                      <span className="font-medium text-foreground">
+                        {t("worktree.deleteBranchCheckbox", "Also delete branch '{{branch}}'", {
+                          branch: removeTarget.branch,
+                        })}
+                      </span>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t(
+                          "worktree.deleteBranchDesc",
+                          "Deletes the branch from Git repository once the worktree is removed.",
+                        )}
+                      </p>
+                    </div>
+                  </label>
+                )}
+
+                {/* Option 3: Force remove */}
+                <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-border/40">
+                  <input
+                    type="checkbox"
+                    checked={forceRemove}
+                    onChange={(e) => setForceRemove(e.target.checked)}
+                    disabled={isRemoving}
+                    className="mt-0.5 rounded border-border text-destructive focus:ring-destructive"
+                  />
+                  <div>
+                    <span className="font-medium text-destructive">
+                      {t("worktree.forceRemoveCheckbox", "Force remove if uncommitted changes exist")}
+                    </span>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t(
+                        "worktree.forceRemoveDescShort",
+                        "Overrides Git safety check and discards any local modifications.",
+                      )}
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground italic">
+                {t(
+                  "worktree.autoCleanupNotice",
+                  "GitPilot will automatically remove this worktree from your repository sidebar and switch back to main repo if active.",
+                )}
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/50">
+                <button
+                  type="button"
+                  onClick={() => setRemoveTarget(null)}
+                  disabled={isRemoving}
+                  className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 transition-colors"
+                >
+                  {t("common.cancel", "Cancel")}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmAndRemove}
+                  disabled={isRemoving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-destructive px-3.5 py-1.5 text-xs font-semibold text-destructive-foreground shadow-xs hover:bg-destructive/90 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {isRemoving ? (
+                    <>
+                      <Loader2 className="size-3.5 animate-spin" />
+                      <span>{t("worktree.removing", "Removing…")}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="size-3.5" />
+                      <span>{t("common.delete", "Delete Worktree")}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
       </div>
     </AnimatePresence>
   );

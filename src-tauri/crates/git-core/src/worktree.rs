@@ -34,6 +34,9 @@ pub struct RemoveWorktreeInput {
     pub worktree_path: String,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub delete_directory: bool,
+    pub delete_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -293,6 +296,30 @@ pub fn worktree_remove(repo: &RepoHandle, input: RemoveWorktreeInput) -> GitResu
         let err = String::from_utf8_lossy(&output.stderr);
         return Err(GitError::Invalid(err.trim().to_string()));
     }
+
+    // Clean up residual directory if requested or if still present on disk
+    if input.delete_directory {
+        let wt_path = std::path::Path::new(&input.worktree_path);
+        if wt_path.exists() {
+            if trash::delete(wt_path).is_err() {
+                let _ = std::fs::remove_dir_all(wt_path);
+            }
+        }
+    }
+
+    // If requested, delete the associated branch as well
+    if let Some(ref branch) = input.delete_branch {
+        let branch_trimmed = branch.trim();
+        if !branch_trimmed.is_empty() {
+            let mut branch_cmd = crate::silent_command("git");
+            branch_cmd.args(["branch", "-D", branch_trimmed]);
+            branch_cmd.current_dir(&workdir);
+            let _ = branch_cmd.output();
+        }
+    }
+
+    // Prune worktree metadata to keep .git clean
+    let _ = worktree_prune(repo);
 
     Ok(())
 }
