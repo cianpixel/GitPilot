@@ -587,6 +587,8 @@ export interface RemoveWorktreeInput {
   repo_path: string;
   worktree_path: string;
   force?: boolean;
+  delete_directory?: boolean;
+  delete_branch?: string | null;
 }
 
 export interface LockWorktreeInput {

@@ -7,7 +7,6 @@ import {
   Loader2,
   Plus,
   Trash2,
-  Github,
   Share2,
   ArrowUp,
   ArrowDown,
@@ -24,7 +23,6 @@ import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useBranch } from "@/features/repos/useBranch";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
-import { AccountSwitcher } from "@/features/accounts/AccountSwitcher";
 const ShareDialog = lazy(() =>
   import("@/features/repos/ShareDialog").then((m) => ({ default: m.ShareDialog })),
 );
@@ -758,36 +756,6 @@ export function RepoToolbar({
         </span>
       </button>
 
-      {/* Account indicator. Click to pin a different account to *this*
-           repo only — does not affect other repos or the global default. */}
-      {hasRepo && (
-        <button
-          className={cn(
-            "inline-flex max-w-[14rem] items-center gap-1 truncate rounded px-1.5 py-0.5 transition-colors",
-            "hover:bg-muted",
-            currentAccount
-              ? "text-foreground"
-              : "text-amber-600 dark:text-amber-400",
-          )}
-          onClick={() => setSwitcherOpen(true)}
-          title={tr(
-            currentAccount
-              ? "toolbar.accountForRepo"
-              : "toolbar.noAccount.title",
-            currentAccount
-              ? `Signed in as ${currentAccount.display_name} for this repo`
-              : "No Git account linked",
-          )}
-        >
-          <Github className="size-3.5 shrink-0" />
-          <span className="truncate text-xs">
-            {currentAccount
-              ? currentAccount.username
-              : tr("toolbar.noAccount.short", "No account")}
-          </span>
-        </button>
-      )}
-
       <div className="mx-1 h-4 w-px bg-border" />
 
       {/* Stash */}
@@ -991,10 +959,6 @@ export function RepoToolbar({
             )}
           </div>
         )}
-        {/* Per-repo account switcher: pin an account to *this* repo
-             without affecting any other repo. The global account switcher
-             (in the header) still uses the unscoped default. */}
-        {repo && <AccountSwitcher scopeRepoId={repo.id} />}
       </div>
 
       {/* Worktrees */}
