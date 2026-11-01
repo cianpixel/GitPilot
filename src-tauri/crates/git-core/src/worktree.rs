@@ -275,6 +275,30 @@ pub fn worktree_add(repo: &RepoHandle, input: AddWorktreeInput) -> GitResult<Wor
         })
 }
 
+fn remove_readonly_attributes_recursive(path: &std::path::Path) {
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                remove_readonly_attributes_recursive(&p);
+            } else if let Ok(metadata) = std::fs::metadata(&p) {
+                let mut permissions = metadata.permissions();
+                if permissions.readonly() {
+                    permissions.set_readonly(false);
+                    let _ = std::fs::set_permissions(&p, permissions);
+                }
+            }
+        }
+    }
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(path, permissions);
+        }
+    }
+}
+
 pub fn worktree_remove(repo: &RepoHandle, input: RemoveWorktreeInput) -> GitResult<()> {
     let workdir = repo
         .with(|r| Ok(r.workdir().map(|p| p.to_path_buf())))?
@@ -294,14 +318,54 @@ pub fn worktree_remove(repo: &RepoHandle, input: RemoveWorktreeInput) -> GitResu
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(GitError::Invalid(err.trim().to_string()));
+        let err_trimmed = err.trim();
+
+        // On Windows, Git can unlink the worktree in .git/worktrees/ successfully
+        // but fail during native rmdir with "failed to delete ... Permission denied" or "Directory not empty".
+        let is_dir_deletion_issue = err_trimmed.contains("failed to delete")
+            || err_trimmed.contains("Permission denied")
+            || err_trimmed.contains("Directory not empty");
+
+        let mut unlinked = false;
+        if is_dir_deletion_issue {
+            let list = worktree_list(repo).unwrap_or_default();
+            if !list.iter().any(|w| paths_match(&w.path, &input.worktree_path)) {
+                unlinked = true;
+            } else {
+                let _ = worktree_prune(repo);
+                let check_again = worktree_list(repo).unwrap_or_default();
+                if !check_again.iter().any(|w| paths_match(&w.path, &input.worktree_path)) {
+                    unlinked = true;
+                }
+            }
+        }
+
+        if !unlinked {
+            return Err(GitError::Invalid(err_trimmed.to_string()));
+        }
+
+        tracing::info!(
+            "[GitPilot BE] Worktree unlinked in Git despite directory deletion warning: {}",
+            input.worktree_path
+        );
     }
 
     // Clean up residual directory if requested or if still present on disk
     if input.delete_directory {
         let wt_path = std::path::Path::new(&input.worktree_path);
         if wt_path.exists() {
-            if trash::delete(wt_path).is_err() {
+            remove_readonly_attributes_recursive(wt_path);
+
+            let mut deleted = false;
+            for delay in [50, 150, 300] {
+                if trash::delete(wt_path).is_ok() || !wt_path.exists() {
+                    deleted = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+
+            if !deleted && wt_path.exists() {
                 let _ = std::fs::remove_dir_all(wt_path);
             }
         }

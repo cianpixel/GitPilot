@@ -17,12 +17,21 @@ import {
   RotateCcw,
   Layers,
   GitFork,
+  Pencil,
+  Search,
+  Globe,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useBranch } from "@/features/repos/useBranch";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
+const RenameBranchDialog = lazy(() =>
+  import("@/features/repos/RenameBranchDialog").then((m) => ({ default: m.RenameBranchDialog })),
+);
+const DeleteBranchDialog = lazy(() =>
+  import("@/features/repos/DeleteBranchDialog").then((m) => ({ default: m.DeleteBranchDialog })),
+);
 const ShareDialog = lazy(() =>
   import("@/features/repos/ShareDialog").then((m) => ({ default: m.ShareDialog })),
 );
@@ -152,6 +161,19 @@ export function RepoToolbar({
   const [worktreeMenuOpen, setWorktreeMenuOpen] = useState(false);
   const [hasOpenedWorktreeManage, setHasOpenedWorktreeManage] = useState(false);
   const [hasOpenedAddWorktree, setHasOpenedAddWorktree] = useState(false);
+  const [branchSearch, setBranchSearch] = useState("");
+  const [renameBranchTarget, setRenameBranchTarget] = useState<string | null>(null);
+  const [hasOpenedRenameBranch, setHasOpenedRenameBranch] = useState(false);
+  const [deleteBranchTarget, setDeleteBranchTarget] = useState<{ name: string; is_local: boolean } | null>(null);
+  const [hasOpenedDeleteBranch, setHasOpenedDeleteBranch] = useState(false);
+
+  useEffect(() => {
+    if (renameBranchTarget) setHasOpenedRenameBranch(true);
+  }, [renameBranchTarget]);
+
+  useEffect(() => {
+    if (deleteBranchTarget) setHasOpenedDeleteBranch(true);
+  }, [deleteBranchTarget]);
 
   const storeWorktrees = useWorktreeStore((s) => s.worktrees);
   const storeWorktreeManageOpen = useWorktreeStore((s) => s.manageModalOpen);
@@ -194,10 +216,10 @@ export function RepoToolbar({
   const hasRepo = repo !== null;
 
   useEffect(() => {
-    if (repoPath) {
+    if (hasRepo && isRepoReady && repoPath) {
       loadWorktrees(repoPath);
     }
-  }, [repoPath, refreshKey, loadWorktrees]);
+  }, [hasRepo, isRepoReady, repoPath, refreshKey, loadWorktrees]);
 
   /**
    * Verify the user has linked an account before any remote operation.
@@ -222,13 +244,17 @@ export function RepoToolbar({
     return null;
   }, [currentAccount, setSwitcherOpen, tr]);
 
-  useEffect(() => {
+  const refreshBranches = useCallback(() => {
     if (!hasRepo || !isRepoReady) return;
     ipc.branches
       .list(repoPath)
       .then(setBranchList)
       .catch((e) => notify.error(e));
-  }, [hasRepo, repoPath, refreshKey, isRepoReady]);
+  }, [hasRepo, isRepoReady, repoPath]);
+
+  useEffect(() => {
+    refreshBranches();
+  }, [refreshBranches, refreshKey]);
 
   useEffect(() => {
     if (!hasRepo || !isRepoReady) {
@@ -454,12 +480,53 @@ export function RepoToolbar({
     }
   }
 
+  async function doCheckoutRemote(remoteBranch: string) {
+    if (busy || !repoPath) return;
+    setBranchMenuOpen(false);
+    setOpBusy("switch");
+    try {
+      const slashIndex = remoteBranch.indexOf("/");
+      const localName = slashIndex !== -1 ? remoteBranch.slice(slashIndex + 1) : remoteBranch;
+
+      const existsLocal = branchList.some((b) => b.is_local && b.name === localName);
+      if (existsLocal) {
+        await doSwitchBranch(localName);
+      } else {
+        await ipc.branches.create(repoPath, {
+          name: localName,
+          start_point: remoteBranch,
+          set_upstream: remoteBranch,
+        });
+        await doSwitchBranch(localName);
+        notify.success(
+          tr("branch.checkedOutRemoteSuccess", "Checked out '{{local}}' tracking '{{remote}}'", {
+            local: localName,
+            remote: remoteBranch,
+          }),
+        );
+      }
+      refreshBranches();
+      onRefresh?.();
+    } catch (err: any) {
+      notify.error(`${tr("toolbar.switchFailed", "Switch failed")}: ${err?.message || String(err)}`);
+    } finally {
+      setOpBusy(null);
+    }
+  }
+
   function doCreateBranch() {
     setBranchMenuOpen(false);
     setCreateBranchOpen(true);
   }
 
   const busy = opBusy !== null;
+
+  const filteredLocal = branchList.filter(
+    (b) => b.is_local && (!branchSearch || b.name.toLowerCase().includes(branchSearch.toLowerCase())),
+  );
+  const filteredRemote = branchList.filter(
+    (b) => !b.is_local && (!branchSearch || b.name.toLowerCase().includes(branchSearch.toLowerCase())),
+  );
 
   return (
     <div className="flex h-9 shrink-0 items-center gap-1 border-b bg-card/30 px-2 text-xs">
@@ -504,75 +571,198 @@ export function RepoToolbar({
 
         {branchMenuOpen && (
           <div
-            className="absolute left-0 top-full z-50 mt-1 w-64 overflow-y-auto rounded-md border bg-popover p-1 shadow-lg"
+            className="absolute left-0 top-full z-50 mt-1 w-72 sm:w-80 flex flex-col overflow-hidden rounded-lg border bg-popover shadow-xl select-none text-xs"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              {tr("toolbar.local", "Local")}
-            </div>
-            {branchList
-              .filter((b) => b.is_local)
-              .map((b) => {
-                const worktreeForBranch = storeWorktrees.find(
-                  (w) => w.branch === b.name && !pathsEqual(w.path, repoPath),
-                );
-                return (
+            {/* Search filter bar */}
+            <div className="p-1.5 border-b border-border/50 shrink-0">
+              <div className="relative flex items-center">
+                <Search className="absolute left-2 size-3 text-muted-foreground pointer-events-none" />
+                <input
+                  type="text"
+                  value={branchSearch}
+                  onChange={(e) => setBranchSearch(e.target.value)}
+                  placeholder={tr("branch.searchPlaceholder", "Search branches…")}
+                  className="w-full rounded bg-muted/50 border border-transparent pl-7 pr-6 py-1 text-xs font-mono outline-none focus:border-primary/50 focus:bg-background transition-all placeholder:text-muted-foreground/60"
+                  autoFocus
+                />
+                {branchSearch && (
                   <button
-                    key={b.name}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors",
-                      "hover:bg-accent",
-                      b.is_current && "bg-accent font-medium text-accent-foreground",
-                    )}
-                    onClick={() => {
-                      if (worktreeForBranch) {
-                        setBranchMenuOpen(false);
-                        openWorktreeInGitPilot(worktreeForBranch.path);
-                      } else {
-                        doSwitchBranch(b.name);
-                      }
-                    }}
-                    title={
-                      worktreeForBranch
-                        ? tr("worktree.switchWorktreeTooltip", "Checked out in worktree at {{path}}. Click to switch to it.", { path: worktreeForBranch.path })
-                        : undefined
-                    }
+                    type="button"
+                    onClick={() => setBranchSearch("")}
+                    className="absolute right-1.5 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="flex-1 truncate font-mono">{b.name}</span>
-                    {worktreeForBranch && (
-                      <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1 py-0.2 text-[9px] font-sans font-medium text-amber-500 shrink-0">
-                        <GitFork className="size-2.5" />
-                        <span>worktree</span>
-                      </span>
-                    )}
-                    {b.is_current && (
-                      <span className="text-[10px] text-muted-foreground">✓</span>
-                    )}
+                    <X className="size-3" />
                   </button>
-                );
-              })}
-            <div className="my-1 border-t" />
-            <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              {tr("toolbar.remote", "Remote")}
+                )}
+              </div>
             </div>
-            {branchList
-              .filter((b) => !b.is_local)
-              .map((b) => (
-                <div
-                  key={b.name}
-                  className="flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground"
-                >
-                  <span className="flex-1 truncate font-mono">{b.name}</span>
+
+            {/* Scrollable list */}
+            <div className="overflow-y-auto max-h-72 p-1 space-y-0.5 scrollbar-thin">
+              {/* Local branches */}
+              {filteredLocal.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <span>{tr("toolbar.local", "Local")}</span>
+                    <span className="text-[9px] font-mono opacity-70">{filteredLocal.length}</span>
+                  </div>
+                  {filteredLocal.map((b) => {
+                    const worktreeForBranch = storeWorktrees.find(
+                      (w) => w.branch === b.name && !pathsEqual(w.path, repoPath),
+                    );
+                    return (
+                      <div
+                        key={b.name}
+                        className={cn(
+                          "group flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                          "hover:bg-accent/70",
+                          b.is_current && "bg-accent font-medium text-accent-foreground",
+                        )}
+                        onClick={() => {
+                          if (worktreeForBranch) {
+                            setBranchMenuOpen(false);
+                            openWorktreeInGitPilot(worktreeForBranch.path);
+                          } else {
+                            setBranchMenuOpen(false);
+                            doSwitchBranch(b.name);
+                          }
+                        }}
+                        title={
+                          worktreeForBranch
+                            ? tr("worktree.switchWorktreeTooltip", "Checked out in worktree at {{path}}. Click to switch to it.", { path: worktreeForBranch.path })
+                            : b.is_current
+                            ? tr("branch.currentHead", "Current HEAD branch")
+                            : tr("branch.clickToSwitch", "Switch to branch {{name}}", { name: b.name })
+                        }
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          <GitBranch
+                            className={cn(
+                              "size-3 shrink-0",
+                              b.is_current ? "text-primary" : "text-muted-foreground",
+                            )}
+                          />
+                          <span className="truncate font-mono">{b.name}</span>
+                          {worktreeForBranch && (
+                            <span className="flex items-center gap-0.5 rounded bg-amber-500/10 px-1 py-0.2 text-[9px] font-sans font-medium text-amber-500 shrink-0">
+                              <GitFork className="size-2.5" />
+                              <span>worktree</span>
+                            </span>
+                          )}
+                          {b.is_current && (
+                            <span className="text-[10px] text-primary shrink-0 font-bold">✓</span>
+                          )}
+                        </div>
+
+                        {/* Action buttons */}
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                          {/* Rename */}
+                          <button
+                            type="button"
+                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+                            title={tr("branch.renameTooltip", "Rename branch")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setBranchMenuOpen(false);
+                              setRenameBranchTarget(b.name);
+                            }}
+                          >
+                            <Pencil className="size-3" />
+                          </button>
+
+                          {/* Delete */}
+                          {!b.is_current && !worktreeForBranch && (
+                            <button
+                              type="button"
+                              className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+                              title={tr("branch.deleteTooltip", "Delete branch")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBranchMenuOpen(false);
+                                setDeleteBranchTarget({ name: b.name, is_local: true });
+                              }}
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            <div className="mt-1 border-t pt-1">
+              )}
+
+              {/* Remote branches */}
+              {filteredRemote.length > 0 && (
+                <div className={cn(filteredLocal.length > 0 && "mt-1 pt-1 border-t border-border/50")}>
+                  <div className="flex items-center justify-between px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <span>{tr("toolbar.remote", "Remote")}</span>
+                    <span className="text-[9px] font-mono opacity-70">{filteredRemote.length}</span>
+                  </div>
+                  {filteredRemote.map((b) => (
+                    <div
+                      key={b.name}
+                      className="group flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-accent/70 cursor-pointer"
+                      onClick={() => doCheckoutRemote(b.name)}
+                      title={tr("branch.checkoutRemoteTooltip", "Checkout as local tracking branch")}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <Globe className="size-3 shrink-0 text-purple-400" />
+                        <span className="truncate font-mono text-muted-foreground group-hover:text-foreground transition-colors">
+                          {b.name}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                        {/* Quick Checkout */}
+                        <button
+                          type="button"
+                          className="rounded p-1 text-muted-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+                          title={tr("branch.checkoutRemoteTooltip", "Checkout as local tracking branch")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            doCheckoutRemote(b.name);
+                          }}
+                        >
+                          <Download className="size-3" />
+                        </button>
+
+                        {/* Delete remote branch */}
+                        <button
+                          type="button"
+                          className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer"
+                          title={tr("branch.deleteRemoteTooltip", "Delete branch on remote")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBranchMenuOpen(false);
+                            setDeleteBranchTarget({ name: b.name, is_local: false });
+                          }}
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Empty state */}
+              {filteredLocal.length === 0 && filteredRemote.length === 0 && (
+                <div className="py-5 text-center text-xs text-muted-foreground">
+                  {tr("branch.noBranchesFound", "No branches found")}
+                </div>
+              )}
+            </div>
+
+            {/* New branch footer */}
+            <div className="border-t border-border/50 p-1 bg-muted/20 shrink-0">
               <button
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
                 onClick={doCreateBranch}
               >
-                <Plus className="size-3" />
-                {tr("toolbar.newBranch", "New branch…")}
+                <Plus className="size-3.5 text-primary" />
+                <span>{tr("toolbar.newBranch", "New branch…")}</span>
               </button>
             </div>
           </div>
@@ -1182,6 +1372,35 @@ export function RepoToolbar({
             currentBranch={branch.name ?? null}
             branches={branchList}
             onCreated={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {hasOpenedRenameBranch && renameBranchTarget && (
+        <Suspense fallback={null}>
+          <RenameBranchDialog
+            open={Boolean(renameBranchTarget)}
+            onClose={() => setRenameBranchTarget(null)}
+            repoPath={repoPath}
+            branchName={renameBranchTarget}
+            branches={branchList}
+            onRenamed={() => {
+              refreshBranches();
+              onRefresh?.();
+            }}
+          />
+        </Suspense>
+      )}
+      {hasOpenedDeleteBranch && deleteBranchTarget && (
+        <Suspense fallback={null}>
+          <DeleteBranchDialog
+            open={Boolean(deleteBranchTarget)}
+            onClose={() => setDeleteBranchTarget(null)}
+            repoPath={repoPath}
+            branch={deleteBranchTarget}
+            onDeleted={() => {
+              refreshBranches();
+              onRefresh?.();
+            }}
           />
         </Suspense>
       )}

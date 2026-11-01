@@ -45,7 +45,7 @@ export const useWorktreeStore = create<WorktreeState>((set, get) => ({
       set({ worktrees: list, isLoading: false });
       return list;
     } catch (err) {
-      console.error("Failed to load worktrees:", err);
+      // If folder is not a git repository or invalid, return empty list gracefully
       set({ worktrees: [], isLoading: false });
       return [];
     }
@@ -67,6 +67,8 @@ export const useWorktreeStore = create<WorktreeState>((set, get) => ({
       const mainRepo = repoStore.repos.find((r) => pathsEqual(r.path, targetMainPath));
       if (mainRepo) {
         repoStore.selectRepo(mainRepo.id);
+        // Give Windows OS and GitPilot a brief moment to release directory handles
+        await new Promise((resolve) => setTimeout(resolve, 150));
       }
     }
 

@@ -279,12 +279,39 @@ pub fn create(repo: &RepoHandle, input: CreateBranchInput) -> GitResult<BranchMu
 pub struct DeleteBranchInput {
     pub repo_path: String,
     pub name: String,
+    #[serde(default)]
+    pub is_remote: bool,
 }
 
 pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<()> {
     let name = input.name.trim();
     if name.is_empty() {
         return Err(GitError::Invalid("branch name required".into()));
+    }
+
+    if input.is_remote {
+        let parts: Vec<&str> = name.splitn(2, '/').collect();
+        if parts.len() < 2 {
+            return Err(GitError::Invalid("remote branch must be in format <remote>/<branch>".into()));
+        }
+        let remote = parts[0];
+        let branch = parts[1];
+        if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
+            let out = crate::silent_command("git")
+                .args(["push", remote, "--delete", branch])
+                .current_dir(&workdir)
+                .output();
+            if let Ok(out) = out {
+                if out.status.success() {
+                    tracing::info!("[GitPilot BE] ✅ Remote branch deleted via Native Git CLI: {name}");
+                    return Ok(());
+                } else {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    return Err(GitError::Invalid(if err.is_empty() { "Failed to delete remote branch".into() } else { err }));
+                }
+            }
+        }
+        return Err(GitError::Invalid("Failed to execute git push --delete".into()));
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
@@ -296,6 +323,11 @@ pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<(
             if out.status.success() {
                 tracing::info!("[GitPilot BE] ✅ Branch deleted via Native Git CLI: {name}");
                 return Ok(());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !err.is_empty() {
+                    return Err(GitError::Invalid(err));
+                }
             }
         }
     }
@@ -342,6 +374,11 @@ pub fn rename_branch(repo: &RepoHandle, input: RenameBranchInput) -> GitResult<S
                     "[GitPilot BE] ✅ Branch renamed via Native Git CLI: {from} -> {to}"
                 );
                 return Ok(to.to_string());
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if !err.is_empty() {
+                    return Err(GitError::Invalid(err));
+                }
             }
         }
     }
