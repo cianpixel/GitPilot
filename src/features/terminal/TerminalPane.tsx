@@ -446,7 +446,7 @@ export function TerminalPane({
           if (sel) {
             void navigator.clipboard.writeText(sel);
             term.clearSelection();
-            notify.success(t("terminal.copied", "Đã sao chép văn bản"));
+            notify.success(t("terminal.copied", "Copied selection to clipboard"));
           }
         } else {
           void navigator.clipboard
@@ -704,7 +704,7 @@ export function TerminalPane({
                   type="button"
                   onClick={() => handleNewTerminal()}
                   className="flex items-center gap-1 rounded-l px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                  title={t("terminal.newTerminal", "Mở terminal mới")}
+                  title={t("terminal.newTerminal", "New Terminal")}
                 >
                   <Plus className="size-3.5" />
                 </button>
@@ -721,7 +721,7 @@ export function TerminalPane({
                     });
                   }}
                   className="flex items-center rounded-r border-l border-border/60 px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                  title={t("terminal.selectShell", "Chọn loại Shell / SSH")}
+                  title={t("terminal.selectShell", "Select Shell Profile")}
                 >
                   <ChevronDown className="size-3" />
                 </button>
@@ -749,7 +749,7 @@ export function TerminalPane({
                   }}
                 >
                   <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    {t("terminal.launchWithShell", "Mở Terminal với Shell")}
+                    {t("terminal.launchWithShell", "Launch Terminal with Shell")}
                   </div>
                   {shells.map((sh) => {
                     const isPref = sh.id === preferredShellId;
@@ -775,8 +775,8 @@ export function TerminalPane({
                           }}
                           title={
                             isPref
-                              ? t("terminal.defaultShell", "Shell mặc định")
-                              : t("terminal.setDefaultShell", "Đặt làm mặc định")
+                              ? t("terminal.defaultShell", "Default shell")
+                              : t("terminal.setDefaultShell", "Set as default shell")
                           }
                           className={cn(
                             "ml-2 rounded px-1.5 py-0.5 text-[10px] border transition-colors shrink-0",
@@ -788,10 +788,10 @@ export function TerminalPane({
                           {isPref ? (
                             <span className="inline-flex items-center gap-0.5">
                               <Check className="size-2.5" />
-                              {t("terminal.default", "Mặc định")}
+                              {t("terminal.default", "Default")}
                             </span>
                           ) : (
-                            t("terminal.setDefault", "Đặt mặc định")
+                            t("terminal.setDefault", "Set default")
                           )}
                         </button>
                       </div>
@@ -802,7 +802,7 @@ export function TerminalPane({
                     <>
                       <div className="my-1 h-px bg-border/60" />
                       <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500">
-                        {t("terminal.sshSftpHeader", "SSH Terminal (Máy chủ SFTP)")}
+                        {t("terminal.sshSftpHeader", "SSH Terminal (SFTP Servers)")}
                       </div>
                       {sftpProfiles.map((prof) => (
                         <div
@@ -884,7 +884,7 @@ export function TerminalPane({
                   ? "bg-primary/15 text-primary"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
-              title={t("terminal.find", "Tìm trong Terminal (Ctrl+F)")}
+              title={t("terminal.find", "Find in Terminal (Ctrl+F)")}
             >
               <Search className="size-3.5" />
             </button>
@@ -896,7 +896,7 @@ export function TerminalPane({
               type="button"
               onClick={handleClearActive}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-              title={t("terminal.clear", "Xóa màn hình terminal")}
+              title={t("terminal.clear", "Clear terminal buffer")}
             >
               <Eraser className="size-3.5" />
             </button>
@@ -908,7 +908,7 @@ export function TerminalPane({
               type="button"
               onClick={() => restartSession(activeSession.id)}
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-              title={t("terminal.restart", "Khởi động lại phiên terminal")}
+              title={t("terminal.restart", "Restart terminal session")}
             >
               <RotateCcw className="size-3.5" />
             </button>
@@ -920,7 +920,7 @@ export function TerminalPane({
               type="button"
               onClick={() => void closeSession(activeSession.id)}
               className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive transition-colors cursor-pointer"
-              title={t("terminal.kill", "Tắt phiên terminal hiện tại")}
+              title={t("terminal.kill", "Kill active terminal session")}
             >
               <Trash2 className="size-3.5" />
             </button>
@@ -937,7 +937,7 @@ export function TerminalPane({
                   ? "bg-primary/15 text-primary"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
-              title={t("terminal.toggleSessionList", "Ẩn/Hiện danh sách phiên bên phải")}
+              title={t("terminal.toggleSessionList", "Toggle Terminal Session Sidebar")}
             >
               <PanelRight className="size-3.5" />
             </button>
@@ -958,8 +958,8 @@ export function TerminalPane({
               )}
               title={
                 isSplitMode
-                  ? t("terminal.exitSplitView", "Thoát chế độ chia đôi (Chỉ xem Terminal)")
-                  : t("terminal.splitWithHistory", "Chia đôi khung đáy: Xem song song History & Terminal")
+                  ? t("terminal.exitSplitView", "Exit Side-by-Side Split View")
+                  : t("terminal.splitWithHistory", "Split Side-by-Side (History + Terminal)")
               }
             >
               <Columns2 className="size-3.5" />
@@ -973,10 +973,10 @@ export function TerminalPane({
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
             title={
               bottomSpan === "right_of_changes"
-                ? t("terminal.dockFullWidth", "Mở rộng lấn sang khung Changes")
+                ? t("terminal.dockFullWidth", "Span across Changes & Diff panes")
                 : bottomSpan === "full_width"
-                  ? t("terminal.dockFullWindow", "Mở rộng lấn sang cả khung Repo (Toàn chiều ngang cửa sổ)")
-                  : t("terminal.dockUnderDiff", "Thu gọn ngang bằng khung Diff")
+                  ? t("terminal.dockFullWindow", "Span across entire window (including Repo Sidebar)")
+                  : t("terminal.dockUnderDiff", "Dock under Diff pane only")
             }
           >
             {bottomSpan === "right_of_changes" ? (
@@ -996,8 +996,8 @@ export function TerminalPane({
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
                 isCollapsed
-                  ? t("terminal.expand", "Mở rộng khung dưới")
-                  : t("terminal.collapse", "Thu gọn khung dưới")
+                  ? t("terminal.expand", "Expand bottom panel")
+                  : t("terminal.collapse", "Collapse bottom panel")
               }
             >
               {isCollapsed ? (
@@ -1012,7 +1012,7 @@ export function TerminalPane({
                 type="button"
                 onClick={onCloseWhenRight}
                 className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                title={t("terminal.hide", "Ẩn Terminal (Ctrl+`)")}
+                title={t("terminal.hide", "Hide Terminal (Ctrl+`)")}
               >
                 <X className="size-3.5" />
               </button>
@@ -1064,14 +1064,14 @@ export function TerminalPane({
                     }
                   }
                 }}
-                placeholder={t("terminal.searchPlaceholder", "Tìm trong terminal…")}
+                placeholder={t("terminal.searchPlaceholder", "Find in terminal…")}
                 className="w-44 bg-transparent text-xs text-foreground outline-none"
               />
               <button
                 type="button"
                 onClick={() => handleSearchNext("prev")}
                 className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                title={t("terminal.prevMatch", "Kết quả trước (Shift+Enter)")}
+                title={t("terminal.prevMatch", "Previous match (Shift+Enter)")}
               >
                 <ArrowUp className="size-3.5" />
               </button>
@@ -1079,7 +1079,7 @@ export function TerminalPane({
                 type="button"
                 onClick={() => handleSearchNext("next")}
                 className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                title={t("terminal.nextMatch", "Kết quả tiếp (Enter)")}
+                title={t("terminal.nextMatch", "Next match (Enter)")}
               >
                 <ArrowDown className="size-3.5" />
               </button>
@@ -1103,7 +1103,7 @@ export function TerminalPane({
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground select-none">
               <TerminalIcon className="size-8 opacity-40" />
               <p className="text-xs">
-                {t("terminal.noActiveSessions", "Chưa có phiên terminal nào đang mở.")}
+                {t("terminal.noActiveSessions", "No active terminal sessions.")}
               </p>
               <button
                 type="button"
@@ -1111,7 +1111,7 @@ export function TerminalPane({
                 className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 transition-colors cursor-pointer"
               >
                 <Plus className="size-3.5" />
-                <span>{t("terminal.newTerminal", "Mở Terminal mới")}</span>
+                <span>{t("terminal.newTerminal", "New Terminal")}</span>
               </button>
             </div>
           )}
@@ -1187,7 +1187,7 @@ export function TerminalPane({
                           restartSession(sess.id);
                         }}
                         className="rounded p-1 text-muted-foreground/80 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                        title={t("terminal.restart", "Khởi động lại")}
+                        title={t("terminal.restart", "Restart")}
                       >
                         <RotateCcw className="size-3" />
                       </button>
@@ -1198,7 +1198,7 @@ export function TerminalPane({
                           void closeSession(sess.id);
                         }}
                         className="rounded p-1 text-muted-foreground/80 hover:bg-destructive/20 hover:text-destructive transition-colors cursor-pointer"
-                        title={t("terminal.closeTab", "Đóng phiên")}
+                        title={t("terminal.closeTab", "Close terminal tab")}
                       >
                         <X className="size-3" />
                       </button>

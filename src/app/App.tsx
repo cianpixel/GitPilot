@@ -1236,12 +1236,12 @@ export default function App() {
                         </div>
                         <div className="space-y-1">
                           <p className="text-sm font-semibold text-foreground">
-                            {t("editor.dropToRootTitle", "Sao chép vào thư mục gốc")}
+                            {t("editor.dropToRootTitle", "Copy into project root")}
                           </p>
                           <p className="text-xs text-muted-foreground">
                             {t(
                               "editor.dropToRootHint",
-                              "Thả tệp hoặc thư mục để thêm vào {{name}}",
+                              "Drop files or folders to add into {{name}}",
                               { name: activeRepo?.name ?? "" },
                             )}
                           </p>

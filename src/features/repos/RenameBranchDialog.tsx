@@ -58,16 +58,16 @@ export function RenameBranchDialog({
 
   const validationError = useMemo(() => {
     if (!normalizedName) {
-      return t("branch.invalidEmpty", "Tên branch không được để trống.");
+      return t("branch.invalidEmpty", "Branch name cannot be empty.");
     }
     if (INVALID_BRANCH_PATTERN.test(normalizedName)) {
       return t(
         "branch.invalidChars",
-        "Tên branch chứa ký tự không hợp lệ (~, ^, :, ?, *, .., v.v.).",
+        "Branch name contains invalid characters (~, ^, :, ?, *, .., etc.).",
       );
     }
     if (normalizedName === branchName) {
-      return t("branch.renameSameName", "Tên mới trùng với tên hiện tại.");
+      return t("branch.renameSameName", "New name is identical to current name.");
     }
     const exists = branches.some(
       (b) => b.is_local && b.name.toLowerCase() === normalizedName.toLowerCase(),
@@ -75,7 +75,7 @@ export function RenameBranchDialog({
     if (exists) {
       return t(
         "branch.alreadyExists",
-        "Nhánh '{{name}}' đã tồn tại trên máy cục bộ.",
+        "Branch '{{name}}' already exists locally.",
         { name: normalizedName },
       );
     }
@@ -92,7 +92,7 @@ export function RenameBranchDialog({
     try {
       await ipc.branches.rename(repoPath, branchName, normalizedName);
       notify.success(
-        t("branch.renamed", "Đã đổi tên branch '{{from}}' thành '{{to}}'", {
+        t("branch.renamed", "Renamed branch '{{from}}' to '{{to}}'", {
           from: branchName,
           to: normalizedName,
         }),
@@ -101,7 +101,7 @@ export function RenameBranchDialog({
       onClose();
     } catch (err: unknown) {
       notify.error(
-        `${t("branch.renameFailed", "Đổi tên branch thất bại")}: ${err instanceof Error ? err.message : String(err)}`,
+        `${t("branch.renameFailed", "Rename branch failed")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);
@@ -137,7 +137,7 @@ export function RenameBranchDialog({
                 </div>
                 <div>
                   <h2 className="text-sm font-semibold text-foreground leading-tight">
-                    {t("branch.renameTitle", "Đổi tên branch (Rename Branch)")}
+                    {t("branch.renameTitle", "Rename Branch")}
                   </h2>
                   <p className="text-[11px] text-muted-foreground font-mono">
                     {branchName}
@@ -149,7 +149,7 @@ export function RenameBranchDialog({
                 onClick={onClose}
                 disabled={busy}
                 className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                aria-label={t("common.close", "Đóng")}
+                aria-label={t("common.close", "Close")}
               >
                 <X className="size-4" />
               </button>
@@ -159,7 +159,7 @@ export function RenameBranchDialog({
             <form onSubmit={handleSubmit} className="p-4 space-y-4 text-xs">
               <div className="space-y-1.5">
                 <label className="block font-medium text-foreground">
-                  {t("branch.newNameLabel", "Tên branch mới")}
+                  {t("branch.newNameLabel", "New branch name")}
                 </label>
                 <div className="relative">
                   <input
@@ -176,7 +176,7 @@ export function RenameBranchDialog({
                 {/* Real-time normalized preview */}
                 {normalizedName && normalizedName !== newName && (
                   <div className="text-[11px] text-muted-foreground">
-                    {t("branch.willBeCreatedAs", "Sẽ đổi thành:")}{" "}
+                    {t("branch.willBeCreatedAs", "Will be created as:")}{" "}
                     <code className="rounded bg-muted px-1 py-0.5 font-mono text-primary font-semibold">
                       {normalizedName}
                     </code>
@@ -200,7 +200,7 @@ export function RenameBranchDialog({
                   disabled={busy}
                   className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {t("common.cancel", "Hủy")}
+                  {t("common.cancel", "Cancel")}
                 </button>
                 <button
                   type="submit"
@@ -212,7 +212,7 @@ export function RenameBranchDialog({
                   ) : (
                     <Check className="size-3.5" />
                   )}
-                  <span>{t("branch.renameBtn", "Đổi tên")}</span>
+                  <span>{t("branch.renameBtn", "Rename")}</span>
                 </button>
               </div>
             </form>

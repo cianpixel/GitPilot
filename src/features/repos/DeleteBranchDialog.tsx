@@ -43,7 +43,7 @@ export function DeleteBranchDialog({
     try {
       await ipc.branches.delete(repoPath, branch.name, !branch.is_local);
       notify.success(
-        t("branch.deleted", "Đã xóa branch '{{name}}'", {
+        t("branch.deleted", "Deleted branch '{{name}}'", {
           name: branch.name,
         }),
       );
@@ -51,7 +51,7 @@ export function DeleteBranchDialog({
       onClose();
     } catch (err: unknown) {
       notify.error(
-        `${t("branch.deleteFailed", "Xóa branch thất bại")}: ${err instanceof Error ? err.message : String(err)}`,
+        `${t("branch.deleteFailed", "Delete branch failed")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);
@@ -86,8 +86,8 @@ export function DeleteBranchDialog({
               <div className="min-w-0 flex-1">
                 <h4 className="text-sm font-semibold text-foreground">
                   {branch.is_local
-                    ? t("branch.deleteLocalTitle", "Xóa branch cục bộ (Local Branch)")
-                    : t("branch.deleteRemoteTitle", "Xóa branch trên Remote")}
+                    ? t("branch.deleteLocalTitle", "Delete Local Branch")
+                    : t("branch.deleteRemoteTitle", "Delete Remote Branch")}
                 </h4>
                 <div className="flex items-center gap-1.5 mt-0.5 font-mono text-[11px] text-muted-foreground truncate">
                   {branch.is_local ? (
@@ -116,20 +116,20 @@ export function DeleteBranchDialog({
                 <AlertTriangle className="size-3.5 shrink-0" />
                 <span>
                   {branch.is_local
-                    ? t("branch.deleteWarningTitle", "Lưu ý an toàn")
-                    : t("branch.deleteRemoteWarningTitle", "Cảnh báo xóa Remote")}
+                    ? t("branch.deleteWarningTitle", "Safety Warning")
+                    : t("branch.deleteRemoteWarningTitle", "Remote Deletion Warning")}
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 {branch.is_local
                   ? t(
                       "branch.deleteLocalDesc",
-                      "Hành động này sẽ xóa nhánh '{{name}}' khỏi máy cục bộ (sử dụng git branch -D). Các commit chưa được merge vào nhánh khác sẽ bị mất vĩnh viễn.",
+                      "This will delete branch '{{name}}' from your local machine (using git branch -D). Any unmerged commits will be permanently lost.",
                       { name: branch.name },
                     )
                   : t(
                       "branch.deleteRemoteDesc",
-                      "Hành động này sẽ gửi lệnh xóa nhánh '{{name}}' lên remote server (git push <remote> --delete). Toàn bộ nhóm làm việc sẽ không thể truy cập nhánh này nữa.",
+                      "This will delete branch '{{name}}' on the remote server (git push <remote> --delete). Other team members will no longer be able to access it.",
                       { name: branch.name },
                     )}
               </p>
@@ -143,7 +143,7 @@ export function DeleteBranchDialog({
                 disabled={busy}
                 className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
               >
-                {t("common.cancel", "Hủy")}
+                {t("common.cancel", "Cancel")}
               </button>
               <button
                 type="button"
@@ -158,8 +158,8 @@ export function DeleteBranchDialog({
                 )}
                 <span>
                   {branch.is_local
-                    ? t("branch.confirmDeleteLocalBtn", "Xác nhận xóa branch")
-                    : t("branch.confirmDeleteRemoteBtn", "Xóa branch trên remote")}
+                    ? t("branch.confirmDeleteLocalBtn", "Delete Local Branch")
+                    : t("branch.confirmDeleteRemoteBtn", "Delete Remote Branch")}
                 </span>
               </button>
             </div>
