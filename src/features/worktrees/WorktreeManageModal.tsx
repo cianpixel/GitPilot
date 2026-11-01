@@ -476,7 +476,7 @@ export function WorktreeManageModal({
         {/* Dedicated Interactive Remove Worktree Dialog */}
         {removeTarget && (
           <div
-            className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
             onClick={() => !isRemoving && setRemoveTarget(null)}
           >
             <motion.div

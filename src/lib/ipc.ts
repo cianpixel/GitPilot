@@ -688,9 +688,9 @@ export const branches = {
       repoPath,
       input: { repo_path: repoPath, ...input },
     }),
-  delete: (repoPath: string, name: string) =>
+  delete: (repoPath: string, name: string, is_remote?: boolean) =>
     tauriInvoke<void>("branch_delete", {
-      input: { repo_path: repoPath, name },
+      input: { repo_path: repoPath, name, is_remote: is_remote ?? false },
     }),
   rename: (repoPath: string, from: string, to: string) =>
     tauriInvoke<string>("branch_rename", {
