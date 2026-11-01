@@ -467,13 +467,13 @@ export function HistoryPane({
               )}
               title={t(
                 "history.filterUnpulledHint",
-                "Lọc chỉ xem các commit mới từ Remote chưa Pull về máy ({{count}})",
+                "Filter commits from remote that have not been pulled yet ({{count}})",
                 { count: unpulledCount },
               )}
             >
               <ArrowDown className="size-3" />
               <span>
-                {t("history.unpulledFilter", "Chưa pull")} ({unpulledCount})
+                {t("history.unpulledFilter", "Unpulled")} ({unpulledCount})
               </span>
             </button>
           )}
@@ -484,10 +484,10 @@ export function HistoryPane({
               [
                 {
                   id: "combined" as const,
-                  label: t("history.scopeCombined", "Gộp"),
+                  label: t("history.scopeCombined", "Combined"),
                   title: t(
                     "history.scopeCombinedHint",
-                    "Xem gộp nhánh hiện tại (HEAD) và nhánh Remote tương ứng (origin/...) để đối chiếu tiến độ & phân nhánh",
+                    "View combined current branch (HEAD) and remote tracking branch (origin/...) to compare progress",
                   ),
                 },
                 {
@@ -495,7 +495,7 @@ export function HistoryPane({
                   label: "Local",
                   title: t(
                     "history.scopeLocalHint",
-                    "Chỉ xem lịch sử nhánh Local hiện tại (HEAD)",
+                    "View current local branch history only (HEAD)",
                   ),
                 },
                 {
@@ -503,7 +503,7 @@ export function HistoryPane({
                   label: "Remote",
                   title: t(
                     "history.scopeRemoteHint",
-                    "Chỉ xem lịch sử nhánh Remote của nhánh hiện tại (origin/...)",
+                    "View remote tracking branch history only (origin/...)",
                   ),
                 },
                 {
@@ -511,7 +511,7 @@ export function HistoryPane({
                   label: "All",
                   title: t(
                     "history.scopeAllHint",
-                    "Xem lịch sử của tất cả các nhánh Local & Remote",
+                    "View history across all local & remote branches",
                   ),
                 },
               ]
@@ -557,7 +557,7 @@ export function HistoryPane({
               )}
               title={t(
                 "history.pickBranchHint",
-                "Chọn xem lịch sử của một nhánh Local hoặc Remote cụ thể (kiểu IntelliJ Git Log)",
+                "Filter history by a specific local or remote branch",
               )}
             >
               {selectedBranch && !selectedBranch.isLocal ? (
@@ -568,7 +568,7 @@ export function HistoryPane({
               <span className="max-w-[110px] truncate">
                 {selectedBranch
                   ? selectedBranch.name
-                  : t("history.branchFilterBtn", "Nhánh…")}
+                  : t("history.branchFilterBtn", "Branch…")}
               </span>
               <ChevronDown className="size-2.5 opacity-70" />
             </button>
@@ -582,7 +582,7 @@ export function HistoryPane({
                     onChange={(e) => setBranchSearch(e.target.value)}
                     placeholder={t(
                       "history.searchBranchesPlaceholder",
-                      "Tìm nhánh local / origin/...",
+                      "Search local / origin/... branch",
                     )}
                     className="w-full rounded border border-border/60 bg-background pl-6 pr-6 py-1 text-[11px] outline-none ring-primary/40 focus:ring-1"
                     autoFocus
@@ -609,7 +609,7 @@ export function HistoryPane({
                   >
                     <X className="size-3 shrink-0" />
                     <span>
-                      {t("history.clearBranchFilter", "Bỏ lọc nhánh riêng")}
+                      {t("history.clearBranchFilter", "Clear branch filter")}
                     </span>
                   </button>
                 )}
@@ -719,7 +719,7 @@ export function HistoryPane({
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors ml-1 cursor-pointer"
               title={t(
                 "terminal.splitWithHistory",
-                "Chia đôi khung đáy: Xem song song History & Terminal",
+                "Split Side-by-Side (History + Terminal)",
               )}
             >
               <Columns2 className="size-3.5" />
@@ -753,10 +753,10 @@ export function HistoryPane({
               className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
                 bottomSpan === "right_of_changes"
-                  ? t("terminal.dockFullWidth", "Mở rộng lấn sang khung Changes")
+                  ? t("terminal.dockFullWidth", "Span across Changes & Diff panes")
                   : bottomSpan === "full_width"
-                    ? t("terminal.dockFullWindow", "Mở rộng lấn sang cả khung Repo (Toàn chiều ngang cửa sổ)")
-                    : t("terminal.dockUnderDiff", "Thu gọn ngang bằng khung Diff")
+                    ? t("terminal.dockFullWindow", "Span across entire window (including Repo Sidebar)")
+                    : t("terminal.dockUnderDiff", "Dock under Diff pane only")
               }
               aria-label="Toggle history bottom span"
             >
