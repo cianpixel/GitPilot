@@ -1663,7 +1663,8 @@ pub fn stash_apply(repo: &RepoHandle, index: usize, reinstate_index: bool) -> Gi
         if reinstate_index {
             opts.reinstantiate_index();
         }
-        r.stash_apply(index, Some(&mut opts)).map_err(GitError::Git2)
+        r.stash_apply(index, Some(&mut opts))
+            .map_err(GitError::Git2)
     })
 }
 
@@ -1675,7 +1676,9 @@ pub fn stash_branch(repo: &RepoHandle, index: usize, branch_name: &str) -> GitRe
         cmd.current_dir(&workdir);
         if let Ok(out) = cmd.output() {
             if out.status.success() {
-                tracing::info!("[GitPilot BE] ✅ Stash branch created: {branch_name} from {stash_ref}");
+                tracing::info!(
+                    "[GitPilot BE] ✅ Stash branch created: {branch_name} from {stash_ref}"
+                );
                 return Ok(());
             } else {
                 let err = String::from_utf8_lossy(&out.stderr);
@@ -1692,7 +1695,9 @@ pub fn stash_branch(repo: &RepoHandle, index: usize, branch_name: &str) -> GitRe
         }
     }
 
-    Err(GitError::Invalid("Git CLI required to create branch from stash".into()))
+    Err(GitError::Invalid(
+        "Git CLI required to create branch from stash".into(),
+    ))
 }
 
 pub fn stash_clear(repo: &RepoHandle) -> GitResult<()> {
@@ -1731,9 +1736,12 @@ pub fn stash_show(repo: &RepoHandle, index: usize) -> GitResult<StashDetail> {
             if l_out.status.success() && s_out.status.success() {
                 let l_str = String::from_utf8_lossy(&l_out.stdout);
                 let parts: Vec<&str> = l_str.trim().split('\0').collect();
-                let oid = parts.get(0).unwrap_or(&"").to_string();
+                let oid = parts.first().unwrap_or(&"").to_string();
                 let msg = parts.get(1).map(|s| s.to_string());
-                let timestamp = parts.get(2).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                let timestamp = parts
+                    .get(2)
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
                 let branch = parse_branch_from_stash_message(msg.as_deref());
 
                 let diff_str = String::from_utf8_lossy(&s_out.stdout);
@@ -1765,20 +1773,28 @@ pub fn stash_show(repo: &RepoHandle, index: usize) -> GitResult<StashDetail> {
             }
         })?;
 
-        let oid = target_oid.ok_or_else(|| GitError::Invalid(format!("Stash #{index} not found")))?;
+        let oid =
+            target_oid.ok_or_else(|| GitError::Invalid(format!("Stash #{index} not found")))?;
         let commit = r.find_commit(oid)?;
         let stash_tree = commit.tree()?;
         let parent = commit.parent(0).ok();
         let parent_tree = parent.as_ref().and_then(|p| p.tree().ok());
 
         let mut diff_opts = git2::DiffOptions::new();
-        let diff = r.diff_tree_to_tree(parent_tree.as_ref(), Some(&stash_tree), Some(&mut diff_opts))?;
+        let diff = r.diff_tree_to_tree(
+            parent_tree.as_ref(),
+            Some(&stash_tree),
+            Some(&mut diff_opts),
+        )?;
         let files = crate::diff::collect_deltas(diff, true)?;
 
         Ok(StashDetail {
             index,
             oid: oid.to_string(),
-            message: commit.message().map(|m| m.trim().to_string()).or(target_msg),
+            message: commit
+                .message()
+                .map(|m| m.trim().to_string())
+                .or(target_msg),
             timestamp: commit.time().seconds(),
             branch: parse_branch_from_stash_message(commit.message()),
             files,

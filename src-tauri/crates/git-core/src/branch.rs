@@ -292,7 +292,9 @@ pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<(
     if input.is_remote {
         let parts: Vec<&str> = name.splitn(2, '/').collect();
         if parts.len() < 2 {
-            return Err(GitError::Invalid("remote branch must be in format <remote>/<branch>".into()));
+            return Err(GitError::Invalid(
+                "remote branch must be in format <remote>/<branch>".into(),
+            ));
         }
         let remote = parts[0];
         let branch = parts[1];
@@ -303,15 +305,23 @@ pub fn delete_branch(repo: &RepoHandle, input: DeleteBranchInput) -> GitResult<(
                 .output();
             if let Ok(out) = out {
                 if out.status.success() {
-                    tracing::info!("[GitPilot BE] ✅ Remote branch deleted via Native Git CLI: {name}");
+                    tracing::info!(
+                        "[GitPilot BE] ✅ Remote branch deleted via Native Git CLI: {name}"
+                    );
                     return Ok(());
                 } else {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(GitError::Invalid(if err.is_empty() { "Failed to delete remote branch".into() } else { err }));
+                    return Err(GitError::Invalid(if err.is_empty() {
+                        "Failed to delete remote branch".into()
+                    } else {
+                        err
+                    }));
                 }
             }
         }
-        return Err(GitError::Invalid("Failed to execute git push --delete".into()));
+        return Err(GitError::Invalid(
+            "Failed to execute git push --delete".into(),
+        ));
     }
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {

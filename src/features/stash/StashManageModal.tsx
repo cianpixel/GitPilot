@@ -148,8 +148,8 @@ export function StashManageModal({
       if (popAfter) {
         onClose();
       }
-    } catch (err: any) {
-      const errMsg = String(err?.message || err);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       const isConflict =
         errMsg.toLowerCase().includes("conflict") ||
         errMsg.toLowerCase().includes("merge conflict");

@@ -44,7 +44,7 @@ export const useWorktreeStore = create<WorktreeState>((set, get) => ({
       const list = await ipc.worktree.list(repoPath);
       set({ worktrees: list, isLoading: false });
       return list;
-    } catch (err) {
+    } catch {
       // If folder is not a git repository or invalid, return empty list gracefully
       set({ worktrees: [], isLoading: false });
       return [];

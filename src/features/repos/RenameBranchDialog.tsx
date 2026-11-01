@@ -99,9 +99,9 @@ export function RenameBranchDialog({
       );
       onRenamed?.(normalizedName);
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notify.error(
-        `${t("branch.renameFailed", "Đổi tên branch thất bại")}: ${err?.message || String(err)}`,
+        `${t("branch.renameFailed", "Đổi tên branch thất bại")}: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);

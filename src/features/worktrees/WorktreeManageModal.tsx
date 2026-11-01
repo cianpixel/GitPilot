@@ -73,8 +73,9 @@ export function WorktreeManageModal({
   const handleOpenExplorer = async (path: string) => {
     try {
       await ipc.repos.openInFileManager(path, null);
-    } catch (err: any) {
-      notify.error(`${t("actions.openFailed", "Failed to open folder")}: ${err?.message || String(err)}`);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify.error(`${t("actions.openFailed", "Failed to open folder")}: ${errMsg}`);
     }
   };
 
@@ -86,8 +87,9 @@ export function WorktreeManageModal({
       notify.success(t("worktree.switchedSuccess", "Switched workspace to worktree at {{path}}", { path }));
       onMutated?.();
       onClose();
-    } catch (err: any) {
-      notify.error(`${t("worktree.switchFailed", "Failed to switch worktree")}: ${err?.message || String(err)}`);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify.error(`${t("worktree.switchFailed", "Failed to switch worktree")}: ${errMsg}`);
     } finally {
       setBusyAction(null);
     }
@@ -105,8 +107,9 @@ export function WorktreeManageModal({
         notify.success(t("worktree.lockedSuccess", "Worktree locked"));
       }
       onMutated?.();
-    } catch (err: any) {
-      notify.error(`${t("worktree.lockFailed", "Lock operation failed")}: ${err?.message || String(err)}`);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify.error(`${t("worktree.lockFailed", "Lock operation failed")}: ${errMsg}`);
     } finally {
       setBusyAction(null);
     }
@@ -132,8 +135,8 @@ export function WorktreeManageModal({
       notify.success(t("worktree.removedSuccess", "Worktree removed successfully"));
       onMutated?.();
       setRemoveTarget(null);
-    } catch (err: any) {
-      const errMsg = String(err?.message || err);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       if (
         errMsg.toLowerCase().includes("modified or untracked files") ||
         errMsg.toLowerCase().includes("use --force") ||
@@ -161,8 +164,9 @@ export function WorktreeManageModal({
       await pruneWorktrees(repoPath);
       notify.success(t("worktree.prunedSuccess", "Dead worktrees pruned successfully"));
       onMutated?.();
-    } catch (err: any) {
-      notify.error(`${t("worktree.pruneFailed", "Failed to prune worktrees")}: ${err?.message || String(err)}`);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      notify.error(`${t("worktree.pruneFailed", "Failed to prune worktrees")}: ${errMsg}`);
     } finally {
       setBusyAction(null);
     }
