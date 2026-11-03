@@ -286,6 +286,8 @@ export const repos = {
    */
   cancelClone: (token: number | null) =>
     tauriInvoke<boolean>("cancel_clone", { token }),
+  checkCloneDestination: (dest: string) =>
+    tauriInvoke<CloneDestCheck>("check_clone_destination", { dest }),
   branchInfo: (repoPath: string) =>
     tauriInvoke<BranchInfo>("branch_info", { repoPath }),
   isGitCliAvailable: () => tauriInvoke<boolean>("is_git_cli_available"),
@@ -307,6 +309,15 @@ export async function onRepoFsChange(
   handler: (event: RepoFsChangeEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<RepoFsChangeEvent>("repo://fs-change", (e) => handler(e.payload));
+}
+
+export interface CloneDestCheck {
+  path: string;
+  exists: boolean;
+  is_dir: boolean;
+  is_empty: boolean;
+  can_clone: boolean;
+  reason?: string | null;
 }
 
 export interface BranchInfo {

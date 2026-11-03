@@ -1804,14 +1804,44 @@ pub fn stash_show(repo: &RepoHandle, index: usize) -> GitResult<StashDetail> {
 
 // ----- Clone -----
 
+/// Validates that a clone destination path is safe to clone into.
+/// - If `dest` does not exist: returns `Ok(false)` (directory does not exist yet; safe to create).
+/// - If `dest` exists and is an empty directory: returns `Ok(true)` (safe to clone into).
+/// - If `dest` exists and is a file or a non-empty directory: returns `Err(GitError::Invalid(...))`.
+pub fn check_clone_destination_safe(dest: &std::path::Path) -> GitResult<bool> {
+    if !dest.exists() {
+        return Ok(false);
+    }
+    if !dest.is_dir() {
+        return Err(GitError::Invalid(format!(
+            "Destination path '{}' already exists and is not a directory.",
+            dest.display()
+        )));
+    }
+    let mut entries = std::fs::read_dir(dest).map_err(GitError::Io)?;
+    if entries.next().is_some() {
+        return Err(GitError::Invalid(format!(
+            "Destination path '{}' already exists and is not an empty directory.",
+            dest.display()
+        )));
+    }
+    Ok(true)
+}
+
 pub fn clone(url: &str, dest: &std::path::Path, creds: &Credentials) -> GitResult<()> {
+    let dest_existed_before = check_clone_destination_safe(dest)?;
     let mut builder = RepoBuilder::new();
     if let Some(remote_cb) = creds.clone().into_callbacks() {
         let mut fetch_opts = FetchOptions::default();
         fetch_opts.remote_callbacks(remote_cb);
         builder.fetch_options(fetch_opts);
     }
-    builder.clone(url, dest)?;
+    if let Err(e) = builder.clone(url, dest) {
+        if !dest_existed_before && dest.exists() {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        return Err(GitError::Git2(e));
+    }
     Ok(())
 }
 
@@ -1951,18 +1981,20 @@ where
     // immediately under the libgit2 path.
     cancel_flag.store(0, Ordering::SeqCst);
 
+    let dest_existed_before = check_clone_destination_safe(dest)?;
+
     let result = if is_git_cli_available() {
         tracing::info!("[GitPilot BE] Cloning {} via Native Git CLI", url);
         // CLI path: pass a dummy cancel flag (unused since CLI uses
         // PID-based kill); we need to satisfy the Arc<AtomicU32> parameter
         // so both engine functions share the same call signature.
         let dummy_flag = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        clone_with_cli_progress(url, dest, creds, dummy_flag, on_progress)
+        clone_with_cli_progress(url, dest, creds, dummy_flag, dest_existed_before, on_progress)
     } else {
         tracing::info!(
             "[GitPilot BE] git CLI not found on PATH, falling back to libgit2 for clone"
         );
-        clone_with_libgit2_progress(url, dest, creds, cancel_flag.clone(), on_progress)
+        clone_with_libgit2_progress(url, dest, creds, cancel_flag.clone(), dest_existed_before, on_progress)
     };
 
     // Always clear the global token + cancel flag on exit so subsequent
@@ -1981,6 +2013,7 @@ fn clone_with_cli_progress<F>(
     dest: &std::path::Path,
     creds: &Credentials,
     _cancel_flag: Arc<std::sync::atomic::AtomicU32>,
+    dest_existed_before: bool,
     on_progress: F,
 ) -> GitResult<()>
 where
@@ -2089,13 +2122,13 @@ where
             }
             Ok(out) => {
                 let stderr_msg = String::from_utf8_lossy(&out.stderr).to_string();
-                if dest.exists() {
+                if !dest_existed_before && dest.exists() {
                     let _ = std::fs::remove_dir_all(dest);
                 }
                 Err(GitError::Invalid(format!("git clone failed: {stderr_msg}")))
             }
             Err(e) => {
-                if dest.exists() {
+                if !dest_existed_before && dest.exists() {
                     let _ = std::fs::remove_dir_all(dest);
                 }
                 Err(GitError::Io(e))
@@ -2104,7 +2137,7 @@ where
     } else {
         let status = child.wait().map_err(GitError::Io)?;
         ACTIVE_CLONE_TOKEN.store(0, Ordering::SeqCst);
-        if !status.success() && dest.exists() {
+        if !status.success() && !dest_existed_before && dest.exists() {
             let _ = std::fs::remove_dir_all(dest);
         }
         if status.success() {
@@ -2154,6 +2187,7 @@ fn clone_with_libgit2_progress<F>(
     dest: &std::path::Path,
     creds: &Credentials,
     cancel_flag: Arc<AtomicU32>,
+    dest_existed_before: bool,
     mut on_progress: F,
 ) -> GitResult<()>
 where
@@ -2225,14 +2259,14 @@ where
         Ok(_repo) => Ok(()),
         Err(e) => {
             if cancel_flag.load(Ordering::SeqCst) != 0 {
-                if dest.exists() {
+                if !dest_existed_before && dest.exists() {
                     let _ = std::fs::remove_dir_all(dest);
                 }
                 return Err(GitError::Invalid(
                     "Clone cancelled by user (libgit2 fallback)".to_string(),
                 ));
             }
-            if dest.exists() {
+            if !dest_existed_before && dest.exists() {
                 let _ = std::fs::remove_dir_all(dest);
             }
             Err(GitError::Git2(e))
