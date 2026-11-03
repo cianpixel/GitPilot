@@ -12,6 +12,7 @@ import {
   Plus,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   User,
 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -22,7 +23,14 @@ import { useRepoStore } from "@/features/repos/store";
 import { useAccountStore } from "@/features/accounts/store";
 import { AddAccountDialog } from "@/features/accounts/AddAccountDialog";
 import { notify } from "@/lib/toast";
-import { cn, normalizePath, cleanPath, pathsEqual, getFileName } from "@/lib/utils";
+import {
+  cn,
+  normalizePath,
+  cleanPath,
+  pathsEqual,
+  getFileName,
+  joinPath,
+} from "@/lib/utils";
 import { useSettingsStore } from "@/app/settings";
 
 interface Props {
@@ -45,7 +53,9 @@ export function AddRepoDialog({
   const addRepos = useRepoStore((s) => s.addRepos);
   const selectRepo = useRepoStore((s) => s.selectRepo);
   const repos = useRepoStore((s) => s.repos);
-  const { accounts, globalCurrent, load: loadAccounts } = useAccountStore();
+  const accounts = useAccountStore((s) => s.accounts);
+  const globalCurrent = useAccountStore((s) => s.globalCurrent);
+  const loadAccounts = useAccountStore((s) => s.load);
 
   const [tab, setTab] = useState<"local" | "clone" | "account">(
     initialTab ?? "local",
@@ -73,6 +83,8 @@ export function AddRepoDialog({
   // Clone URL tab state
   const [url, setUrl] = useState("");
   const [cloneUrlAccountId, setCloneUrlAccountId] = useState<string | null>(null);
+  const [cloneDestCheck, setCloneDestCheck] = useState<ipc.CloneDestCheck | null>(null);
+  const [checkingCloneDest, setCheckingCloneDest] = useState(false);
 
   // Account tab state
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
@@ -89,15 +101,14 @@ export function AddRepoDialog({
   const baseDir = useSettingsStore((s) => s.cloneBaseDir);
   const setBaseDir = useSettingsStore((s) => s.setCloneBaseDir);
   const [accountDest, setAccountDest] = useState("");
+  const [accountDestCheck, setAccountDestCheck] = useState<ipc.CloneDestCheck | null>(null);
+  const [checkingAccountDest, setCheckingAccountDest] = useState(false);
   const [setAsPreferred, setSetAsPreferred] = useState(true);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
 
-  // Use a ref to ensure initialization runs ONLY ONCE per modal open
-  const openRef = useRef(false);
-
+  // Initialize state when modal opens
   useEffect(() => {
-    if (open && !openRef.current) {
-      openRef.current = true;
+    if (open) {
       loadAccounts();
       if (initialTab) {
         setTab(initialTab);
@@ -112,12 +123,12 @@ export function AddRepoDialog({
       setSearchFilter("");
       setSelectedRepo(null);
       setAccountDest("");
+      setCloneDestCheck(null);
+      setAccountDestCheck(null);
       setBusy(false);
       setCloneProgress(null);
-    } else if (!open) {
-      openRef.current = false;
     }
-  }, [open, initialTab, initialAccountId, globalCurrent?.id, accounts, loadAccounts]);
+  }, [open, initialTab, initialAccountId]);
 
   // Keep selectedAccountId valid if accounts list loads after modal open
   useEffect(() => {
@@ -126,7 +137,7 @@ export function AddRepoDialog({
       setSelectedAccountId(defaultId);
       setCloneUrlAccountId(defaultId);
     }
-  }, [open, selectedAccountId, accounts, globalCurrent?.id]);
+  }, [open, selectedAccountId, accounts.length, globalCurrent?.id]);
 
   // Fetch remote repos for the active account
   const fetchRemoteRepos = useCallback(
@@ -181,9 +192,36 @@ export function AddRepoDialog({
   // Helpers for path construction
   const buildTargetPath = (parent: string, repoName: string) => {
     if (!parent) return repoName;
-    const cleanParent = cleanPath(parent);
-    const sep = parent.includes("/") ? "/" : "\\";
-    return `${cleanParent}${sep}${repoName}`;
+    return joinPath(parent, repoName);
+  };
+
+  const extractRepoNameFromUrl = (rawUrl: string): string => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return "";
+    const withoutGit = trimmed.replace(/\/+$/, "").replace(/\.git$/i, "");
+    const parts = withoutGit.split(/[/:]/);
+    const last = parts[parts.length - 1];
+    return last ? last.trim() : "";
+  };
+
+  const handleUrlChange = (newUrl: string) => {
+    const oldRepoName = extractRepoNameFromUrl(url);
+    const newRepoName = extractRepoNameFromUrl(newUrl);
+    setUrl(newUrl);
+
+    if (newRepoName) {
+      if (!dest.trim()) {
+        if (baseDir) {
+          setDest(buildTargetPath(baseDir, newRepoName));
+        }
+      } else {
+        const clean = cleanPath(dest);
+        if (oldRepoName && clean.endsWith(oldRepoName)) {
+          const parent = clean.slice(0, clean.length - oldRepoName.length).replace(/[/\\]+$/, "");
+          setDest(buildTargetPath(parent, newRepoName));
+        }
+      }
+    }
   };
 
   const handleSelectRepo = (repo: ipc.RemoteRepoView) => {
@@ -194,7 +232,7 @@ export function AddRepoDialog({
       setAccountDest(repo.name);
     } else {
       const clean = cleanPath(accountDest);
-      const lastSlash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+      const lastSlash = clean.lastIndexOf("/");
       if (lastSlash > -1) {
         const parent = clean.substring(0, lastSlash);
         setAccountDest(buildTargetPath(parent, repo.name));
@@ -208,9 +246,9 @@ export function AddRepoDialog({
   async function pickLocalFolder() {
     const picked = await openDialog({ directory: true, multiple: true });
     if (typeof picked === "string") {
-      setDest(picked);
+      setDest(cleanPath(picked));
     } else if (Array.isArray(picked)) {
-      const arr = (picked as string[]).filter(Boolean);
+      const arr = (picked as string[]).filter(Boolean).map(cleanPath);
       if (arr.length === 1) {
         setDest(arr[0]!);
       } else if (arr.length > 1) {
@@ -222,21 +260,73 @@ export function AddRepoDialog({
   async function pickCloneUrlFolder() {
     const picked = await openDialog({ directory: true });
     if (typeof picked === "string") {
-      setDest(picked);
+      const cleanPicked = cleanPath(picked);
+      const repoName = extractRepoNameFromUrl(url);
+      if (repoName) {
+        setDest(buildTargetPath(cleanPicked, repoName));
+      } else {
+        setDest(cleanPicked);
+      }
     }
   }
 
   async function pickAccountCloneFolder() {
     const picked = await openDialog({ directory: true });
     if (typeof picked === "string") {
-      setBaseDir(picked);
+      const cleanPicked = cleanPath(picked);
+      setBaseDir(cleanPicked);
       if (selectedRepo) {
-        setAccountDest(buildTargetPath(picked, selectedRepo.name));
+        setAccountDest(buildTargetPath(cleanPicked, selectedRepo.name));
       } else {
-        setAccountDest(picked);
+        setAccountDest(cleanPicked);
       }
     }
   }
+
+  // Pre-validate clone destination safety (debounce 250ms)
+  useEffect(() => {
+    if (tab !== "clone") return;
+    const trimmed = dest.trim();
+    if (!trimmed) {
+      setCloneDestCheck(null);
+      setCheckingCloneDest(false);
+      return;
+    }
+    setCheckingCloneDest(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await ipc.repos.checkCloneDestination(trimmed);
+        setCloneDestCheck(res);
+      } catch (e) {
+        console.error("Failed to check clone destination:", e);
+      } finally {
+        setCheckingCloneDest(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [dest, tab]);
+
+  useEffect(() => {
+    if (tab !== "account") return;
+    const trimmed = accountDest.trim();
+    if (!trimmed) {
+      setAccountDestCheck(null);
+      setCheckingAccountDest(false);
+      return;
+    }
+    setCheckingAccountDest(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await ipc.repos.checkCloneDestination(trimmed);
+        setAccountDestCheck(res);
+      } catch (e) {
+        console.error("Failed to check account destination:", e);
+      } finally {
+        setCheckingAccountDest(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [accountDest, tab]);
 
   function handleExistingRepo(existing: (typeof repos)[number]) {
     notify.warning(
@@ -363,6 +453,23 @@ export function AddRepoDialog({
       return;
     }
 
+    try {
+      const check = await ipc.repos.checkCloneDestination(cleanDest);
+      if (!check.can_clone) {
+        notify.error(
+          check.reason ||
+            t(
+              "addRepo.destNotEmpty",
+              "Destination folder already exists and is not empty. Please choose an empty folder or subfolder.",
+            ),
+        );
+        return;
+      }
+    } catch (e: any) {
+      notify.error(e?.message || String(e));
+      return;
+    }
+
     const rawName =
       getFileName(cleanDest) ||
       getFileName(url.trim().replace(/\.git$/i, "")) ||
@@ -406,6 +513,22 @@ export function AddRepoDialog({
       return;
     }
 
+    try {
+      const check = await ipc.repos.checkCloneDestination(finalDest);
+      if (!check.can_clone) {
+        notify.error(
+          check.reason ||
+            t(
+              "addRepo.destNotEmpty",
+              "Destination folder already exists and is not empty. Please choose an empty folder or subfolder.",
+            ),
+        );
+        return;
+      }
+    } catch (e: any) {
+      notify.error(e?.message || String(e));
+      return;
+    }
 
     const cloneUrl = selectedRepo.html_url.endsWith(".git")
       ? selectedRepo.html_url
@@ -548,22 +671,24 @@ export function AddRepoDialog({
       <AnimatePresence>
         {open && (
           <motion.div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            key="add-repo-backdrop"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            transition={{ duration: 0.15 }}
+            onClick={() => !busy && onClose()}
           >
-            <div className="absolute inset-0 bg-background/70 backdrop-blur-sm" />
             <motion.div
+              key="add-repo-panel"
               className={cn(
-                "relative flex w-full flex-col rounded-xl border bg-card shadow-2xl overflow-hidden max-h-[90vh]",
+                "relative flex w-full flex-col rounded-xl border border-border bg-card shadow-2xl overflow-hidden max-h-[90vh]",
                 tab === "account" ? "max-w-2xl" : "max-w-lg",
               )}
-              initial={{ y: 16, opacity: 0, scale: 0.97 }}
-              animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: 8, opacity: 0, scale: 0.98 }}
-              transition={{ type: "spring", duration: 0.25, bounce: 0.1 }}
+              initial={{ scale: 0.97, opacity: 0, y: 6 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.97, opacity: 0, y: 6 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
               onClick={(e) => e.stopPropagation()}
             >
               {/* Header */}
@@ -650,7 +775,7 @@ export function AddRepoDialog({
                       </label>
                       <input
                         value={url}
-                        onChange={(e) => setUrl(e.target.value)}
+                        onChange={(e) => handleUrlChange(e.target.value)}
                         placeholder="https://github.com/owner/repo.git"
                         className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
                       />
@@ -665,7 +790,16 @@ export function AddRepoDialog({
                           value={dest}
                           onChange={(e) => setDest(e.target.value)}
                           placeholder="C:\path\to\target-folder"
-                          className="flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2"
+                          className={cn(
+                            "flex-1 rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none ring-ring focus:ring-2",
+                            cloneDestCheck &&
+                              !cloneDestCheck.can_clone &&
+                              "border-amber-500/60 focus:border-amber-500 focus:ring-amber-500/20",
+                            cloneDestCheck &&
+                              cloneDestCheck.can_clone &&
+                              cloneDestCheck.exists &&
+                              "border-emerald-500/60",
+                          )}
                         />
                         <button
                           onClick={pickCloneUrlFolder}
@@ -674,6 +808,72 @@ export function AddRepoDialog({
                           {t("actions.browse", "Browse…")}
                         </button>
                       </div>
+
+                      {/* Destination Validation Feedback */}
+                      {dest.trim() && (
+                        <div className="pt-1">
+                          {checkingCloneDest ? (
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Loader2 className="size-3.5 animate-spin" />
+                              <span>{t("addRepo.checkingDest", "Checking destination...")}</span>
+                            </div>
+                          ) : cloneDestCheck?.exists && !cloneDestCheck.is_empty ? (
+                            <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                              <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-500" />
+                              <div className="flex-1 space-y-1.5">
+                                <p className="leading-relaxed">
+                                  {cloneDestCheck.is_dir
+                                    ? t(
+                                        "addRepo.destNotEmpty",
+                                        "Destination folder already exists and is not empty. Please choose an empty folder or subfolder.",
+                                      )
+                                    : t(
+                                        "addRepo.destIsFile",
+                                        "Destination path already exists and is a file.",
+                                      )}
+                                </p>
+                                {(() => {
+                                  const rName = extractRepoNameFromUrl(url);
+                                  const canAppend =
+                                    Boolean(rName) &&
+                                    getFileName(dest).toLowerCase() !== rName.toLowerCase();
+                                  if (!canAppend) return null;
+                                  return (
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDest(buildTargetPath(dest, rName));
+                                        }}
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-950 dark:text-amber-100 transition-colors cursor-pointer shadow-2xs"
+                                      >
+                                        <Plus className="size-3" />
+                                        <span>
+                                          {t(
+                                            "addRepo.appendSubfolder",
+                                            "Append '{{name}}' subfolder",
+                                            { name: rName },
+                                          )}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
+                              </div>
+                            </div>
+                          ) : cloneDestCheck?.exists && cloneDestCheck.is_empty ? (
+                            <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                              <CheckCircle2 className="size-3.5" />
+                              <span>{t("addRepo.destEmptyReady", "Folder is empty and ready for clone")}</span>
+                            </div>
+                          ) : cloneDestCheck && !cloneDestCheck.exists ? (
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <span className="size-1.5 rounded-full bg-emerald-500/70 inline-block" />
+                              <span>{t("addRepo.destWillBeCreated", "New folder will be created")}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
 
                     {/* Optional Auth Account Selector */}
@@ -952,6 +1152,7 @@ export function AddRepoDialog({
                         {/* Destination and Repo Settings (shown when a repo is selected) */}
                         {selectedRepo && (
                           <motion.div
+                            key="selected-repo-dest-settings"
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
                             className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 space-y-3"
@@ -968,7 +1169,16 @@ export function AddRepoDialog({
                                     setAccountDest(e.target.value)
                                   }
                                   placeholder="C:\Users\username\Projects\repo-name"
-                                  className="flex-1 rounded-md border bg-background px-3 py-1.5 font-mono text-xs outline-none ring-ring focus:ring-2"
+                                  className={cn(
+                                    "flex-1 rounded-md border bg-background px-3 py-1.5 font-mono text-xs outline-none ring-ring focus:ring-2",
+                                    accountDestCheck &&
+                                      !accountDestCheck.can_clone &&
+                                      "border-amber-500/60 focus:border-amber-500 focus:ring-amber-500/20",
+                                    accountDestCheck &&
+                                      accountDestCheck.can_clone &&
+                                      accountDestCheck.exists &&
+                                      "border-emerald-500/60",
+                                  )}
                                 />
                                 <button
                                   type="button"
@@ -978,6 +1188,77 @@ export function AddRepoDialog({
                                   {t("actions.browse", "Browse…")}
                                 </button>
                               </div>
+
+                              {/* Destination Validation Feedback */}
+                              {accountDest.trim() && (
+                                <div className="pt-1">
+                                  {checkingAccountDest ? (
+                                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                      <Loader2 className="size-3 animate-spin" />
+                                      <span>{t("addRepo.checkingDest", "Checking destination...")}</span>
+                                    </div>
+                                  ) : accountDestCheck?.exists && !accountDestCheck.is_empty ? (
+                                    <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                                      <AlertTriangle className="size-3.5 shrink-0 mt-0.5 text-amber-500" />
+                                      <div className="flex-1 space-y-1.5">
+                                        <p className="leading-relaxed">
+                                          {accountDestCheck.is_dir
+                                            ? t(
+                                                "addRepo.destNotEmpty",
+                                                "Destination folder already exists and is not empty. Please choose an empty folder or subfolder.",
+                                              )
+                                            : t(
+                                                "addRepo.destIsFile",
+                                                "Destination path already exists and is a file.",
+                                              )}
+                                        </p>
+                                        {(() => {
+                                          if (!selectedRepo) return null;
+                                          const canAppend =
+                                            getFileName(accountDest).toLowerCase() !==
+                                            selectedRepo.name.toLowerCase();
+                                          if (!canAppend) return null;
+                                          return (
+                                            <div>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setAccountDest(
+                                                    buildTargetPath(
+                                                      accountDest,
+                                                      selectedRepo.name,
+                                                    ),
+                                                  );
+                                                }}
+                                                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-medium text-amber-950 dark:text-amber-100 transition-colors cursor-pointer shadow-2xs"
+                                              >
+                                                <Plus className="size-3" />
+                                                <span>
+                                                  {t(
+                                                    "addRepo.appendSubfolder",
+                                                    "Append '{{name}}' subfolder",
+                                                    { name: selectedRepo.name },
+                                                  )}
+                                                </span>
+                                              </button>
+                                            </div>
+                                          );
+                                        })()}
+                                      </div>
+                                    </div>
+                                  ) : accountDestCheck?.exists && accountDestCheck.is_empty ? (
+                                    <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                                      <CheckCircle2 className="size-3" />
+                                      <span>{t("addRepo.destEmptyReady", "Folder is empty and ready for clone")}</span>
+                                    </div>
+                                  ) : accountDestCheck && !accountDestCheck.exists ? (
+                                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                      <span className="size-1.5 rounded-full bg-emerald-500/70 inline-block" />
+                                      <span>{t("addRepo.destWillBeCreated", "New folder will be created")}</span>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              )}
                             </div>
 
                             <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
@@ -1015,6 +1296,7 @@ export function AddRepoDialog({
                 <AnimatePresence>
                   {cloneProgress && (
                     <motion.div
+                      key="clone-progress-panel"
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       exit={{ opacity: 0, height: 0 }}
@@ -1101,9 +1383,16 @@ export function AddRepoDialog({
                       disabled={
                         busy ||
                         (tab === "local" && !dest.trim()) ||
-                        (tab === "clone" && (!url.trim() || !dest.trim())) ||
+                        (tab === "clone" &&
+                          (!url.trim() ||
+                            !dest.trim() ||
+                            checkingCloneDest ||
+                            cloneDestCheck?.can_clone === false)) ||
                         (tab === "account" &&
-                          (!selectedRepo || !accountDest.trim()))
+                          (!selectedRepo ||
+                            !accountDest.trim() ||
+                            checkingAccountDest ||
+                            accountDestCheck?.can_clone === false))
                       }
                       className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 cursor-pointer shadow-xs transition-all"
                     >

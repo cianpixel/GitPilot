@@ -518,6 +518,76 @@ pub async fn commit(input: CommitInput) -> CommandResult<String> {
     .await
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CloneDestCheck {
+    pub path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_empty: bool,
+    pub can_clone: bool,
+    pub reason: Option<String>,
+}
+
+#[tauri::command]
+pub async fn check_clone_destination(dest: String) -> CommandResult<CloneDestCheck> {
+    blocking(move || -> CommandResult<CloneDestCheck> {
+        let trimmed = dest.trim();
+        if trimmed.is_empty() {
+            return Ok(CloneDestCheck {
+                path: dest,
+                exists: false,
+                is_dir: false,
+                is_empty: true,
+                can_clone: false,
+                reason: Some("Path is empty".to_string()),
+            });
+        }
+        let p = PathBuf::from(trimmed);
+        if !p.exists() {
+            return Ok(CloneDestCheck {
+                path: trimmed.to_string(),
+                exists: false,
+                is_dir: false,
+                is_empty: true,
+                can_clone: true,
+                reason: None,
+            });
+        }
+        if !p.is_dir() {
+            return Ok(CloneDestCheck {
+                path: trimmed.to_string(),
+                exists: true,
+                is_dir: false,
+                is_empty: false,
+                can_clone: false,
+                reason: Some("Path exists and is a file, not a directory.".to_string()),
+            });
+        }
+        let mut read_dir = std::fs::read_dir(&p).map_err(gc::GitError::Io)?;
+        let is_empty = read_dir.next().is_none();
+        if is_empty {
+            Ok(CloneDestCheck {
+                path: trimmed.to_string(),
+                exists: true,
+                is_dir: true,
+                is_empty: true,
+                can_clone: true,
+                reason: None,
+            })
+        } else {
+            Ok(CloneDestCheck {
+                path: trimmed.to_string(),
+                exists: true,
+                is_dir: true,
+                is_empty: false,
+                can_clone: false,
+                reason: Some("Directory is not empty.".to_string()),
+            })
+        }
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn clone(state: State<'_, AppState>, input: CloneInput) -> CommandResult<()> {
     let creds = resolve_credentials(&state, input.account_id.as_deref());

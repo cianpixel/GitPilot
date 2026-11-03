@@ -93,6 +93,7 @@ fn main() {
             commands::repos::commit,
             commands::repos::clone,
             commands::repos::clone_with_progress,
+            commands::repos::check_clone_destination,
             commands::repos::cancel_clone,
             commands::repos::branch_info,
             commands::repos::git_identity,
