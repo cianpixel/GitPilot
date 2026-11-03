@@ -13,13 +13,21 @@ import {
 } from "lucide-react";
 import type { SftpProfile, SftpServer } from "@/lib/ipc";
 import { confirmAction } from "@/lib/confirm";
+import { useRepoStore } from "@/features/repos/store";
 import { useSftpStore } from "./store";
 import { SftpFolderBrowserModal } from "./SftpFolderBrowserModal";
+import { SftpLocalFolderBrowserModal } from "./SftpLocalFolderBrowserModal";
 import { SftpServerModal } from "./SftpServerModal";
-import { cleanPath, cleanRelPath } from "@/lib/utils";
+import {
+  cleanPath,
+  cleanRelPath,
+  getEffectiveLocalPath,
+  getFileName,
+} from "@/lib/utils";
 
 interface SftpProfileModalProps {
   repoId: string | null;
+  repoPath?: string | null;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -36,8 +44,9 @@ const DEFAULT_IGNORE_PATTERNS = [
   ".user.ini",
 ].join("\n");
 
-export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalProps) {
+export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProfileModalProps) {
   const { t } = useTranslation();
+  const repos = useRepoStore((s) => s.repos);
   const {
     servers,
     editingProfile,
@@ -52,15 +61,21 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
   const [name, setName] = useState("");
   const [serverId, setServerId] = useState<string>("");
   const [remotePath, setRemotePath] = useState("/");
+  const [localPath, setLocalPath] = useState("");
   const [ignorePatterns, setIgnorePatterns] = useState(DEFAULT_IGNORE_PATTERNS);
   const [targetRepoId, setTargetRepoId] = useState<string | null>(repoId);
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState(false);
+  const [isLocalFolderBrowserOpen, setIsLocalFolderBrowserOpen] = useState(false);
+
+  const matchedRepo = repos.find((r) => r.id === (targetRepoId || repoId));
+  const currentRepoPath = repoPath || matchedRepo?.path || "";
 
   useEffect(() => {
     if (editingProfile) {
       setName(editingProfile.name);
       setServerId(editingProfile.server_id || servers[0]?.id || "");
       setRemotePath(editingProfile.remote_path || "/");
+      setLocalPath(editingProfile.local_path || "");
       setTargetRepoId(editingProfile.repo_id);
       const raw = editingProfile.ignore_patterns || DEFAULT_IGNORE_PATTERNS;
       const formatted = raw
@@ -73,15 +88,21 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
       setName("");
       setServerId(servers[0]?.id || "");
       setRemotePath("/");
+      setLocalPath("");
       setTargetRepoId(repoId);
       setIgnorePatterns(DEFAULT_IGNORE_PATTERNS);
     }
     setIsFolderBrowserOpen(false);
+    setIsLocalFolderBrowserOpen(false);
   }, [editingProfile, isOpen, repoId, servers]);
 
   if (!isOpen) return null;
 
   const selectedServer = servers.find((s) => s.id === serverId);
+
+  const handleBrowseLocal = () => {
+    setIsLocalFolderBrowserOpen(true);
+  };
 
   const buildProfileData = (): SftpProfile | null => {
     if (!selectedServer) return null;
@@ -94,12 +115,21 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
 
     const normalizedRemotePath = cleanPath(remotePath) || "/";
 
+    const trimmedLocal = localPath.trim();
+    const normalizedLocalPath =
+      !trimmedLocal || trimmedLocal === "." || trimmedLocal === "/"
+        ? null
+        : (/^[a-zA-Z]:/.test(trimmedLocal.replace(/\\/g, "/")) || (trimmedLocal.startsWith("/") && !currentRepoPath)
+            ? cleanPath(trimmedLocal)
+            : cleanRelPath(trimmedLocal)) || null;
+
     return {
       id: editingProfile ? editingProfile.id : crypto.randomUUID(),
       server_id: selectedServer.id,
       repo_id: targetRepoId,
       name: name.trim() || `${selectedServer.name} (${normalizedRemotePath})`,
       remote_path: normalizedRemotePath,
+      local_path: normalizedLocalPath,
       ignore_patterns: cleanIgnore,
       created_at: editingProfile ? editingProfile.created_at : now,
       updated_at: now,
@@ -261,7 +291,56 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
               />
             </div>
 
-            {/* 3. Remote Path + Browse Button */}
+            {/* 3. Local Directory (Repository Subfolder) + Browse Button */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-medium text-foreground flex items-center gap-1.5">
+                  <FolderGit2 className="size-3.5 text-primary" />
+                  <span>{t("sftp.localPath", "Local Source Directory")}</span>
+                </label>
+                <span className="text-[10px] text-muted-foreground">
+                  {t("sftp.localPathHint", "Subfolder in repository to sync (leave blank for repository root)")}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Folder className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+                  <input
+                    type="text"
+                    placeholder={
+                      currentRepoPath
+                        ? `e.g. dist, build, public (leave blank for ${getFileName(currentRepoPath) || "repo root"})`
+                        : "e.g. dist, build, or leave blank for repo root"
+                    }
+                    value={localPath}
+                    onChange={(e) => setLocalPath(e.target.value)}
+                    className="w-full rounded-md border border-input bg-background pl-8 pr-3 py-2 text-xs focus:outline-hidden focus:ring-1 focus:ring-primary font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBrowseLocal}
+                  disabled={!currentRepoPath}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-md border border-input bg-background hover:bg-accent text-xs font-medium text-foreground disabled:opacity-50 transition-colors shrink-0 shadow-2xs cursor-pointer"
+                  title={t("sftp.browseLocal", "Browse local folder in repository...")}
+                >
+                  <FolderSearch className="size-3.5 text-primary" />
+                  <span>{t("common.browse", "Browse...")}</span>
+                </button>
+              </div>
+              {currentRepoPath && (
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground font-mono truncate">
+                  <span className="text-[10px] uppercase font-semibold text-muted-foreground/80 tracking-wider">
+                    {t("sftp.targetLocal", "Mapped Path")}:
+                  </span>
+                  <span className="text-foreground/90 font-medium truncate">
+                    {getEffectiveLocalPath(currentRepoPath, localPath)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Remote Path + Browse Button */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="font-medium text-foreground">
@@ -397,6 +476,20 @@ export function SftpProfileModal({ isOpen, onClose, repoId }: SftpProfileModalPr
           onSelect={(selected) => {
             setRemotePath(selected);
             setIsFolderBrowserOpen(false);
+          }}
+        />
+      )}
+
+      {/* Local Folder Browser Modal */}
+      {isLocalFolderBrowserOpen && currentRepoPath && (
+        <SftpLocalFolderBrowserModal
+          isOpen={isLocalFolderBrowserOpen}
+          repoPath={currentRepoPath}
+          initialPath={localPath}
+          onClose={() => setIsLocalFolderBrowserOpen(false)}
+          onSelect={(selected) => {
+            setLocalPath(selected);
+            setIsLocalFolderBrowserOpen(false);
           }}
         />
       )}

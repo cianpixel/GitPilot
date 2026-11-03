@@ -298,3 +298,28 @@ export function isLineEndingsDiffOnly(a?: string | null, b?: string | null): boo
   return Boolean(a && b && a !== b && areContentsEqual(a, b));
 }
 
+/**
+ * Resolves the effective local path for an SFTP profile given a repository's root path and an optional local subfolder/path.
+ * - If localPath is empty, ".", or "/", returns cleanPath(repoPath).
+ * - If localPath is an absolute path (Windows drive letter or leading root slash), returns cleanPath(localPath).
+ * - Otherwise, joins repoPath with cleanRelPath(localPath).
+ */
+export function getEffectiveLocalPath(repoPath?: string | null, localPath?: string | null): string {
+  const cleanBase = cleanPath(repoPath);
+  const trimmed = (localPath || "").trim();
+  if (!trimmed || trimmed === "." || trimmed === "/") {
+    return cleanBase;
+  }
+  const normalizedSlashes = trimmed.replace(/\\/g, "/");
+  // Check for absolute path (e.g. "C:/...", "D:/..." or starting with "/" on Unix when repoPath starts with "/")
+  const isAbsolute =
+    /^[a-zA-Z]:/.test(normalizedSlashes) ||
+    (normalizedSlashes.startsWith("/") && (!cleanBase || cleanBase.startsWith("/")));
+
+  if (isAbsolute) {
+    return cleanPath(normalizedSlashes);
+  }
+  return joinPath(cleanBase, cleanRelPath(normalizedSlashes));
+}
+
+

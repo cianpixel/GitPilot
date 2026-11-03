@@ -6,7 +6,7 @@ import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSettingsStore } from "@/app/settings";
 import i18n from "@/lib/i18n";
-import { cleanPath, cleanRelPath, joinPath, normalizePath, normalizeRelPath, stripPrefix } from "@/lib/path";
+import { cleanPath, cleanRelPath, getEffectiveLocalPath, joinPath, normalizePath, normalizeRelPath, stripPrefix } from "@/lib/path";
 
 export interface SftpProgressInfo {
   file: string;
@@ -1208,15 +1208,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     recompareSingleFile: async (relativePath: string, localBase?: string) => {
-      const { activeProfileId } = get();
+      const { activeProfileId, profiles } = get();
       if (!activeProfileId) return;
       const cleanRel = cleanRelPath(relativePath);
       if (!cleanRel) return;
 
-      const base =
-        localBase ||
-        useRepoStore.getState().repos.find((r) => r.id === useRepoStore.getState().activeRepoId)?.path ||
-        "";
+      const profile = profiles.find((p) => p.id === activeProfileId);
+      const activeRepoPath = useRepoStore.getState().repos.find((r) => r.id === useRepoStore.getState().activeRepoId)?.path || "";
+      const base = localBase || getEffectiveLocalPath(activeRepoPath, profile?.local_path) || "";
       if (!base) return;
 
       try {

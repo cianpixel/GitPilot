@@ -28,6 +28,7 @@ impl SftpServerRecord {
             repo_id: None,
             name: self.name.clone(),
             remote_path: "/".to_string(),
+            local_path: None,
             ignore_patterns: String::new(),
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -50,6 +51,8 @@ pub struct SftpProfileRecord {
     pub repo_id: Option<String>,
     pub name: String,
     pub remote_path: String,
+    #[serde(default)]
+    pub local_path: Option<String>,
     pub ignore_patterns: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -111,6 +114,7 @@ fn row_to_profile(row: &Row<'_>) -> rusqlite::Result<SftpProfileRecord> {
         repo_id: row.get("repo_id")?,
         name: row.get("name")?,
         remote_path: row.get("remote_path")?,
+        local_path: row.get("local_path").ok().flatten(),
         ignore_patterns: row.get("ignore_patterns")?,
         created_at,
         updated_at,
@@ -202,7 +206,7 @@ pub fn list_profiles(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfile
         let mut out = Vec::new();
         if let Some(rid) = repo_id {
             let mut stmt = c.prepare(
-                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.local_path, p.ignore_patterns, p.created_at, p.updated_at,
                         s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
                  FROM sftp_profiles p
                  JOIN sftp_servers s ON p.server_id = s.id
@@ -215,7 +219,7 @@ pub fn list_profiles(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfile
             }
         } else {
             let mut stmt = c.prepare(
-                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+                "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.local_path, p.ignore_patterns, p.created_at, p.updated_at,
                         s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
                  FROM sftp_profiles p
                  JOIN sftp_servers s ON p.server_id = s.id
@@ -233,7 +237,7 @@ pub fn list_profiles(db: &Db, repo_id: Option<&str>) -> DbResult<Vec<SftpProfile
 pub fn get_profile(db: &Db, id: &str) -> DbResult<Option<SftpProfileRecord>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.ignore_patterns, p.created_at, p.updated_at,
+            "SELECT p.id, p.server_id, p.repo_id, p.name, p.remote_path, p.local_path, p.ignore_patterns, p.created_at, p.updated_at,
                     s.name AS server_name, s.host, s.port, s.username, s.auth_type, s.key_path, s.password, s.passphrase
              FROM sftp_profiles p
              JOIN sftp_servers s ON p.server_id = s.id
@@ -247,13 +251,14 @@ pub fn get_profile(db: &Db, id: &str) -> DbResult<Option<SftpProfileRecord>> {
 pub fn upsert_profile(db: &Db, profile: &SftpProfileRecord) -> DbResult<()> {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, ignore_patterns, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, local_path, ignore_patterns, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                 server_id = excluded.server_id,
                 repo_id = excluded.repo_id,
                 name = excluded.name,
                 remote_path = excluded.remote_path,
+                local_path = excluded.local_path,
                 ignore_patterns = excluded.ignore_patterns,
                 updated_at = excluded.updated_at",
             params![
@@ -262,6 +267,7 @@ pub fn upsert_profile(db: &Db, profile: &SftpProfileRecord) -> DbResult<()> {
                 profile.repo_id,
                 profile.name,
                 profile.remote_path,
+                profile.local_path,
                 profile.ignore_patterns,
                 profile.created_at.to_rfc3339(),
                 profile.updated_at.to_rfc3339(),

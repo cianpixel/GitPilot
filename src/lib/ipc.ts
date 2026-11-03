@@ -1216,6 +1216,7 @@ export interface SftpProfile {
   repo_id: string | null;
   name: string;
   remote_path: string;
+  local_path?: string | null;
   ignore_patterns: string;
   created_at: string;
   updated_at: string;

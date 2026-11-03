@@ -24,7 +24,7 @@ import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "./store";
 import { useTerminalStore } from "@/features/terminal/store";
 import { useSettingsStore } from "@/app/settings";
-import { cn } from "@/lib/utils";
+import { cn, getEffectiveLocalPath } from "@/lib/utils";
 import type { SftpProfile } from "@/lib/ipc";
 import { SftpProfileModal } from "./SftpProfileModal";
 import { SftpCompareTable } from "./SftpCompareTable";
@@ -98,6 +98,9 @@ export function SftpPane() {
   }, [repoPath, repoId, detectVsCodeConfig, profiles]);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
+  const effectiveLocalBase = useMemo(() => {
+    return getEffectiveLocalPath(repoPath, activeProfile?.local_path);
+  }, [repoPath, activeProfile?.local_path]);
 
   const { stats, totalFiles } = useMemo(() => {
     let modified = 0;
@@ -193,7 +196,7 @@ export function SftpPane() {
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.host})
+                  {p.name} ({p.local_path ? `${p.local_path} → ` : ""}{p.host})
                 </option>
               ))}
             </select>
@@ -266,10 +269,10 @@ export function SftpPane() {
 
           {activeProfile && (
             <button
-              disabled={isScanning || isTransferring || !repoPath}
+              disabled={isScanning || isTransferring || !effectiveLocalBase}
               onClick={() => {
                 if (subView === "compare") {
-                  scanCompare(repoPath);
+                  scanCompare(effectiveLocalBase);
                 } else {
                   useSftpStore.getState().clearRemoteCache(activeProfile.id);
                 }
@@ -385,7 +388,7 @@ export function SftpPane() {
                     const mode = e.target.value as "size_mtime" | "size_only" | "checksum";
                     if (mode !== sftpCompareMode) {
                       setSftpCompareMode(mode);
-                      if (repoPath) scanCompare(repoPath);
+                      if (effectiveLocalBase) scanCompare(effectiveLocalBase);
                     }
                   }}
                   title={t("sftp.compareModeHint", "Comparison mode: Size+Time, Size only, or SHA256 Hash")}
@@ -409,8 +412,8 @@ export function SftpPane() {
               <div className="flex items-center gap-1.5 shrink-0">
                 {hasUpChanges && (
                   <button
-                    disabled={isScanning || isTransferring || !repoPath}
-                    onClick={() => syncUp(repoPath)}
+                    disabled={isScanning || isTransferring || !effectiveLocalBase}
+                    onClick={() => syncUp(effectiveLocalBase)}
                     title={`Sync Up (${stats.modified + stats.localOnly}) - ${t("sftp.syncUpHint", "Upload all modified and local-only files")}`}
                     className="flex items-center gap-1 px-2 py-0.5 rounded border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
@@ -423,8 +426,8 @@ export function SftpPane() {
                 )}
                 {hasDownChanges && (
                   <button
-                    disabled={isScanning || isTransferring || !repoPath}
-                    onClick={() => syncDown(repoPath)}
+                    disabled={isScanning || isTransferring || !effectiveLocalBase}
+                    onClick={() => syncDown(effectiveLocalBase)}
                     title={`Sync Down (${stats.modified + stats.remoteOnly}) - ${t("sftp.syncDownHint", "Download all modified and remote-only files")}`}
                     className="flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-[11px] font-medium cursor-pointer transition-all shadow-2xs disabled:opacity-50 whitespace-nowrap"
                   >
@@ -654,7 +657,7 @@ export function SftpPane() {
               <div className="flex items-center gap-1.5">
                 <button
                   disabled={isTransferring}
-                  onClick={() => uploadSelected(repoPath)}
+                  onClick={() => uploadSelected(effectiveLocalBase)}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent hover:text-foreground text-foreground text-[11px] font-medium transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   <ArrowUpRight className="size-3 text-primary" />
@@ -662,7 +665,7 @@ export function SftpPane() {
                 </button>
                 <button
                   disabled={isTransferring}
-                  onClick={() => downloadSelected(repoPath)}
+                  onClick={() => downloadSelected(effectiveLocalBase)}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-background hover:bg-accent hover:text-foreground text-foreground text-[11px] font-medium transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   <ArrowDownLeft className="size-3 text-amber-500" />
@@ -676,14 +679,16 @@ export function SftpPane() {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {subView === "compare" ? (
               <SftpCompareTable
-                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}`}
-                localBase={repoPath}
-                onOpenDiff={(relPath) => useEditorStore.getState().openDiffTab(relPath)}
+                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}-${effectiveLocalBase}`}
+                localBase={effectiveLocalBase}
+                onOpenDiff={(relPath) =>
+                  useEditorStore.getState().openDiffTab(relPath, effectiveLocalBase)
+                }
               />
             ) : (
               <SftpRemoteTree
-                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}`}
-                localBase={repoPath}
+                key={`${repoId ?? "no-repo"}-${activeProfileId ?? "no-profile"}-${effectiveLocalBase}`}
+                localBase={effectiveLocalBase}
               />
             )}
           </div>
@@ -693,6 +698,7 @@ export function SftpPane() {
       {/* Profile Edit / Create Modal */}
       <SftpProfileModal
         repoId={repoId}
+        repoPath={repoPath}
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
       />

@@ -836,6 +836,14 @@ pub async fn sftp_detect_vscode_config(
                 .trim()
                 .to_string();
 
+            let local_path = val
+                .get("context")
+                .or_else(|| val.get("localPath"))
+                .or_else(|| val.get("local_path"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s != "." && s != "./");
+
             let ignore_patterns = if let Some(arr) = val.get("ignore").and_then(|v| v.as_array()) {
                 arr.iter()
                     .filter_map(|v| v.as_str())
@@ -866,6 +874,7 @@ pub async fn sftp_detect_vscode_config(
                 } else {
                     remote_path
                 },
+                local_path,
                 ignore_patterns: if ignore_patterns.is_empty() {
                     ".git,node_modules,target,dist,.DS_Store,.vscode,.idea".to_string()
                 } else {
