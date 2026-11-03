@@ -47,6 +47,7 @@ export {
   cleanRelPath,
   detectLineEnding,
   getDirName,
+  getEffectiveLocalPath,
   getFileExt,
   getFileName,
   getImageMimeType,

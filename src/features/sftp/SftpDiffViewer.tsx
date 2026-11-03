@@ -71,6 +71,8 @@ export function SftpDiffViewer({
   const [error, setError] = useState<string | null>(null);
   const [localContent, setLocalContent] = useState<string>("");
   const [remoteContent, setRemoteContent] = useState<string>("");
+  const [localExists, setLocalExists] = useState<boolean>(true);
+  const [remoteExists, setRemoteExists] = useState<boolean>(true);
   const [actionBusy, setActionBusy] = useState(false);
 
   // View preferences from centralized settings store
@@ -156,6 +158,10 @@ export function SftpDiffViewer({
   };
 
   const handleEditFile = () => {
+    if (!localExists) {
+      notify.info(t("sftp.cannotEditMissingLocal", "Download the file from server first to edit locally."));
+      return;
+    }
     if (onEditFile) {
       onEditFile(cleanRel, localContent);
     } else {
@@ -189,22 +195,33 @@ export function SftpDiffViewer({
       let localData: string | null = null;
       let localSz = 0;
       let isBin = false;
+      let locExists = false;
       try {
         const localRes = await ipc.repos.readFileContent(localBase, cleanRel);
-        localText = localRes.content;
-        localData = localRes.data_url ?? null;
-        localSz = localRes.size;
-        if (localRes.is_binary) isBin = true;
-      } catch {
-        localText = "(Local file does not exist)";
+        if (!localRes.exists) {
+          locExists = false;
+          localText = "";
+        } else {
+          locExists = true;
+          localText = localRes.content;
+          localData = localRes.data_url ?? null;
+          localSz = localRes.size;
+          if (localRes.is_binary) isBin = true;
+        }
+      } catch (e) {
+        console.warn("Failed to read local file:", e);
+        locExists = false;
+        localText = "";
       }
 
       // 2. Load remote content
       let remText = "";
       let remData: string | null = null;
       let remSz = 0;
+      let remExists = false;
       try {
         const remRes = await ipc.sftp.readRemoteFile(activeProfileId, remoteTarget);
+        remExists = true;
         remText = remRes.content;
         remSz = remRes.size;
         if (remRes.is_binary) {
@@ -214,9 +231,12 @@ export function SftpDiffViewer({
           }
         }
       } catch {
-        remText = "(Remote file does not exist on server)";
+        remExists = false;
+        remText = "";
       }
 
+      setLocalExists(locExists);
+      setRemoteExists(remExists);
       setLocalContent(localText);
       setRemoteContent(remText);
       setLocalDataUrl(localData);
@@ -596,7 +616,13 @@ export function SftpDiffViewer({
                   <span className="font-semibold text-foreground/80 truncate">
                     ◀ {t("sftp.localWorkspace", "Local Workspace")}
                   </span>
-                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
+                  {!localExists ? (
+                    <span className="text-[10px] text-amber-500 font-medium bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/30">
+                      {t("sftp.fileNotOnLocal", "Not on Local")}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
+                  )}
                 </div>
                 {localLineEnding && (
                   <span className="shrink-0 rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
@@ -609,7 +635,13 @@ export function SftpDiffViewer({
                   <span className="font-semibold text-foreground/80 truncate">
                     {t("sftp.remoteServer", "Remote SFTP Server")} ▶
                   </span>
-                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
+                  {!remoteExists ? (
+                    <span className="text-[10px] text-purple-500 font-medium bg-purple-500/10 px-1.5 py-0.2 rounded border border-purple-500/30">
+                      {t("sftp.fileNotOnRemote", "Not on Server")}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
+                  )}
                 </div>
                 {remoteLineEnding && (
                   <span
@@ -634,7 +666,13 @@ export function SftpDiffViewer({
             <>
               <div className="flex items-center gap-1.5 text-blue-500">
                 <span className="font-semibold text-foreground/80 truncate">◀ {t("sftp.localWorkspace", "Local Workspace")}</span>
-                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
+                {!localExists ? (
+                  <span className="text-[10px] text-amber-500 font-medium bg-amber-500/10 px-1.5 py-0.2 rounded border border-amber-500/30">
+                    {t("sftp.fileNotOnLocal", "Not on Local")}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.original", "Original")})</span>
+                )}
                 {localLineEnding && (
                   <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-muted/80 text-muted-foreground/90 border border-border/50">
                     {localLineEnding}
@@ -643,7 +681,13 @@ export function SftpDiffViewer({
               </div>
               <div className="flex items-center gap-1.5 text-emerald-500">
                 <span className="font-semibold text-foreground/80 truncate">{t("sftp.remoteServer", "Remote SFTP Server")} ▶</span>
-                <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
+                {!remoteExists ? (
+                  <span className="text-[10px] text-purple-500 font-medium bg-purple-500/10 px-1.5 py-0.2 rounded border border-purple-500/30">
+                    {t("sftp.fileNotOnRemote", "Not on Server")}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground/60 hidden sm:inline">({t("diff.modified", "Modified")})</span>
+                )}
                 {remoteLineEnding && (
                   <span
                     className={cn(

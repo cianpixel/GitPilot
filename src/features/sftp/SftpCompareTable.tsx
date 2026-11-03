@@ -702,6 +702,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                     height: `${ROW_HEIGHT}px`,
                     paddingLeft: `${row.depth * 14 + 6}px`,
                   }}
+                  onClick={() => onOpenDiff(item.relative_path)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -730,7 +731,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                     </div>
                     <FileIcon name={row.name} isDir={false} />
                     <span
-                      className="truncate text-foreground"
+                      className="truncate text-foreground hover:underline"
                       title={item.relative_path}
                     >
                       {treeViewMode === "tree" ? row.name : item.relative_path}
@@ -744,19 +745,23 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                     </span>
 
                     <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">
-                      {item.status === "modified" && (
-                        <button
-                          onClick={() => onOpenDiff(item.relative_path)}
-                          title={t("sftp.viewDiff", "View Diff")}
-                          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                        >
-                          <Eye className="size-3.5 text-primary" />
-                        </button>
-                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenDiff(item.relative_path);
+                        }}
+                        title={t("sftp.viewDiff", "View Diff")}
+                        className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                      >
+                        <Eye className="size-3.5 text-primary" />
+                      </button>
                       {(item.status === "modified" || item.status === "local_only") && (
                         <button
                           disabled={isTransferring}
-                          onClick={() => uploadSingle(localBase, item.relative_path)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            uploadSingle(localBase, item.relative_path);
+                          }}
                           title={t("sftp.upload", "Upload to Server")}
                           className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-muted transition-colors cursor-pointer"
                         >
@@ -766,7 +771,10 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
                       {(item.status === "modified" || item.status === "remote_only") && (
                         <button
                           disabled={isTransferring}
-                          onClick={() => downloadSingle(localBase, item.relative_path)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadSingle(localBase, item.relative_path);
+                          }}
                           title={t("sftp.download", "Download from Server")}
                           className="p-1 rounded text-muted-foreground hover:text-amber-500 hover:bg-muted transition-colors cursor-pointer"
                         >
@@ -822,15 +830,13 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
             </div>
           )}
 
-          {contextMenu.item.status === "modified" && (
-            <button
-              onClick={closeMenuAnd(() => onOpenDiff(contextMenu.item.relative_path))}
-              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
-            >
-              <Eye className="size-3.5 text-primary" />
-              <span>{t("sftp.viewDiff", "View Diff")}</span>
-            </button>
-          )}
+          <button
+            onClick={closeMenuAnd(() => onOpenDiff(contextMenu.item.relative_path))}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
+          >
+            <Eye className="size-3.5 text-primary" />
+            <span>{t("sftp.viewDiff", "View Diff")}</span>
+          </button>
 
           {(contextMenu.item.status === "modified" || contextMenu.item.status === "local_only") && (
             <button

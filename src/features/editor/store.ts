@@ -23,6 +23,7 @@ export interface EditorTab {
   size?: number;
   isRemote?: boolean;
   isDiff?: boolean;
+  localBase?: string;
 }
 
 export type WorkspaceViewMode = "changes" | "explorer" | "search" | "sftp";
@@ -67,7 +68,7 @@ interface EditorState {
     size?: number,
     isRemote?: boolean,
   ) => void;
-  openDiffTab: (relativePath: string) => void;
+  openDiffTab: (relativePath: string, localBase?: string) => void;
   closeTab: (path: string, isRemote?: boolean) => void;
   closeOtherTabs: (path: string, isRemote?: boolean) => void;
   closeAllTabs: (scope?: "local" | "remote" | "current") => void;
@@ -507,7 +508,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  openDiffTab: (relativePath: string) => {
+  openDiffTab: (relativePath: string, localBase?: string) => {
     const state = get();
     const cleanRel = cleanRelPath(relativePath);
     const diffPath = `diff:${cleanRel}`;
@@ -517,7 +518,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (isRemoteTarget) {
       const existing = state.remoteOpenTabs.find((t) => t.path === diffPath);
       if (existing) {
-        set({ activeRemoteTabPath: diffPath });
+        if (localBase && existing.localBase !== localBase) {
+          set({
+            remoteOpenTabs: state.remoteOpenTabs.map((t) =>
+              t.path === diffPath ? { ...t, localBase } : t,
+            ),
+            activeRemoteTabPath: diffPath,
+          });
+        } else {
+          set({ activeRemoteTabPath: diffPath });
+        }
         return;
       }
       const newTab: EditorTab = {
@@ -525,6 +535,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         title: `${fileName} (Diff)`,
         isDiff: true,
         isRemote: true,
+        localBase,
       };
       set({
         remoteOpenTabs: [...state.remoteOpenTabs, newTab],
@@ -533,7 +544,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } else {
       const existing = state.openTabs.find((t) => t.path === diffPath);
       if (existing) {
-        set({ activeTabPath: diffPath, tabsByRepo: syncRepoTabs(state, state.openTabs, diffPath) });
+        if (localBase && existing.localBase !== localBase) {
+          const nextTabs = state.openTabs.map((t) =>
+            t.path === diffPath ? { ...t, localBase } : t,
+          );
+          set({ activeTabPath: diffPath, openTabs: nextTabs, tabsByRepo: syncRepoTabs(state, nextTabs, diffPath) });
+        } else {
+          set({ activeTabPath: diffPath, tabsByRepo: syncRepoTabs(state, state.openTabs, diffPath) });
+        }
         return;
       }
       const newTab: EditorTab = {
@@ -541,6 +559,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         title: `${fileName} (Diff)`,
         isDiff: true,
         isRemote: false,
+        localBase,
       };
       const nextTabs = [...state.openTabs, newTab];
       set({

@@ -279,6 +279,22 @@ pub async fn read_file_content(
     revision: Option<String>,
 ) -> CommandResult<gc::FileContent> {
     blocking(move || -> CommandResult<_> {
+        let is_working_copy = matches!(
+            revision.as_deref(),
+            None | Some("working_tree") | Some("workdir")
+        );
+
+        // When reading the working tree copy, read directly from disk using `repo_path`.
+        // This ensures working-copy reads are exact and handles subdirectories or custom
+        // SFTP local_path folders without git2 repo discovery distorting the relative path.
+        if is_working_copy {
+            return Ok(gc::diff::read_file_content_direct(
+                &repo_path,
+                &path,
+                revision.as_deref(),
+            )?);
+        }
+
         if !gc::RepoHandle::is_repo(&repo_path) {
             Ok(gc::diff::read_file_content_direct(
                 &repo_path,

@@ -32,7 +32,7 @@ import { useIsDark } from "@/app/theme";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn, formatBytes } from "@/lib/utils";
-import { cleanPath, cleanRelPath, stripPrefix, pathsEqual } from "@/lib/path";
+import { cleanPath, cleanRelPath, stripPrefix, pathsEqual, getEffectiveLocalPath, joinPath } from "@/lib/path";
 
 interface Props {
   repoPath: string;
@@ -171,6 +171,17 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const downloadSingle = useSftpStore((s) => s.downloadSingle);
   const isTransferring = useSftpStore((s) => s.isTransferring);
   const activeTransfer = useSftpStore((s) => s.activeTransfer);
+  const activeProfileId = useSftpStore((s) => s.activeProfileId);
+  const sftpProfiles = useSftpStore((s) => s.profiles);
+  const activeProfile = useMemo(
+    () => sftpProfiles.find((p) => p.id === activeProfileId),
+    [sftpProfiles, activeProfileId],
+  );
+
+  const effectiveLocalBase = useMemo(
+    () => getEffectiveLocalPath(repoPath, activeProfile?.local_path),
+    [repoPath, activeProfile?.local_path],
+  );
 
   const {
     openFile,
@@ -1226,13 +1237,16 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         ) : activeTab.isDiff ? (
           <SftpDiffViewer
             key={activeTab.path}
-            localBase={repoPath}
+            localBase={activeTab.localBase || effectiveLocalBase}
             relativePath={activeTab.path.replace(/^diff:/, "")}
             onClose={() => closeTab(activeTab.path)}
             onFileSaved={onFileSaved}
             onEditFile={(path, content) => {
-              closeTab(path, true);
-              openFile(path, content || undefined, false, false, undefined, undefined, false);
+              closeTab(activeTab.path, true);
+              const targetRepoRelPath = activeProfile?.local_path
+                ? joinPath(activeProfile.local_path, path)
+                : path;
+              openFile(targetRepoRelPath, content || undefined, false, false, undefined, undefined, false);
               useEditorStore.getState().setViewMode("explorer");
             }}
           />
