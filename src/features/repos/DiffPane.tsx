@@ -1299,19 +1299,6 @@ export function DiffPane({
           syncHunkWidgetsRef.current();
         });
 
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ, () => {
-          handleUndoHunkRef.current();
-        });
-        editor.addCommand(
-          monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
-          () => {
-            handleRedoHunkRef.current();
-          },
-        );
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY, () => {
-          handleRedoHunkRef.current();
-        });
-
         // Immediately attach current models
         updateModelsRef.current(
           contentRef.current.original,
@@ -1377,41 +1364,7 @@ export function DiffPane({
     };
   }, [removeAllWidgets, clearHoverDecorations]);
 
-  // Keyboard shortcuts: Ctrl+Z (Undo last revert), Ctrl+Y / Ctrl+Shift+Z (Redo)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target as HTMLElement)?.isContentEditable
-      ) {
-        return;
-      }
-      const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
-      const modKey = isMac ? e.metaKey : e.ctrlKey;
-      if (!modKey) return;
 
-      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
-        if ((repoUndoStacks.get(repoPath)?.length ?? 0) > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          handleUndoHunkRef.current();
-        }
-      } else if (
-        (e.key.toLowerCase() === "z" && e.shiftKey) ||
-        e.key.toLowerCase() === "y"
-      ) {
-        if ((repoRedoStacks.get(repoPath)?.length ?? 0) > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          handleRedoHunkRef.current();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [repoPath]);
   // Resync hunk widgets when active file, content, or targets change
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1487,9 +1440,6 @@ export function DiffPane({
             >
               <Undo2 className="size-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
               <span>{t("diff.undoLastRevert", "Undo last revert (restore code)")}</span>
-              <kbd className="ml-1 rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground border border-border/50">
-                Ctrl+Z
-              </kbd>
             </button>
             <span className="text-[11px] text-muted-foreground/70">
               {t("diff.undoHint", "You recently reverted code in this repository")}
