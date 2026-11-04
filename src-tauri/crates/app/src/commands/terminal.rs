@@ -104,6 +104,7 @@ pub fn new_terminal_registry() -> TerminalRegistry {
     Arc::new(Mutex::new(HashMap::new()))
 }
 
+#[cfg(target_os = "windows")]
 fn find_executable_in_path(exe_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
