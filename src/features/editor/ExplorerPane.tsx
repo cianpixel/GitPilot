@@ -39,6 +39,7 @@ import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 import { cleanPath, cleanRelPath, joinPath, pathsEqual, getFileName } from "@/lib/path";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
+import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { useDropRoutingStore } from "@/lib/dropRouting";
 
 interface TreeNode {
@@ -94,6 +95,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   const [searching, setSearching] = useState(false);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const { menuRef: contextMenuRef, style: contextMenuStyle } = useContextMenuAutoPosition(contextMenu);
 
   // Selection state for multi-select (Ctrl+Click / Ctrl+RightClick)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -1901,12 +1903,10 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       {/* Context Menu (Single or Multi-select) */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           onClick={(e) => e.stopPropagation()}
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 200),
-            top: Math.min(contextMenu.y, window.innerHeight - 280),
-          }}
-          className="fixed z-50 min-w-[185px] rounded-md border bg-popover p-1 shadow-lg text-xs"
+          style={contextMenuStyle}
+          className="fixed z-50 min-w-[185px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
           {contextMenu.isBackground ? (
             <>

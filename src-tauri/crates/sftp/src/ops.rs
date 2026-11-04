@@ -607,8 +607,7 @@ pub fn compare_workspace(
         let num_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
-            .min(8)
-            .max(1);
+            .clamp(1, 8);
 
         if num_threads <= 1 || files_to_hash.len() < 10 {
             for (rel, path) in files_to_hash {
