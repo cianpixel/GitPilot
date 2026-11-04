@@ -28,6 +28,7 @@ import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
 import { formatActiveDocument } from "./formatCode";
+import { computeLineChanges, createGutterDecorations } from "./diffGutter";
 import { useIsDark } from "@/app/theme";
 import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { notify } from "@/lib/toast";
@@ -261,6 +262,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     };
   }, [pendingReveal, activeTabPath, tryExecutePendingReveal]);
   const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
+  const gutterDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const headContentCacheRef = useRef<Map<string, string | null>>(new Map());
+  const gutterDebounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const promptingPathsRef = useRef<Set<string>>(new Set());
   const isSettingModelRef = useRef(false);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -744,6 +748,69 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
 
+  // Compute and update Git Gutter / Change Lines in Monaco editor
+  const updateGutterDecorations = useCallback(
+    async (contentOverride?: string) => {
+      const editor = editorRef.current;
+      if (!editor || !gutterDecorationsRef.current) return;
+
+      const curTab = activeTabRef.current;
+      const curPath = activeTabPathRef.current;
+      if (!curTab || curTab.isImage || curTab.isDiff || !curPath) {
+        gutterDecorationsRef.current?.clear();
+        return;
+      }
+
+      const model = editor.getModel();
+      if (!model || model.isDisposed()) {
+        gutterDecorationsRef.current?.clear();
+        return;
+      }
+
+      const currentText = contentOverride ?? model.getValue();
+
+      let baseText = "";
+
+      if (isSftpRef.current) {
+        // SFTP: Compare against originalContent loaded from server
+        baseText = curTab.originalContent ?? "";
+      } else if (repoPath) {
+        // Local Git repo: Compare against HEAD revision
+        const cleanRel = cleanRelPath(curPath);
+        const cacheKey = `${cleanPath(repoPath)}:::${cleanRel}`;
+
+        if (headContentCacheRef.current.has(cacheKey)) {
+          baseText = headContentCacheRef.current.get(cacheKey) ?? "";
+        } else {
+          try {
+            const res = await ipc.repos.readFileContent(repoPath, cleanRel, "HEAD");
+            if (res.exists) {
+              headContentCacheRef.current.set(cacheKey, res.content);
+              baseText = res.content;
+            } else {
+              // Untracked or missing in HEAD -> all lines are added
+              headContentCacheRef.current.set(cacheKey, null);
+              baseText = "";
+            }
+          } catch {
+            headContentCacheRef.current.set(cacheKey, null);
+            baseText = "";
+          }
+        }
+      } else {
+        baseText = curTab.originalContent ?? "";
+      }
+
+      // Guard against race conditions if active tab changed while fetching
+      if (activeTabPathRef.current !== curPath) return;
+
+      const changes = computeLineChanges(baseText, currentText);
+      const decs = createGutterDecorations(changes, monaco);
+      gutterDecorationsRef.current.set(decs);
+    },
+    [repoPath],
+  );
+
   // Sync Active Tab model into Monaco Editor
   const syncActiveModel = useCallback(
     (targetPath: string | null) => {
@@ -819,8 +886,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       if (document.activeElement?.closest("[data-editor-pane]")) {
         editor.focus();
       }
+
+      void updateGutterDecorations();
     },
-    [repoPath, isSftp],
+    [repoPath, isSftp, updateGutterDecorations],
   );
 
   // Instantiate or attach Monaco Editor (Stable container mount)
@@ -838,6 +907,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             "JetBrains Mono, Fira Code, Menlo, Monaco, Consolas, monospace",
           fontLigatures: true,
           lineNumbers: "on",
+          lineDecorationsWidth: 10,
           renderWhitespace: "selection",
           scrollbar: {
             vertical: "visible",
@@ -932,22 +1002,42 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
               updateDraftRef.current?.(curPath, model.getValue());
             }
           }, 250);
+
+          if (gutterDebounceTimerRef.current) {
+            clearTimeout(gutterDebounceTimerRef.current);
+          }
+          gutterDebounceTimerRef.current = setTimeout(() => {
+            void updateGutterDecorations();
+          }, 120);
         });
 
+        gutterDecorationsRef.current = editor.createDecorationsCollection([]);
         editorRef.current = editor;
 
         // Attach active model immediately upon editor mount
         syncActiveModel(activeTabPathRef.current);
       } else {
         // Unmount
+        if (gutterDebounceTimerRef.current) {
+          clearTimeout(gutterDebounceTimerRef.current);
+          gutterDebounceTimerRef.current = null;
+        }
+        gutterDecorationsRef.current?.clear();
+        gutterDecorationsRef.current = null;
         if (editorRef.current) {
           editorRef.current.dispose();
           editorRef.current = null;
         }
       }
     },
-    [syncActiveModel],
+    [syncActiveModel, updateGutterDecorations],
   );
+
+  // Invalidate HEAD cache and re-compute gutter on refreshKey (commit, checkout, stash, etc.)
+  useEffect(() => {
+    headContentCacheRef.current.clear();
+    void updateGutterDecorations();
+  }, [refreshKey, updateGutterDecorations]);
 
   // Sync WordWrap, Minimap and Theme dynamically without rebuilding editor
   useEffect(() => {

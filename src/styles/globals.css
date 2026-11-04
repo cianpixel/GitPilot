@@ -419,3 +419,47 @@
   background-color: rgba(2, 132, 199, 0.1) !important;
   border-left: 2px solid #0284c7 !important;
 }
+/* Monaco Editor Git Gutter (Change Lines - VS Code style) */
+.gitpilot-gutter-added {
+  border-left: 3px solid #22c55e !important;
+  box-sizing: border-box !important;
+  margin-left: 3px;
+  cursor: pointer;
+}
+
+.gitpilot-gutter-modified {
+  border-left: 3px solid #3b82f6 !important;
+  box-sizing: border-box !important;
+  margin-left: 3px;
+  cursor: pointer;
+}
+
+.gitpilot-gutter-deleted {
+  position: relative;
+  box-sizing: border-box !important;
+  cursor: pointer;
+}
+
+.gitpilot-gutter-deleted::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: -2px;
+  border-left: 4px solid #ef4444;
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  width: 0;
+  height: 0;
+}
+
+:root:not(.dark) .gitpilot-gutter-added {
+  border-left-color: #16a34a !important;
+}
+
+:root:not(.dark) .gitpilot-gutter-modified {
+  border-left-color: #2563eb !important;
+}
+
+:root:not(.dark) .gitpilot-gutter-deleted::after {
+  border-left-color: #dc2626;
+}

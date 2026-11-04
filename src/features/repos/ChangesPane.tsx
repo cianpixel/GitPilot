@@ -1417,7 +1417,7 @@ function TreeRow({
     <div className="flex flex-col">
       <div
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
-        className="group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-xs hover:bg-accent/40 transition-colors"
+        className="group relative flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-xs hover:bg-accent/40 transition-colors overflow-hidden"
         onClick={() => onToggleFolder(node.path)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -1468,92 +1468,96 @@ function TreeRow({
         ) : (
           <FolderOpen className="size-3.5 text-amber-500 shrink-0" />
         )}
-        <span className="font-mono text-xs font-medium truncate flex-1 text-foreground/90">
+        <span className="font-mono text-xs font-medium truncate flex-1 text-foreground/90 pr-8 group-hover:pr-[120px] transition-[padding] duration-150">
           {node.name}
         </span>
 
-        {isFolderBusy ? (
-          <span className="flex items-center gap-1 text-[10px] text-primary font-mono bg-primary/15 px-1.5 py-0.5 rounded animate-pulse shrink-0">
-            <Loader2 className="size-2.5 animate-spin" />
-            {folderBusyCount}/{node.allPaths.length}
-          </span>
-        ) : (
-          <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1 rounded shrink-0">
-            {node.allPaths.length}
-          </span>
-        )}
+        {/* Right controls: Hover action buttons + Folder count badge */}
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+          {/* Hover Quick Action Buttons */}
+          <div className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 transition-opacity duration-150">
+            {onUnstagePaths && (
+              <button
+                type="button"
+                disabled={isFolderBusy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUnstagePaths(targetPaths);
+                }}
+                className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100 cursor-pointer"
+                title={t("actions.unstageAll", "Unstage folder")}
+              >
+                {isFolderBusy ? (
+                  <Loader2 className="size-2.5 animate-spin text-primary" />
+                ) : (
+                  <Minus className="size-2.5" />
+                )}
+              </button>
+            )}
+            {onStagePaths && (
+              <button
+                type="button"
+                disabled={isFolderBusy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onStagePaths(targetPaths);
+                }}
+                className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100 cursor-pointer"
+                title={t("actions.stageAll", "Stage folder")}
+              >
+                {isFolderBusy ? (
+                  <Loader2 className="size-2.5 animate-spin text-primary" />
+                ) : (
+                  <Plus className="size-2.5" />
+                )}
+              </button>
+            )}
+            {onDiscardPaths && (
+              <button
+                type="button"
+                disabled={isFolderBusy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDiscardPaths(node.allPaths);
+                }}
+                className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-amber-500 transition-all disabled:opacity-100 cursor-pointer"
+                title={t("changes.rollback", "Rollback Changes...")}
+              >
+                <Undo2 className="size-2.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onContextMenu?.(e, {
+                  x: e.clientX,
+                  y: e.clientY,
+                  type: "folder",
+                  path: node.path,
+                  paths: node.allPaths,
+                  isStaged: false,
+                });
+              }}
+              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
+              title={t("actions.moreActions", "More actions")}
+              aria-label={t("actions.moreActions", "More actions")}
+            >
+              <MoreHorizontal className="size-2.5" />
+            </button>
+          </div>
 
-        {/* Hover Quick Action Buttons */}
-        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
-          {onUnstagePaths && (
-            <button
-              type="button"
-              disabled={isFolderBusy}
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnstagePaths(targetPaths);
-              }}
-              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-              title={t("actions.unstageAll", "Unstage folder")}
-            >
-              {isFolderBusy ? (
-                <Loader2 className="size-2.5 animate-spin text-primary" />
-              ) : (
-                <Minus className="size-2.5" />
-              )}
-            </button>
+          {/* Folder item count badge (always visible at right edge) */}
+          {isFolderBusy ? (
+            <span className="flex items-center gap-1 text-[10px] text-primary font-mono bg-primary/15 px-1.5 py-0.5 rounded animate-pulse shrink-0 pointer-events-auto">
+              <Loader2 className="size-2.5 animate-spin" />
+              {folderBusyCount}/{node.allPaths.length}
+            </span>
+          ) : (
+            <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1 rounded shrink-0 pointer-events-auto">
+              {node.allPaths.length}
+            </span>
           )}
-          {onStagePaths && (
-            <button
-              type="button"
-              disabled={isFolderBusy}
-              onClick={(e) => {
-                e.stopPropagation();
-                onStagePaths(targetPaths);
-              }}
-              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all disabled:opacity-100"
-              title={t("actions.stageAll", "Stage folder")}
-            >
-              {isFolderBusy ? (
-                <Loader2 className="size-2.5 animate-spin text-primary" />
-              ) : (
-                <Plus className="size-2.5" />
-              )}
-            </button>
-          )}
-          {onDiscardPaths && (
-            <button
-              type="button"
-              disabled={isFolderBusy}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDiscardPaths(node.allPaths);
-              }}
-              className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-amber-500 transition-all disabled:opacity-100"
-              title={t("changes.rollback", "Rollback Changes...")}
-            >
-              <Undo2 className="size-2.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onContextMenu?.(e, {
-                x: e.clientX,
-                y: e.clientY,
-                type: "folder",
-                path: node.path,
-                paths: node.allPaths,
-                isStaged: false,
-              });
-            }}
-            className="flex size-4 shrink-0 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-all"
-            title={t("actions.moreActions", "More actions")}
-            aria-label={t("actions.moreActions", "More actions")}
-          >
-            <MoreHorizontal className="size-2.5" />
-          </button>
         </div>
       </div>
 
@@ -2246,7 +2250,7 @@ function Row({
       }}
       style={{ paddingLeft: indent !== undefined ? `${indent + 8}px` : undefined }}
       className={cn(
-        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors relative select-none",
+        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors relative select-none overflow-hidden",
         indent === undefined && "pl-[42px]",
         selected
           ? "bg-primary/15 ring-1 ring-primary/40"
@@ -2296,7 +2300,7 @@ function Row({
       {/* File glyph + filename & directory path */}
       <FileGlyph path={entry.path} />
       <div
-        className="flex flex-1 items-baseline gap-1.5 min-w-0 truncate text-xs"
+        className="flex flex-1 items-baseline gap-1.5 min-w-0 truncate text-xs pr-7 group-hover:pr-[96px] transition-[padding] duration-150"
         title={entry.path}
       >
         <span
@@ -2315,85 +2319,88 @@ function Row({
         )}
       </div>
 
-      {/* Hover Quick Action Buttons (Stage/Unstage, Rollback/Discard, More) */}
-      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
-        {entry.status === "staged" && onUnstage && (
+      {/* Right controls: Hover action buttons + Status badge */}
+      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+        {/* Hover Quick Action Buttons (Stage/Unstage, Rollback/Discard, More) */}
+        <div className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 transition-opacity duration-150">
+          {entry.status === "staged" && onUnstage && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onUnstage();
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
+              title={t("actions.unstage", "Unstage file")}
+            >
+              {busy ? (
+                <Loader2 className="size-3 animate-spin text-primary" />
+              ) : (
+                <Minus className="size-3" />
+              )}
+            </button>
+          )}
+
+          {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStage();
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
+              title={t("actions.stage", "Stage file")}
+            >
+              {busy ? (
+                <Loader2 className="size-3 animate-spin text-primary" />
+              ) : (
+                <Plus className="size-3" />
+              )}
+            </button>
+          )}
+
+          {onDiscard && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDiscard();
+              }}
+              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-amber-500 text-muted-foreground transition-all cursor-pointer"
+              title={t("changes.rollback", "Rollback Changes...")}
+            >
+              <Undo2 className="size-3" />
+            </button>
+          )}
+
           <button
             type="button"
-            disabled={busy}
             onClick={(e) => {
               e.stopPropagation();
-              onUnstage();
+              onContextMenu?.(e);
             }}
-            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
-            title={t("actions.unstage", "Unstage file")}
+            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
+            title={t("actions.moreActions", "More actions")}
+            aria-label={t("actions.moreActions", "More actions")}
           >
-            {busy ? (
-              <Loader2 className="size-3 animate-spin text-primary" />
-            ) : (
-              <Minus className="size-3" />
-            )}
+            <MoreHorizontal className="size-3" />
           </button>
-        )}
+        </div>
 
-        {(entry.status === "unstaged" || entry.status === "untracked") && onStage && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation();
-              onStage();
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
-            title={t("actions.stage", "Stage file")}
-          >
-            {busy ? (
-              <Loader2 className="size-3 animate-spin text-primary" />
-            ) : (
-              <Plus className="size-3" />
-            )}
-          </button>
-        )}
-
-        {onDiscard && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation();
-              onDiscard();
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-amber-500 text-muted-foreground transition-all"
-            title={t("changes.rollback", "Rollback Changes...")}
-          >
-            <Undo2 className="size-3" />
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onContextMenu?.(e);
-          }}
-          className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all"
-          title={t("actions.moreActions", "More actions")}
-          aria-label={t("actions.moreActions", "More actions")}
+        {/* Subtle status badge (always visible at right edge) */}
+        <span
+          className={cn(
+            "w-4 text-center shrink-0 font-mono text-xs select-none pointer-events-auto",
+            badge.className,
+          )}
+          title={badge.tooltip}
         >
-          <MoreHorizontal className="size-3" />
-        </button>
+          {badge.letter}
+        </span>
       </div>
-
-      {/* Subtle status badge */}
-      <span
-        className={cn(
-          "w-4 text-center shrink-0 font-mono text-xs select-none",
-          badge.className,
-        )}
-        title={badge.tooltip}
-      >
-        {badge.letter}
-      </span>
     </motion.div>
   );
 }

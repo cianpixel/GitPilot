@@ -1147,7 +1147,7 @@ export function TerminalPane({
                     key={sess.id}
                     onClick={() => setActiveSession(sess.id)}
                     className={cn(
-                      "group flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                      "group relative flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer overflow-hidden",
                       isActive
                         ? "bg-accent text-foreground font-medium"
                         : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -1169,7 +1169,7 @@ export function TerminalPane({
                           )}
                         />
                       )}
-                      <div className="flex flex-col min-w-0 flex-1">
+                      <div className="flex flex-col min-w-0 flex-1 pr-0 group-hover:pr-11 transition-[padding] duration-150">
                         <span className="truncate leading-tight">{sess.title}</span>
                         {sess.repoName && (
                           <span className="truncate text-[10px] text-muted-foreground/80 font-mono leading-tight">
@@ -1179,14 +1179,20 @@ export function TerminalPane({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    {/* Action buttons: only visible on hover like VS Code */}
+                    <div
+                      className={cn(
+                        "absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5",
+                        "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity duration-150",
+                      )}
+                    >
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           restartSession(sess.id);
                         }}
-                        className="rounded p-1 text-muted-foreground/80 hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                        className="rounded p-1 text-muted-foreground/80 hover:bg-foreground/10 hover:text-foreground transition-colors cursor-pointer"
                         title={t("terminal.restart", "Restart")}
                       >
                         <RotateCcw className="size-3" />
