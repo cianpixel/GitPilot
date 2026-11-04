@@ -330,6 +330,50 @@ pub async fn unstage(input: StageInput) -> CommandResult<()> {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct StageHunkInput {
+    pub repo_path: String,
+    pub patch: String,
+    #[serde(default)]
+    pub reverse: bool,
+}
+
+#[tauri::command]
+pub async fn stage_hunk(input: StageHunkInput) -> CommandResult<()> {
+    blocking(move || -> CommandResult<_> {
+        let mut cmd = gc::silent_command("git");
+        cmd.current_dir(&input.repo_path);
+        cmd.arg("apply");
+        cmd.arg("--cached");
+        cmd.arg("--unidiff-zero");
+        if input.reverse {
+            cmd.arg("--reverse");
+        }
+        cmd.arg("-");
+
+        use std::io::Write;
+        use std::process::Stdio;
+        cmd.stdin(Stdio::piped());
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+
+        let mut child = cmd.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(input.patch.as_bytes())?;
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(CommandError::Git(format!(
+                "Failed to stage block: {}",
+                stderr.trim()
+            )));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
 pub struct DiscardInput {
     pub repo_path: String,
     pub paths: Vec<String>,

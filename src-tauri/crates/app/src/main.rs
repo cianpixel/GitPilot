@@ -85,6 +85,7 @@ fn main() {
             commands::repos::read_file_content,
             commands::repos::stage,
             commands::repos::unstage,
+            commands::repos::stage_hunk,
             commands::repos::discard_changes,
             commands::repos::ignore_path,
             commands::repos::delete_files,

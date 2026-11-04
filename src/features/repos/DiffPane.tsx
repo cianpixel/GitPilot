@@ -8,6 +8,8 @@ import {
   Columns,
   Square,
   ArrowDown,
+  Undo2,
+  Redo2,
   ArrowUp,
   FileCode,
   FileX,
@@ -101,6 +103,152 @@ function mergeDiffList(
     return item;
   });
   return allSame ? prev : merged;
+}
+
+/**
+ * Reverts a single diff hunk from original model back into modified model.
+ * Handles pure addition, pure deletion, and replacement/modification.
+ */
+function applyHunkRevert(
+  origModel: monaco.editor.ITextModel,
+  modModel: monaco.editor.ITextModel,
+  change: monaco.editor.ILineChange,
+) {
+  const oStart = change.originalStartLineNumber;
+  const oEnd = change.originalEndLineNumber;
+  const mStart = change.modifiedStartLineNumber;
+  const mEnd = change.modifiedEndLineNumber;
+  const modelEol = modModel.getEOL();
+
+  // Case 1: Pure Addition (lines exist only in modified model) -> delete from modified
+  if (oEnd === 0 && mEnd > 0) {
+    const lineCount = modModel.getLineCount();
+    let range: monaco.Range;
+    if (mEnd < lineCount) {
+      range = new monaco.Range(mStart, 1, mEnd + 1, 1);
+    } else if (mStart > 1) {
+      const prevLineMaxCol = modModel.getLineMaxColumn(mStart - 1);
+      range = new monaco.Range(mStart - 1, prevLineMaxCol, mEnd, modModel.getLineMaxColumn(mEnd));
+    } else {
+      range = new monaco.Range(1, 1, mEnd, modModel.getLineMaxColumn(mEnd));
+    }
+    modModel.pushEditOperations([], [{ range, text: "" }], () => null);
+    return;
+  }
+
+  // Extract original content lines
+  const origLines: string[] = [];
+  for (let l = oStart; l <= oEnd; l++) {
+    origLines.push(origModel.getLineContent(l));
+  }
+  const origText = origLines.join(modelEol);
+
+  // Case 2: Pure Deletion (lines existed in original, deleted in modified) -> restore into modified
+  if (oEnd > 0 && mEnd === 0) {
+    let range: monaco.Range;
+    let textToInsert: string;
+    if (mStart === 0) {
+      range = new monaco.Range(1, 1, 1, 1);
+      textToInsert = modModel.getValueLength() === 0 ? origText : origText + modelEol;
+    } else {
+      const maxCol = modModel.getLineMaxColumn(mStart);
+      range = new monaco.Range(mStart, maxCol, mStart, maxCol);
+      textToInsert = modelEol + origText;
+    }
+    modModel.pushEditOperations([], [{ range, text: textToInsert }], () => null);
+    return;
+  }
+
+  // Case 3: Replacement / Modification (lines exist in both) -> replace with original lines
+  if (oEnd > 0 && mEnd > 0) {
+    const range = new monaco.Range(mStart, 1, mEnd, modModel.getLineMaxColumn(mEnd));
+    modModel.pushEditOperations([], [{ range, text: origText }], () => null);
+  }
+}
+
+/**
+ * Builds a unified diff patch for a single hunk so Git can stage or unstage it.
+ */
+interface HunkHistoryEntry {
+  filePath: string;
+  contentBefore: string;
+  contentAfter: string;
+}
+
+// Repository-level persistent Undo/Redo history for reverted diff hunks
+const repoUndoStacks = new Map<string, HunkHistoryEntry[]>();
+const repoRedoStacks = new Map<string, HunkHistoryEntry[]>();
+const MAX_UNDO_ENTRIES = 50;
+
+function pushRepoUndo(repoPath: string, entry: HunkHistoryEntry) {
+  let stack = repoUndoStacks.get(repoPath);
+  if (!stack) {
+    stack = [];
+    repoUndoStacks.set(repoPath, stack);
+  }
+  stack.push(entry);
+  if (stack.length > MAX_UNDO_ENTRIES) {
+    stack.shift();
+  }
+  repoRedoStacks.set(repoPath, []);
+}
+
+function popRepoUndo(repoPath: string): HunkHistoryEntry | undefined {
+  const stack = repoUndoStacks.get(repoPath);
+  return stack?.pop();
+}
+
+function pushRepoRedo(repoPath: string, entry: HunkHistoryEntry) {
+  let stack = repoRedoStacks.get(repoPath);
+  if (!stack) {
+    stack = [];
+    repoRedoStacks.set(repoPath, stack);
+  }
+  stack.push(entry);
+  if (stack.length > MAX_UNDO_ENTRIES) {
+    stack.shift();
+  }
+}
+
+function popRepoRedo(repoPath: string): HunkHistoryEntry | undefined {
+  const stack = repoRedoStacks.get(repoPath);
+  return stack?.pop();
+}
+function buildHunkPatch(
+  filePath: string,
+  origModel: monaco.editor.ITextModel,
+  modModel: monaco.editor.ITextModel,
+  change: monaco.editor.ILineChange,
+): string {
+  const normPath = filePath.replace(/\\/g, "/");
+  const oStart = change.originalStartLineNumber;
+  const oEnd = change.originalEndLineNumber;
+  const mStart = change.modifiedStartLineNumber;
+  const mEnd = change.modifiedEndLineNumber;
+
+  const oCount = oEnd === 0 ? 0 : oEnd - oStart + 1;
+  const mCount = mEnd === 0 ? 0 : mEnd - mStart + 1;
+
+  const lines: string[] = [
+    `diff --git a/${normPath} b/${normPath}`,
+    `--- a/${normPath}`,
+    `+++ b/${normPath}`,
+    `@@ -${oStart},${oCount} +${mStart},${mCount} @@`,
+  ];
+
+  if (oCount > 0) {
+    for (let l = oStart; l <= oEnd; l++) {
+      lines.push(`-${origModel.getLineContent(l)}`);
+    }
+  }
+
+  if (mCount > 0) {
+    for (let l = mStart; l <= mEnd; l++) {
+      lines.push(`+${modModel.getLineContent(l)}`);
+    }
+  }
+
+  return lines.join("\n") + "\n";
 }
 
 interface Props {
@@ -594,6 +742,411 @@ export function DiffPane({
   const modelLangRef = useRef<string | null>(null);
 
   const jumpCleanupRef = useRef<(() => void) | null>(null);
+  const isRevertingRef = useRef(false);
+  const hunkWidgetsRef = useRef<monaco.editor.IGlyphMarginWidget[]>([]);
+  const hoverDecorationsRef = useRef<{ orig: string[]; mod: string[] }>({ orig: [], mod: [] });
+  const diffListenerRef = useRef<monaco.IDisposable | null>(null);
+
+  const [canUndoHunk, setCanUndoHunk] = useState(() =>
+    repoPath ? (repoUndoStacks.get(repoPath)?.length ?? 0) > 0 : false,
+  );
+  const [canRedoHunk, setCanRedoHunk] = useState(() =>
+    repoPath ? (repoRedoStacks.get(repoPath)?.length ?? 0) > 0 : false,
+  );
+
+  // Sync canUndo/canRedo state when repoPath changes
+  useEffect(() => {
+    if (!repoPath) {
+      setCanUndoHunk(false);
+      setCanRedoHunk(false);
+    } else {
+      setCanUndoHunk((repoUndoStacks.get(repoPath)?.length ?? 0) > 0);
+      setCanRedoHunk((repoRedoStacks.get(repoPath)?.length ?? 0) > 0);
+    }
+  }, [repoPath]);
+
+  const canHunkActions = useMemo(() => {
+    return (
+      !commitContext &&
+      activeStatus !== "deleted" &&
+      !isBinary &&
+      !isImageFile &&
+      Boolean(activePath && repoPath)
+    );
+  }, [commitContext, activeStatus, isBinary, isImageFile, activePath, repoPath]);
+
+  const canHunkActionsRef = useRef(canHunkActions);
+  useEffect(() => {
+    canHunkActionsRef.current = canHunkActions;
+  }, [canHunkActions]);
+
+  const clearHoverDecorations = useCallback(() => {
+    const editor = diffEditorRef.current;
+    if (!editor) return;
+    if (hoverDecorationsRef.current.orig.length > 0) {
+      try {
+        editor.getOriginalEditor().deltaDecorations(hoverDecorationsRef.current.orig, []);
+      } catch {
+        // ignore
+      }
+      hoverDecorationsRef.current.orig = [];
+    }
+    if (hoverDecorationsRef.current.mod.length > 0) {
+      try {
+        editor.getModifiedEditor().deltaDecorations(hoverDecorationsRef.current.mod, []);
+      } catch {
+        // ignore
+      }
+      hoverDecorationsRef.current.mod = [];
+    }
+  }, []);
+
+  const removeAllWidgets = useCallback(() => {
+    const modEditor = diffEditorRef.current?.getModifiedEditor();
+    if (modEditor && hunkWidgetsRef.current.length > 0) {
+      for (const w of hunkWidgetsRef.current) {
+        try {
+          modEditor.removeGlyphMarginWidget(w);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    hunkWidgetsRef.current = [];
+  }, []);
+
+  const handleUndoHunk = useCallback(async () => {
+    if (isRevertingRef.current || !repoPath) return;
+    const entry = popRepoUndo(repoPath);
+    if (!entry) return;
+
+    pushRepoRedo(repoPath, entry);
+    setCanUndoHunk((repoUndoStacks.get(repoPath)?.length ?? 0) > 0);
+    setCanRedoHunk(true);
+
+    isRevertingRef.current = true;
+    try {
+      await ipc.editor.saveFile(repoPath, entry.filePath, entry.contentBefore);
+
+      // If active diff is currently viewing this file, update Monaco model in-place
+      if (entry.filePath === activePath) {
+        const modModel = modelsRef.current.modified;
+        if (modModel && !modModel.isDisposed()) {
+          modModel.setValue(entry.contentBefore);
+        }
+        loadedContentRef.current.modified = entry.contentBefore;
+        setModifiedContent(entry.contentBefore);
+      }
+
+      // Re-focus the restored file and refresh Git status so it immediately re-appears in diffList
+      onFocusPath?.(entry.filePath);
+      onRefresh?.();
+
+      notify.success(t("diff.blockRestored", "Restored code block"), {
+        action: {
+          label: t("diff.redo", "Redo"),
+          onClick: () => {
+            handleRedoHunkRef.current?.();
+          },
+        },
+        duration: 8000,
+      });
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      isRevertingRef.current = false;
+    }
+  }, [repoPath, activePath, t, onFocusPath, onRefresh]);
+
+  const handleRedoHunk = useCallback(async () => {
+    if (isRevertingRef.current || !repoPath) return;
+    const entry = popRepoRedo(repoPath);
+    if (!entry) return;
+
+    pushRepoUndo(repoPath, entry);
+    setCanUndoHunk(true);
+    setCanRedoHunk((repoRedoStacks.get(repoPath)?.length ?? 0) > 0);
+
+    isRevertingRef.current = true;
+    try {
+      await ipc.editor.saveFile(repoPath, entry.filePath, entry.contentAfter);
+
+      // If active diff is currently viewing this file, update Monaco model in-place
+      if (entry.filePath === activePath) {
+        const modModel = modelsRef.current.modified;
+        if (modModel && !modModel.isDisposed()) {
+          modModel.setValue(entry.contentAfter);
+        }
+        loadedContentRef.current.modified = entry.contentAfter;
+        setModifiedContent(entry.contentAfter);
+      }
+
+      // Re-focus the file and refresh Git status
+      onFocusPath?.(entry.filePath);
+      onRefresh?.();
+
+      notify.success(t("diff.blockReverted", "Reverted code block"), {
+        action: {
+          label: t("diff.undo", "Undo"),
+          onClick: () => {
+            handleUndoHunkRef.current?.();
+          },
+        },
+        duration: 8000,
+      });
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      isRevertingRef.current = false;
+    }
+  }, [repoPath, activePath, t, onFocusPath, onRefresh]);
+
+  const handleUndoHunkRef = useRef(handleUndoHunk);
+  useEffect(() => {
+    handleUndoHunkRef.current = handleUndoHunk;
+  }, [handleUndoHunk]);
+
+  const handleRedoHunkRef = useRef(handleRedoHunk);
+  useEffect(() => {
+    handleRedoHunkRef.current = handleRedoHunk;
+  }, [handleRedoHunk]);
+
+  const handleRevertHunk = useCallback(
+    async (change: monaco.editor.ILineChange) => {
+      if (isRevertingRef.current) return;
+      const editor = diffEditorRef.current;
+      const origModel = modelsRef.current.original;
+      const modModel = modelsRef.current.modified;
+      if (!editor || !origModel || !modModel || !repoPath || !activePath) return;
+
+      const prevContent = modModel.getValue();
+      isRevertingRef.current = true;
+      try {
+        applyHunkRevert(origModel, modModel, change);
+        const newContent = modModel.getValue();
+
+        if (prevContent === newContent) return;
+
+        pushRepoUndo(repoPath, {
+          filePath: activePath,
+          contentBefore: prevContent,
+          contentAfter: newContent,
+        });
+        setCanUndoHunk(true);
+        setCanRedoHunk(false);
+
+        await ipc.editor.saveFile(repoPath, activePath, newContent);
+
+        loadedContentRef.current.modified = newContent;
+        setModifiedContent(newContent);
+
+        notify.success(t("diff.blockReverted", "Reverted code block"), {
+          action: {
+            label: t("diff.undo", "Undo"),
+            onClick: () => {
+              handleUndoHunkRef.current?.();
+            },
+          },
+          duration: 8000,
+        });
+        onRefresh?.();
+      } catch (err) {
+        notify.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        isRevertingRef.current = false;
+      }
+    },
+    [repoPath, activePath, t, onRefresh],
+  );
+
+  const handleStageHunk = useCallback(
+    async (change: monaco.editor.ILineChange) => {
+      if (isRevertingRef.current) return;
+      const editor = diffEditorRef.current;
+      const origModel = modelsRef.current.original;
+      const modModel = modelsRef.current.modified;
+      if (!editor || !origModel || !modModel || !repoPath || !activePath) return;
+
+      isRevertingRef.current = true;
+      try {
+        const patch = buildHunkPatch(activePath, origModel, modModel, change);
+        const isUnstaging = target === "index_vs_head";
+        await ipc.repos.stageHunk(repoPath, patch, isUnstaging);
+
+        notify.success(
+          isUnstaging
+            ? t("diff.blockUnstaged", "Unstaged code block")
+            : t("diff.blockStaged", "Staged code block"),
+        );
+        onRefresh?.();
+      } catch (err) {
+        notify.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        isRevertingRef.current = false;
+      }
+    },
+    [repoPath, activePath, target, t, onRefresh],
+  );
+
+  const syncHunkWidgets = useCallback(() => {
+    const editor = diffEditorRef.current;
+    if (!editor) return;
+
+    removeAllWidgets();
+    clearHoverDecorations();
+
+    if (!canHunkActionsRef.current) return;
+
+    const lineChanges = editor.getLineChanges();
+    const origModel = modelsRef.current.original;
+    const modModel = modelsRef.current.modified;
+    if (!lineChanges || lineChanges.length === 0 || !origModel || !modModel) return;
+
+    const modEditor = editor.getModifiedEditor();
+    const origEditor = editor.getOriginalEditor();
+    if (!modEditor || !origEditor) return;
+
+    const modLineCount = modModel.getLineCount();
+    const isUnstaging = target === "index_vs_head";
+    const newWidgets: monaco.editor.IGlyphMarginWidget[] = [];
+
+    lineChanges.forEach((change, idx) => {
+      const targetLine = Math.min(
+        Math.max(1, change.modifiedStartLineNumber > 0 ? change.modifiedStartLineNumber : 1),
+        modLineCount,
+      );
+
+      const widgetId = `gitpilot-hunk-actions-${idx}-${change.modifiedStartLineNumber}-${change.modifiedEndLineNumber}`;
+
+      const wrapperNode = document.createElement("div");
+      wrapperNode.className = "gitpilot-hunk-wrapper";
+
+      const pillNode = document.createElement("div");
+      pillNode.className = "gitpilot-hunk-actions-pill";
+
+      // Top button: Revert Block (Arrow Right)
+      const revertBtn = document.createElement("button");
+      revertBtn.type = "button";
+      revertBtn.className = "gitpilot-hunk-action-btn";
+      revertBtn.setAttribute("aria-label", t("diff.revertBlockTooltip", "Revert Block"));
+      revertBtn.innerHTML = `
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <polyline points="13 5 20 12 13 19"></polyline>
+        </svg>
+        <span class="gitpilot-hunk-tooltip">${t("diff.revertBlockTooltip", "Revert Block")}</span>
+      `;
+
+      // Bottom button: Stage Block (Plus) or Unstage Block (Minus)
+      const stageBtn = document.createElement("button");
+      stageBtn.type = "button";
+      stageBtn.className = "gitpilot-hunk-action-btn";
+      const stageTooltipText = isUnstaging
+        ? t("diff.unstageBlockTooltip", "Unstage Block")
+        : t("diff.stageBlockTooltip", "Stage Block");
+      stageBtn.setAttribute("aria-label", stageTooltipText);
+      stageBtn.innerHTML = isUnstaging
+        ? `
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+        </svg>
+        <span class="gitpilot-hunk-tooltip">${stageTooltipText}</span>
+      `
+        : `
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="4" x2="12" y2="20"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+        </svg>
+        <span class="gitpilot-hunk-tooltip">${stageTooltipText}</span>
+      `;
+
+      const onMouseEnter = () => {
+        const origDecs: monaco.editor.IModelDeltaDecoration[] = [];
+        const modDecs: monaco.editor.IModelDeltaDecoration[] = [];
+
+        if (change.originalEndLineNumber > 0 && !origModel.isDisposed()) {
+          origDecs.push({
+            range: new monaco.Range(
+              change.originalStartLineNumber,
+              1,
+              change.originalEndLineNumber,
+              origModel.getLineMaxColumn(change.originalEndLineNumber),
+            ),
+            options: {
+              isWholeLine: true,
+              className: "gitpilot-hunk-hover-highlight",
+            },
+          });
+        }
+
+        if (change.modifiedEndLineNumber > 0 && !modModel.isDisposed()) {
+          modDecs.push({
+            range: new monaco.Range(
+              change.modifiedStartLineNumber,
+              1,
+              change.modifiedEndLineNumber,
+              modModel.getLineMaxColumn(change.modifiedEndLineNumber),
+            ),
+            options: {
+              isWholeLine: true,
+              className: "gitpilot-hunk-hover-highlight",
+            },
+          });
+        }
+
+        clearHoverDecorations();
+        hoverDecorationsRef.current = {
+          orig: origEditor.deltaDecorations([], origDecs),
+          mod: modEditor.deltaDecorations([], modDecs),
+        };
+      };
+
+      pillNode.addEventListener("mouseenter", onMouseEnter);
+      pillNode.addEventListener("mouseleave", () => clearHoverDecorations());
+
+      revertBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        clearHoverDecorations();
+        handleRevertHunk(change);
+      });
+
+      stageBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        clearHoverDecorations();
+        handleStageHunk(change);
+      });
+
+      pillNode.appendChild(revertBtn);
+      pillNode.appendChild(stageBtn);
+      wrapperNode.appendChild(pillNode);
+
+      const widget: monaco.editor.IGlyphMarginWidget = {
+        getId: () => widgetId,
+        getDomNode: () => wrapperNode,
+        getPosition: () => ({
+          lane: monaco.editor.GlyphMarginLane.Center,
+          range: new monaco.Range(targetLine, 1, targetLine, 1),
+          zIndex: 50,
+        }),
+      };
+
+      try {
+        modEditor.addGlyphMarginWidget(widget);
+        newWidgets.push(widget);
+      } catch {
+        // ignore registration error if editor is being disposed
+      }
+    });
+
+    hunkWidgetsRef.current = newWidgets;
+  }, [removeAllWidgets, clearHoverDecorations, handleRevertHunk, handleStageHunk, target, t]);
+
+  const syncHunkWidgetsRef = useRef(syncHunkWidgets);
+  useEffect(() => {
+    syncHunkWidgetsRef.current = syncHunkWidgets;
+  }, [syncHunkWidgets]);
 
   // Update Diff Models safely:
   // - When updating content for the SAME file & language, update models in-place without resetting viewport/scroll.
@@ -655,8 +1208,10 @@ export function DiffPane({
       // Auto-jump to first diff using shared retry listener and timers
       jumpCleanupRef.current?.();
       jumpCleanupRef.current = scheduleAutoJumpToFirstDiff(editor);
+      removeAllWidgets();
+      clearHoverDecorations();
     },
-    [],
+    [removeAllWidgets, clearHoverDecorations],
   );
 
   const contentRef = useRef({
@@ -696,6 +1251,7 @@ export function DiffPane({
         const editor = monaco.editor.createDiffEditor(node, {
           readOnly: true,
           originalEditable: false,
+          glyphMargin: true,
           renderSideBySide: currentOpts.isSideBySide,
           ignoreTrimWhitespace: currentOpts.ignoreWhitespace,
           wordWrap: currentOpts.wordWrap ? "on" : "off",
@@ -731,6 +1287,31 @@ export function DiffPane({
         diffEditorRef.current = editor;
         monaco.editor.setTheme(currentTheme);
 
+        editor.getModifiedEditor().updateOptions({
+          glyphMargin: true,
+        });
+        editor.getOriginalEditor().updateOptions({
+          glyphMargin: false,
+        });
+
+        diffListenerRef.current?.dispose();
+        diffListenerRef.current = editor.onDidUpdateDiff(() => {
+          syncHunkWidgetsRef.current();
+        });
+
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyZ, () => {
+          handleUndoHunkRef.current();
+        });
+        editor.addCommand(
+          monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyZ,
+          () => {
+            handleRedoHunkRef.current();
+          },
+        );
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyY, () => {
+          handleRedoHunkRef.current();
+        });
+
         // Immediately attach current models
         updateModelsRef.current(
           contentRef.current.original,
@@ -740,6 +1321,10 @@ export function DiffPane({
         );
       } else {
         if (diffEditorRef.current) {
+          diffListenerRef.current?.dispose();
+          diffListenerRef.current = null;
+          removeAllWidgets();
+          clearHoverDecorations();
           diffEditorRef.current.setModel(null);
           if (modelsRef.current.original) {
             modelsRef.current.original.dispose();
@@ -756,7 +1341,7 @@ export function DiffPane({
         }
       }
     },
-    [],
+    [removeAllWidgets, clearHoverDecorations],
   );
 
   // Update Options & Theme dynamically
@@ -766,6 +1351,9 @@ export function DiffPane({
 
     const editor = diffEditorRef.current;
     if (!editor) return;
+    editor.getModifiedEditor().updateOptions({
+      glyphMargin: true,
+    });
     editor.updateOptions({
       renderSideBySide: isSideBySide,
       ignoreTrimWhitespace: ignoreWhitespace,
@@ -779,12 +1367,58 @@ export function DiffPane({
     updateModels(originalContent, modifiedContent, fileLang, activeFileKey);
   }, [originalContent, modifiedContent, fileLang, activeFileKey, updateModels]);
 
-  // Cleanup jump timers on unmount
+  // Cleanup jump timers, listeners, and widgets on unmount
   useEffect(() => {
     return () => {
       jumpCleanupRef.current?.();
+      diffListenerRef.current?.dispose();
+      removeAllWidgets();
+      clearHoverDecorations();
     };
-  }, []);
+  }, [removeAllWidgets, clearHoverDecorations]);
+
+  // Keyboard shortcuts: Ctrl+Z (Undo last revert), Ctrl+Y / Ctrl+Shift+Z (Redo)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target as HTMLElement)?.isContentEditable
+      ) {
+        return;
+      }
+      const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
+      const modKey = isMac ? e.metaKey : e.ctrlKey;
+      if (!modKey) return;
+
+      if (e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if ((repoUndoStacks.get(repoPath)?.length ?? 0) > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleUndoHunkRef.current();
+        }
+      } else if (
+        (e.key.toLowerCase() === "z" && e.shiftKey) ||
+        e.key.toLowerCase() === "y"
+      ) {
+        if ((repoRedoStacks.get(repoPath)?.length ?? 0) > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleRedoHunkRef.current();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [repoPath]);
+  // Resync hunk widgets when active file, content, or targets change
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      syncHunkWidgetsRef.current();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [canHunkActions, activePath, target, originalContent, modifiedContent]);
 
   const nextDiff = () => {
     const editor = diffEditorRef.current;
@@ -834,9 +1468,34 @@ export function DiffPane({
 
   if (!diffList || diffList.length === 0 || !activeFileDiff) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-        <FileCode className="size-8 opacity-40" />
-        <span className="text-sm font-medium">{t("diff.noDiff", "No changes to display")}</span>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground select-none">
+        <FileCode className="size-9 opacity-40" />
+        <div className="space-y-1">
+          <span className="text-sm font-medium text-foreground/80 block">
+            {t("diff.noDiff", "No changes to display")}
+          </span>
+          <span className="text-xs text-muted-foreground block">
+            {t("diff.workingTreeClean", "Working directory is clean")}
+          </span>
+        </div>
+        {canUndoHunk && (
+          <div className="mt-2 flex flex-col items-center gap-1.5 animate-in fade-in zoom-in-95 duration-200">
+            <button
+              type="button"
+              onClick={handleUndoHunk}
+              className="inline-flex items-center gap-2 rounded-md bg-secondary/80 hover:bg-secondary px-3.5 py-1.5 text-xs font-medium text-foreground transition-all shadow-sm border border-border/60 hover:border-border cursor-pointer group"
+            >
+              <Undo2 className="size-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
+              <span>{t("diff.undoLastRevert", "Undo last revert (restore code)")}</span>
+              <kbd className="ml-1 rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground border border-border/50">
+                Ctrl+Z
+              </kbd>
+            </button>
+            <span className="text-[11px] text-muted-foreground/70">
+              {t("diff.undoHint", "You recently reverted code in this repository")}
+            </span>
+          </div>
+        )}
       </div>
     );
   }
@@ -951,6 +1610,40 @@ export function DiffPane({
                 title={t("diff.nextFile", "Next file")}
               >
                 <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Undo / Redo Hunk Revert */}
+          {(canUndoHunk || canRedoHunk) && (
+            <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5 mr-1">
+              <button
+                type="button"
+                onClick={handleUndoHunk}
+                disabled={!canUndoHunk}
+                className={cn(
+                  "rounded p-1 transition-colors",
+                  canUndoHunk
+                    ? "text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer"
+                    : "text-muted-foreground/30 cursor-not-allowed",
+                )}
+                title={t("diff.undoHunkTooltip", "Undo block revert (Ctrl+Z)")}
+              >
+                <Undo2 className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedoHunk}
+                disabled={!canRedoHunk}
+                className={cn(
+                  "rounded p-1 transition-colors",
+                  canRedoHunk
+                    ? "text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer"
+                    : "text-muted-foreground/30 cursor-not-allowed",
+                )}
+                title={t("diff.redoHunkTooltip", "Redo block revert (Ctrl+Y)")}
+              >
+                <Redo2 className="size-3.5" />
               </button>
             </div>
           )}

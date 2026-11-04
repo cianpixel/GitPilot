@@ -247,3 +247,175 @@
   border-radius: 9999px;
   animation: searchIndeterminate 1.4s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite;
 }
+
+
+/* DiffPane: Revert Hunk Button & Highlight */
+/* Monaco Diff: Ensure margin layer floats above lines-content for tooltips */
+.monaco-diff-editor .margin,
+.monaco-editor .margin,
+.monaco-editor .margin-view-overlays,
+.monaco-editor .glyph-margin-widgets {
+  contain: none !important;
+  overflow: visible !important;
+  z-index: 35 !important;
+}
+
+/* Monaco Diff Hunk Action Pill & Tooltips (VS Code Style) */
+.gitpilot-hunk-wrapper {
+  overflow: visible !important;
+  pointer-events: none;
+}
+
+.gitpilot-hunk-actions-pill {
+  pointer-events: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 18px !important;
+  height: 36px !important;
+  background-color: #37373d;
+  border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  z-index: 50;
+  margin-top: 1px;
+  margin-left: 4px;
+  overflow: visible;
+}
+
+.gitpilot-hunk-action-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  outline: none;
+  color: #cccccc;
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.gitpilot-hunk-action-btn:first-child {
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+
+.gitpilot-hunk-action-btn:last-child {
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.gitpilot-hunk-action-btn:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+.gitpilot-hunk-action-btn:active {
+  background-color: rgba(255, 255, 255, 0.25);
+}
+
+/* Tooltip popup pointing directly to hovered button */
+.gitpilot-hunk-tooltip {
+  position: absolute;
+  left: calc(100% + 7px);
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: #1e1e1e;
+  color: #e5e7eb;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 99999;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+/* Tooltip arrow tail pointing left */
+.gitpilot-hunk-tooltip::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-right: 5px solid rgba(255, 255, 255, 0.18);
+}
+
+.gitpilot-hunk-tooltip::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-right: 4px solid #1e1e1e;
+}
+
+.gitpilot-hunk-action-btn:hover .gitpilot-hunk-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.gitpilot-hunk-hover-highlight {
+  background-color: rgba(56, 189, 248, 0.12) !important;
+  border-left: 2px solid #38bdf8 !important;
+}
+
+/* Light Theme */
+:root:not(.dark) .gitpilot-hunk-actions-pill {
+  background-color: #e4e4e7;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+:root:not(.dark) .gitpilot-hunk-action-btn {
+  color: #52525b;
+}
+
+:root:not(.dark) .gitpilot-hunk-action-btn:hover {
+  color: #09090b;
+  background-color: rgba(0, 0, 0, 0.08);
+}
+
+:root:not(.dark) .gitpilot-hunk-tooltip {
+  background-color: #ffffff;
+  color: #111827;
+  border-color: rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+:root:not(.dark) .gitpilot-hunk-tooltip::before {
+  border-right-color: rgba(0, 0, 0, 0.18);
+}
+
+:root:not(.dark) .gitpilot-hunk-tooltip::after {
+  border-right-color: #ffffff;
+}
+
+:root:not(.dark) .gitpilot-hunk-hover-highlight {
+  background-color: rgba(2, 132, 199, 0.1) !important;
+  border-left: 2px solid #0284c7 !important;
+}

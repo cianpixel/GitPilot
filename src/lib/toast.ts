@@ -6,8 +6,17 @@ import { toast } from "sonner";
 import { humanize as humanizeErr } from "@/lib/humanize";
 
 export const notify = {
-  success: (msg: string, opts?: { description?: string }) =>
-    toast.success(msg, opts),
+  success: (
+    msg: string,
+    opts?: {
+      description?: string;
+      action?: {
+        label: string;
+        onClick: (event?: unknown) => void;
+      };
+      duration?: number;
+    },
+  ) => toast.success(msg, opts),
   error: (msgOrErr: unknown, opts?: { description?: string }) => {
     const raw = typeof msgOrErr === "string" ? msgOrErr : notify.fromError(msgOrErr);
     return toast.error(humanizeErr(raw), opts);

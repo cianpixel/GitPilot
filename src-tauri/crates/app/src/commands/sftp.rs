@@ -216,6 +216,7 @@ pub async fn sftp_compare_workspace(
     hash_fallback_mtime: Option<bool>,
     hash_max_size_fallback: Option<String>,
     hash_ignore_exts_fallback: Option<String>,
+    hash_stream_fallback: Option<String>,
 ) -> CommandResult<Vec<sftp::FileCompareResult>> {
     let profile = resolve_profile(&state, &profile_id)?;
     let local_path = Path::new(&local_base).to_path_buf();
@@ -232,6 +233,7 @@ pub async fn sftp_compare_workspace(
             hash_fallback_mtime,
             hash_max_size_fallback.as_deref(),
             hash_ignore_exts_fallback.as_deref(),
+            hash_stream_fallback.as_deref(),
         )
     })
     .await

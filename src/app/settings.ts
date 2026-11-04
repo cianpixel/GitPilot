@@ -6,6 +6,8 @@ export type SftpBadgeStyle = "full" | "compact" | "icon_only";
 export type SftpCompareMode = "size_mtime" | "size_only" | "checksum";
 export type SftpHashFallbackMode = "size_mtime" | "size_only" | "skip";
 export const DEFAULT_SFTP_HASH_FALLBACK_MODE: SftpHashFallbackMode = "size_mtime";
+export type SftpHashStreamFallback = "fast_mtime" | "capped_5" | "always_stream";
+export const DEFAULT_SFTP_HASH_STREAM_FALLBACK: SftpHashStreamFallback = "fast_mtime";
 export const DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS =
   "png, jpg, jpeg, gif, webp, ico, svg, mp4, mp3, zip, tar, gz, 7z, pdf, exe, bin, dmg, iso, woff, woff2";
 export const DEFAULT_SFTP_HASH_MAX_SIZE_MB = 10;
@@ -63,6 +65,8 @@ interface SettingsState {
   setSftpHashMaxSizeFallback: (fallback: SftpHashFallbackMode) => void;
   sftpHashIgnoreExtsFallback: SftpHashFallbackMode;
   setSftpHashIgnoreExtsFallback: (fallback: SftpHashFallbackMode) => void;
+  sftpHashStreamFallback: SftpHashStreamFallback;
+  setSftpHashStreamFallback: (fallback: SftpHashStreamFallback) => void;
   sftpPreserveMtime: boolean;
   setSftpPreserveMtime: (preserve: boolean) => void;
 
@@ -179,6 +183,12 @@ function readStoredHashIgnoreExtsFallback(): SftpHashFallbackMode {
   const legacy = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_FALLBACK_MTIME);
   if (legacy === "false") return "size_only";
   return DEFAULT_SFTP_HASH_FALLBACK_MODE;
+}
+
+function readStoredHashStreamFallback(): SftpHashStreamFallback {
+  const v = localStorage.getItem(STORAGE_KEYS.SFTP_HASH_STREAM_FALLBACK);
+  if (v === "fast_mtime" || v === "capped_5" || v === "always_stream") return v;
+  return DEFAULT_SFTP_HASH_STREAM_FALLBACK;
 }
 
 function readStoredPreserveMtime(): boolean {
@@ -350,6 +360,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setSftpHashIgnoreExtsFallback: (fallback) => {
     localStorage.setItem(STORAGE_KEYS.SFTP_HASH_IGNORE_EXTS_FALLBACK, fallback);
     set({ sftpHashIgnoreExtsFallback: fallback });
+  },
+  sftpHashStreamFallback: readStoredHashStreamFallback(),
+  setSftpHashStreamFallback: (fallback) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_HASH_STREAM_FALLBACK, fallback);
+    set({ sftpHashStreamFallback: fallback });
   },
   sftpPreserveMtime: readStoredPreserveMtime(),
   setSftpPreserveMtime: (preserve) => {
