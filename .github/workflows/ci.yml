@@ -8,8 +8,17 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
+
+env:
+  # Disable sccache wrapper in CI since sccache binary is not installed on GitHub runners.
+  # Swatinem/rust-cache@v2 handles caching target/ artifacts natively.
+  RUSTC_WRAPPER: ""
 
 jobs:
   rust-check:
@@ -23,8 +32,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          components: clippy, rustfmt
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -50,6 +62,7 @@ jobs:
         # include the app crate without extra frontend work.
         run: npm ci && npm run build
       - name: Format check
+        if: matrix.os == 'ubuntu-latest'
         working-directory: src-tauri
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -86,6 +99,8 @@ jobs:
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -150,6 +165,8 @@ jobs:
         with:
           targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
