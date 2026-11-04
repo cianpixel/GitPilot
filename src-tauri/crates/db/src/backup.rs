@@ -21,6 +21,8 @@ const KDF_ITERATIONS: u32 = 100_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupRepoItem {
+    #[serde(default)]
+    pub id: Option<String>,
     pub name: String,
     pub path: String,
     pub settings: RepoSettings,
@@ -34,6 +36,8 @@ pub struct BackupIdentityItem {
     pub provider: Option<String>,
     #[serde(default)]
     pub is_default: Option<bool>,
+    #[serde(default)]
+    pub linked_account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,6 +313,7 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
     let repos_backup: Vec<BackupRepoItem> = repo_records
         .into_iter()
         .map(|r| BackupRepoItem {
+            id: Some(r.id.to_string()),
             name: r.name,
             path: r.path,
             settings: r.settings,
@@ -324,6 +329,7 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
             avatar_url: i.avatar_url,
             provider: i.provider,
             is_default: Some(i.is_default),
+            linked_account_id: i.linked_account_id.map(|u| u.to_string()),
         })
         .collect();
 
@@ -537,7 +543,7 @@ pub fn import_backup(
             )?;
 
             for r in backup.repos {
-                let id = Uuid::new_v4().to_string();
+                let id = r.id.unwrap_or_else(|| Uuid::new_v4().to_string());
                 let settings_str = serde_json::to_string(&r.settings)
                     .unwrap_or_else(|_| "{}".to_string());
                 insert_repo_stmt.execute(params![
@@ -558,11 +564,12 @@ pub fn import_backup(
             }
 
             let mut insert_id_stmt = tx.prepare(
-                "INSERT INTO git_identities (id, name, email, avatar_url, provider, created_at, is_default)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO git_identities (id, name, email, avatar_url, provider, linked_account_id, created_at, is_default)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(name, email) DO UPDATE SET
                     avatar_url = excluded.avatar_url,
                     provider = excluded.provider,
+                    linked_account_id = excluded.linked_account_id,
                     is_default = excluded.is_default",
             )?;
 
@@ -575,6 +582,7 @@ pub fn import_backup(
                     i.email,
                     i.avatar_url,
                     i.provider,
+                    i.linked_account_id,
                     now,
                     is_def,
                 ])?;

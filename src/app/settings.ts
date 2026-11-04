@@ -36,6 +36,8 @@ export interface HistorySettings {
   allRefs?: string | boolean;
   descCollapsed?: string | boolean;
   viewMode?: HistoryViewMode;
+  detailWidth?: string | number;
+  detailHeight?: string | number;
 }
 
 interface SettingsState {
@@ -619,6 +621,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (history.viewMode !== curr.historyViewMode) {
         localStorage.setItem(STORAGE_KEYS.HISTORY_VIEW_MODE, history.viewMode);
         updates.historyViewMode = history.viewMode;
+      }
+    }
+    if (history.detailWidth !== undefined) {
+      const raw = typeof history.detailWidth === "string" ? Number(history.detailWidth) : history.detailWidth;
+      if (!Number.isNaN(raw)) {
+        const clamped = Math.max(180, Math.min(720, raw));
+        if (clamped !== curr.historyDetailWidth) {
+          localStorage.setItem(STORAGE_KEYS.HISTORY_DETAIL_WIDTH, String(clamped));
+          updates.historyDetailWidth = clamped;
+        }
+      }
+    }
+    if (history.detailHeight !== undefined) {
+      const raw = typeof history.detailHeight === "string" ? Number(history.detailHeight) : history.detailHeight;
+      if (!Number.isNaN(raw)) {
+        const clamped = Math.max(120, Math.min(500, raw));
+        if (clamped !== curr.historyDetailHeight) {
+          localStorage.setItem(STORAGE_KEYS.HISTORY_DETAIL_HEIGHT, String(clamped));
+          updates.historyDetailHeight = clamped;
+        }
       }
     }
     if (Object.keys(updates).length > 0) {
