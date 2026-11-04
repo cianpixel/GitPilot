@@ -49,6 +49,7 @@ import {
 import type { SftpRemoteItem } from "@/lib/ipc";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
 import { useDropRoutingStore } from "@/lib/dropRouting";
+import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 
 interface SftpRemoteTreeProps {
   localBase: string;
@@ -141,6 +142,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       : null;
   const effectiveDropFolder = dropTargetRemoteFolder ?? routedDropFolder;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const { menuRef: contextMenuRef, style: contextMenuStyle } = useContextMenuAutoPosition(contextMenu);
 
   const closeMenuAnd = (action: () => void | Promise<void>) => () => {
     setContextMenu(null);
@@ -1789,11 +1791,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       {/* Context Menu (Single, Multi-select, or Background) */}
       {contextMenu && (
         <div
-          style={{
-            top: Math.min(contextMenu.y, window.innerHeight - 300),
-            left: Math.min(contextMenu.x, window.innerWidth - 200),
-          }}
-          className="fixed z-50 min-w-[185px] bg-popover text-popover-foreground border border-border shadow-lg rounded-md p-1 text-xs select-none animate-in fade-in zoom-in-95"
+          ref={contextMenuRef}
+          style={contextMenuStyle}
+          className="fixed z-50 min-w-[185px] max-h-[calc(100vh-16px)] overflow-y-auto bg-popover text-popover-foreground border border-border shadow-lg rounded-md p-1 text-xs select-none animate-in fade-in zoom-in-95"
           onClick={(e) => e.stopPropagation()}
         >
           {contextMenu.isBackground ? (

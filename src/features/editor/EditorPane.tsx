@@ -29,6 +29,7 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
 import { formatActiveDocument } from "./formatCode";
 import { useIsDark } from "@/app/theme";
+import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn, formatBytes } from "@/lib/utils";
@@ -205,6 +206,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const [saving, setSaving] = useState(false);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null);
+  const { menuRef: tabContextMenuRef, style: tabContextMenuStyle } = useContextMenuAutoPosition(tabContextMenu);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
@@ -1287,12 +1289,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       {/* Tab Context Menu */}
       {tabContextMenu && (
         <div
+          ref={tabContextMenuRef}
           onClick={(e) => e.stopPropagation()}
-          style={{
-            left: Math.min(tabContextMenu.x, window.innerWidth - 180),
-            top: Math.min(tabContextMenu.y, window.innerHeight - 180),
-          }}
-          className="fixed z-50 min-w-[160px] rounded-md border bg-popover p-1 shadow-lg text-xs"
+          style={tabContextMenuStyle}
+          className="fixed z-50 min-w-[160px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-popover p-1 shadow-lg text-xs"
         >
           {pathsEqual(tabContextMenu.path, activeTabPath) && editorRef.current && (
             <button

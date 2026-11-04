@@ -1,5 +1,6 @@
 import { useMemo, useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import {
   Folder,
   FolderOpen,
@@ -137,6 +138,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
     y: number;
     item: SftpCompareResult;
   } | null>(null);
+  const { menuRef: contextMenuRef, style: contextMenuStyle } = useContextMenuAutoPosition(contextMenu);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const closeMenuAnd = (action: () => void | Promise<void>) => () => {
@@ -793,12 +795,10 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
       {/* Row Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           onClick={(e) => e.stopPropagation()}
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 200),
-            top: Math.min(contextMenu.y, window.innerHeight - 240),
-          }}
-          className="fixed z-50 min-w-[195px] rounded-md border bg-popover p-1 shadow-lg text-xs font-sans"
+          style={contextMenuStyle}
+          className="fixed z-50 min-w-[195px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border bg-popover p-1 shadow-lg text-xs font-sans"
         >
           {contextMenu.item.status === "modified" && (
             <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border/40 mb-1">
