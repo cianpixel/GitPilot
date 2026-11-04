@@ -31,6 +31,7 @@ import { useAccountStore } from "@/features/accounts/store";
 import { useThemeStore } from "@/app/theme";
 import { useSftpStore } from "@/features/sftp/store";
 import { useSettingsStore, SftpBadgeStyle, SftpCompareMode } from "@/app/settings";
+import { useTerminalStore, BottomDockTab } from "@/features/terminal/store";
 
 interface BackupSettingsSectionProps {
   onImportSuccess?: () => void;
@@ -129,6 +130,17 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
           allRefs: s.historyAllRefs,
           descCollapsed: s.historyDescCollapsed,
           viewMode: s.historyViewMode,
+          detailWidth: s.historyDetailWidth,
+          detailHeight: s.historyDetailHeight,
+        },
+        terminal: {
+          preferredShell: useTerminalStore.getState().preferredShellId,
+          terminalHeight: useTerminalStore.getState().terminalHeight,
+          bottomSplitRatio: useTerminalStore.getState().bottomSplitRatio,
+          showSessionList: useTerminalStore.getState().showSessionList,
+          sessionListWidth: useTerminalStore.getState().sessionListWidth,
+          bottomDockActiveTab: useTerminalStore.getState().activeBottomTab,
+          terminalOpenWhenRight: useTerminalStore.getState().terminalOpenWhenRight,
         },
         diff: {
           sideBySide: s.diffSideBySide,
@@ -265,7 +277,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
             changesWidth?: string | number;
             historyWidth?: string | number;
             historyPlacement?: "right" | "bottom";
-            historyBottomSpan?: "right_of_changes" | "full_width";
+            historyBottomSpan?: "right_of_changes" | "full_width" | "full_window";
             historyHeight?: string | number;
             historyCollapsed?: string | boolean;
           };
@@ -273,6 +285,17 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
             allRefs?: string | boolean;
             descCollapsed?: string | boolean;
             viewMode?: "list" | "tree";
+            detailWidth?: string | number;
+            detailHeight?: string | number;
+          };
+          terminal?: {
+            preferredShell?: string | null;
+            terminalHeight?: string | number;
+            bottomSplitRatio?: string | number;
+            showSessionList?: string | boolean;
+            sessionListWidth?: string | number;
+            bottomDockActiveTab?: BottomDockTab;
+            terminalOpenWhenRight?: string | boolean;
           };
           diff?: {
             sideBySide?: string | boolean;
@@ -366,6 +389,32 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
         // 9. Clone Base Dir
         if (p.cloneBaseDir && p.cloneBaseDir !== useSettingsStore.getState().cloneBaseDir) {
           useSettingsStore.getState().setCloneBaseDir(p.cloneBaseDir);
+        }
+
+        // 10. Terminal Preferences
+        if (p.terminal) {
+          const term = useTerminalStore.getState();
+          if (p.terminal.preferredShell !== undefined && p.terminal.preferredShell !== null) {
+            term.setPreferredShellId(p.terminal.preferredShell);
+          }
+          if (p.terminal.terminalHeight !== undefined) {
+            term.setTerminalHeight(Number(p.terminal.terminalHeight));
+          }
+          if (p.terminal.bottomSplitRatio !== undefined) {
+            term.setBottomSplitRatio(Number(p.terminal.bottomSplitRatio));
+          }
+          if (p.terminal.showSessionList !== undefined) {
+            term.setShowSessionList(Boolean(p.terminal.showSessionList));
+          }
+          if (p.terminal.sessionListWidth !== undefined) {
+            term.setSessionListWidth(Number(p.terminal.sessionListWidth));
+          }
+          if (p.terminal.bottomDockActiveTab) {
+            term.setActiveBottomTab(p.terminal.bottomDockActiveTab);
+          }
+          if (p.terminal.terminalOpenWhenRight !== undefined) {
+            term.setTerminalOpenWhenRight(Boolean(p.terminal.terminalOpenWhenRight));
+          }
         }
       }
 
