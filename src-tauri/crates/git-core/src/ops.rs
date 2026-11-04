@@ -1989,12 +1989,26 @@ where
         // PID-based kill); we need to satisfy the Arc<AtomicU32> parameter
         // so both engine functions share the same call signature.
         let dummy_flag = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        clone_with_cli_progress(url, dest, creds, dummy_flag, dest_existed_before, on_progress)
+        clone_with_cli_progress(
+            url,
+            dest,
+            creds,
+            dummy_flag,
+            dest_existed_before,
+            on_progress,
+        )
     } else {
         tracing::info!(
             "[GitPilot BE] git CLI not found on PATH, falling back to libgit2 for clone"
         );
-        clone_with_libgit2_progress(url, dest, creds, cancel_flag.clone(), dest_existed_before, on_progress)
+        clone_with_libgit2_progress(
+            url,
+            dest,
+            creds,
+            cancel_flag.clone(),
+            dest_existed_before,
+            on_progress,
+        )
     };
 
     // Always clear the global token + cancel flag on exit so subsequent

@@ -32,6 +32,7 @@ import {
   SftpBadgeStyle,
   SftpCompareMode,
   SftpHashFallbackMode,
+  SftpHashStreamFallback,
   DEFAULT_SFTP_HASH_IGNORE_EXTENSIONS,
 } from "@/app/settings";
 import { cn } from "@/lib/utils";
@@ -69,6 +70,8 @@ export function SftpSettingsSection() {
   const setSftpHashMaxSizeFallback = useSettingsStore((s) => s.setSftpHashMaxSizeFallback);
   const sftpHashIgnoreExtsFallback = useSettingsStore((s) => s.sftpHashIgnoreExtsFallback);
   const setSftpHashIgnoreExtsFallback = useSettingsStore((s) => s.setSftpHashIgnoreExtsFallback);
+  const sftpHashStreamFallback = useSettingsStore((s) => s.sftpHashStreamFallback);
+  const setSftpHashStreamFallback = useSettingsStore((s) => s.setSftpHashStreamFallback);
   const sftpPreserveMtime = useSettingsStore((s) => s.sftpPreserveMtime);
   const setSftpPreserveMtime = useSettingsStore((s) => s.setSftpPreserveMtime);
   const sftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.sftpRemoteTreeShowCheckboxes);
@@ -695,6 +698,72 @@ export function SftpSettingsSection() {
                 ✦ {t("sftp.hashAllTypes", "Hashing all file extensions (no bypass)")}
               </div>
             )}
+          </div>
+
+          {/* Remote Hash Miss & Stream Fallback */}
+          <div className="space-y-2.5 pt-3 border-t border-border/40">
+            <div>
+              <label className="text-xs font-medium text-foreground block">
+                {t("sftp.hashStreamFallbackTitle", "Remote Hash Miss & Stream Fallback")}
+              </label>
+              <p className="text-[11px] text-muted-foreground mt-0.5 max-w-md">
+                {t(
+                  "sftp.hashStreamFallbackHint",
+                  "When comparing Checksum, GitPilot hashes files in batches via SSH on the server. Choose the behavior if SSH hashing is unsupported or files are missed."
+                )}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-0.5">
+              {[
+                {
+                  id: "fast_mtime" as SftpHashStreamFallback,
+                  label: t("sftp.hashStreamFallbackFast", "Fast: Size & Modified Time"),
+                  desc: t(
+                    "sftp.hashStreamFallbackFastDesc",
+                    "Do not stream files via SFTP. Instantly fallback to Size & Modified Time to prevent network lag (Recommended)"
+                  ),
+                },
+                {
+                  id: "capped_5" as SftpHashStreamFallback,
+                  label: t("sftp.hashStreamFallbackCapped", "Balanced: Stream up to 5 files"),
+                  desc: t(
+                    "sftp.hashStreamFallbackCappedDesc",
+                    "Stream download at most 5 missed files over SFTP to compute hash, then fallback to Size & Modified Time"
+                  ),
+                },
+                {
+                  id: "always_stream" as SftpHashStreamFallback,
+                  label: t("sftp.hashStreamFallbackAlways", "Accurate: Always stream via SFTP"),
+                  desc: t(
+                    "sftp.hashStreamFallbackAlwaysDesc",
+                    "Always stream download all remote files over SFTP to compute checksum (Can be very slow on large repos)"
+                  ),
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSftpHashStreamFallback(opt.id)}
+                  className={cn(
+                    "flex flex-col items-start p-2 rounded-lg border text-left transition-all cursor-pointer",
+                    sftpHashStreamFallback === opt.id
+                      ? "border-primary bg-primary/10 ring-1 ring-primary/30 text-foreground"
+                      : "border-border/60 bg-background/50 hover:bg-muted/40 text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 w-full">
+                    <span className="text-[11px] font-medium leading-none">{opt.label}</span>
+                    {sftpHashStreamFallback === opt.id && (
+                      <Check className="size-3 text-primary ml-auto shrink-0" />
+                    )}
+                  </div>
+                  <span className="text-[9px] text-muted-foreground mt-1 leading-tight line-clamp-2">
+                    {opt.desc}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

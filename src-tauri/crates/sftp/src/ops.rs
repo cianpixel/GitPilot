@@ -292,6 +292,20 @@ fn hash_remote_file(
     None
 }
 
+fn normalize_remote_lookup_path(path: &str) -> String {
+    let replaced = path.replace('\\', "/");
+    let is_absolute = replaced.starts_with('/');
+    let segments: Vec<&str> = replaced
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect();
+    if is_absolute {
+        format!("/{}", segments.join("/"))
+    } else {
+        segments.join("/")
+    }
+}
+
 fn batch_hash_remote_files(
     session: &ssh2::Session,
     remote_paths: &[String],
@@ -329,7 +343,10 @@ fn batch_hash_remote_files(
                         let hash = &trimmed[0..64];
                         if hash.chars().all(|c| c.is_ascii_hexdigit()) {
                             let path = trimmed[64..].trim_start_matches([' ', '*']).trim();
-                            results.insert(path.to_string(), hash.to_lowercase());
+                            let lower_hash = hash.to_lowercase();
+                            let norm_path = normalize_remote_lookup_path(path);
+                            results.insert(path.to_string(), lower_hash.clone());
+                            results.insert(norm_path, lower_hash);
                         }
                     }
                 }
@@ -380,6 +397,7 @@ pub fn compare_workspace(
     hash_fallback_mtime: Option<bool>,
     hash_max_size_fallback: Option<&str>,
     hash_ignore_exts_fallback: Option<&str>,
+    hash_stream_fallback: Option<&str>,
 ) -> Result<Vec<FileCompareResult>, SftpError> {
     let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
     let size_fallback = parse_fallback_mode(hash_max_size_fallback, hash_fallback_mtime);
@@ -436,6 +454,26 @@ pub fn compare_workspace(
     walker_builder.git_ignore(true);
     walker_builder.git_global(true);
     walker_builder.git_exclude(true);
+
+    let ignore_set_for_filter = ignore_patterns.clone();
+    let local_base_buf = local_base.to_path_buf();
+    walker_builder.filter_entry(move |entry| {
+        let path = entry.path();
+        if path == local_base_buf {
+            return true;
+        }
+        let file_name = entry.file_name().to_string_lossy();
+        if file_name == ".git" {
+            return false;
+        }
+        if let Ok(rel) = path.strip_prefix(&local_base_buf) {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if is_path_ignored(&rel_str, &file_name, &ignore_set_for_filter) {
+                return false;
+            }
+        }
+        true
+    });
 
     for result in walker_builder.build() {
         let entry = match result {
@@ -526,6 +564,96 @@ pub fn compare_workspace(
         HashMap::new()
     };
 
+    tracing::info!(
+        "Compare workspace ({}): scanned {} local files, {} remote files. Mode: {:?}",
+        profile.name,
+        local_map.len(),
+        remote_map.len(),
+        mode,
+    );
+    if mode == CompareMode::Checksum {
+        tracing::info!(
+            "Checksum comparison: {} files to hash. Batch remote hashes retrieved: {}",
+            candidates_to_hash.len(),
+            remote_hashes.len(),
+        );
+    }
+
+    // Pre-hash candidate local files in parallel across available CPU threads
+    let mut local_hashes: HashMap<String, String> = HashMap::new();
+    if mode == CompareMode::Checksum && !candidates_to_hash.is_empty() {
+        let files_to_hash: Vec<(String, PathBuf)> = all_keys
+            .iter()
+            .filter_map(|rel| {
+                let local_entry = local_map.get(rel);
+                let remote_entry = remote_map.get(rel);
+                match (local_entry, remote_entry) {
+                    (Some(&(false, local_sz, _)), Some(rem))
+                        if !rem.is_dir && local_sz == rem.size =>
+                    {
+                        let is_ext = is_extension_ignored(rel, &ignored_ext_list);
+                        let is_sz = local_sz > max_hash_bytes;
+                        if !is_ext && !is_sz {
+                            Some((rel.clone(), local_base.join(Path::new(rel))))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+
+        let num_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8)
+            .max(1);
+
+        if num_threads <= 1 || files_to_hash.len() < 10 {
+            for (rel, path) in files_to_hash {
+                if let Some(h) = hash_local_file(&path) {
+                    local_hashes.insert(rel, h);
+                }
+            }
+        } else {
+            let chunk_size = files_to_hash.len().div_ceil(num_threads);
+            let chunks: Vec<Vec<(String, PathBuf)>> = files_to_hash
+                .chunks(chunk_size)
+                .map(|c| c.to_vec())
+                .collect();
+
+            let mut handles = Vec::new();
+            for chunk in chunks {
+                let handle = std::thread::spawn(move || {
+                    let mut sub = Vec::new();
+                    for (rel, path) in chunk {
+                        if let Some(h) = hash_local_file(&path) {
+                            sub.push((rel, h));
+                        }
+                    }
+                    sub
+                });
+                handles.push(handle);
+            }
+
+            for handle in handles {
+                if let Ok(sub) = handle.join() {
+                    for (rel, h) in sub {
+                        local_hashes.insert(rel, h);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut single_sftp_fallback_count = 0usize;
+    let max_single_sftp_fallbacks = match hash_stream_fallback {
+        Some("capped_5") => 5usize,
+        Some("always_stream") => usize::MAX,
+        _ => 0usize,
+    };
+
     let mut results = Vec::new();
 
     for rel in all_keys {
@@ -599,7 +727,6 @@ pub fn compare_workspace(
                                 (SyncStatus::Synced, None, side)
                             }
                         } else {
-                            let local_file_path = local_base.join(Path::new(&rel));
                             let rem_prefix = if remote_base.is_empty() {
                                 &profile.remote_path
                             } else {
@@ -607,15 +734,46 @@ pub fn compare_workspace(
                             };
                             let remote_file_path =
                                 format!("{}/{}", rem_prefix.trim_end_matches('/'), rel);
-                            let local_hash = hash_local_file(&local_file_path);
-                            let remote_hash =
-                                remote_hashes.get(&remote_file_path).cloned().or_else(|| {
-                                    hash_remote_file(
-                                        &conn.session,
-                                        &conn.sftp,
-                                        &remote_file_path,
-                                        max_hash_bytes.min(10 * 1024 * 1024),
-                                    )
+                            let norm_remote_path = normalize_remote_lookup_path(&remote_file_path);
+
+                            let local_hash = local_hashes.get(&rel).cloned().or_else(|| {
+                                let local_file_path = local_base.join(Path::new(&rel));
+                                hash_local_file(&local_file_path)
+                            });
+
+                            let remote_hash = remote_hashes
+                                .get(&remote_file_path)
+                                .or_else(|| remote_hashes.get(&norm_remote_path))
+                                .cloned()
+                                .or_else(|| {
+                                    if single_sftp_fallback_count < max_single_sftp_fallbacks {
+                                        single_sftp_fallback_count += 1;
+                                        tracing::warn!(
+                                            "Batch hash miss for {}, streaming single file via SFTP ({}/{})",
+                                            remote_file_path,
+                                            single_sftp_fallback_count,
+                                            if max_single_sftp_fallbacks == usize::MAX {
+                                                "unlimited".to_string()
+                                            } else {
+                                                max_single_sftp_fallbacks.to_string()
+                                            }
+                                        );
+                                        hash_remote_file(
+                                            &conn.session,
+                                            &conn.sftp,
+                                            &remote_file_path,
+                                            max_hash_bytes.min(10 * 1024 * 1024),
+                                        )
+                                    } else {
+                                        if max_single_sftp_fallbacks > 0 {
+                                            tracing::warn!(
+                                                "Reached max SFTP stream hash limit ({}). Skipping slow SFTP stream hash for {}",
+                                                max_single_sftp_fallbacks,
+                                                remote_file_path
+                                            );
+                                        }
+                                        None
+                                    }
                                 });
 
                             match (local_hash, remote_hash) {

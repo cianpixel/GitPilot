@@ -769,6 +769,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
         const hashFallbackMtime = settings.sftpHashFallbackMtime;
         const hashMaxSizeFallback = settings.sftpHashMaxSizeFallback;
         const hashIgnoreExtsFallback = settings.sftpHashIgnoreExtsFallback;
+        const hashStreamFallback = settings.sftpHashStreamFallback;
         const results = await ipc.sftp.compareWorkspace(
           activeProfileId,
           localBase,
@@ -779,6 +780,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           hashFallbackMtime,
           hashMaxSizeFallback,
           hashIgnoreExtsFallback,
+          hashStreamFallback,
         );
         set({
           compareResults: results,

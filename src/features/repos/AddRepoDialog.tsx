@@ -128,6 +128,7 @@ export function AddRepoDialog({
       setBusy(false);
       setCloneProgress(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Form state is reset only when dialog opens
   }, [open, initialTab, initialAccountId]);
 
   // Keep selectedAccountId valid if accounts list loads after modal open
@@ -137,7 +138,7 @@ export function AddRepoDialog({
       setSelectedAccountId(defaultId);
       setCloneUrlAccountId(defaultId);
     }
-  }, [open, selectedAccountId, accounts.length, globalCurrent?.id]);
+  }, [open, selectedAccountId, accounts, globalCurrent?.id]);
 
   // Fetch remote repos for the active account
   const fetchRemoteRepos = useCallback(
@@ -465,8 +466,8 @@ export function AddRepoDialog({
         );
         return;
       }
-    } catch (e: any) {
-      notify.error(e?.message || String(e));
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : String(e));
       return;
     }
 
@@ -525,8 +526,8 @@ export function AddRepoDialog({
         );
         return;
       }
-    } catch (e: any) {
-      notify.error(e?.message || String(e));
+    } catch (e) {
+      notify.error(e instanceof Error ? e.message : String(e));
       return;
     }
 

@@ -226,6 +226,8 @@ export const repos = {
     tauriInvoke<void>("stage", { input: { repo_path: repoPath, paths } }),
   unstage: (repoPath: string, paths: string[]) =>
     tauriInvoke<void>("unstage", { input: { repo_path: repoPath, paths } }),
+  stageHunk: (repoPath: string, patch: string, reverse = false) =>
+    tauriInvoke<void>("stage_hunk", { input: { repo_path: repoPath, patch, reverse } }),
   discardChanges: (repoPath: string, paths: string[], isStaged = false) =>
     tauriInvoke<void>("discard_changes", {
       input: { repo_path: repoPath, paths, is_staged: isStaged },
@@ -1307,6 +1309,7 @@ export const sftp = {
     hashFallbackMtime?: boolean | null,
     hashMaxSizeFallback?: string | null,
     hashIgnoreExtsFallback?: string | null,
+    hashStreamFallback?: string | null,
   ) =>
     tauriInvoke<SftpCompareResult[]>("sftp_compare_workspace", {
       profileId,
@@ -1319,6 +1322,7 @@ export const sftp = {
       hashFallbackMtime: hashFallbackMtime ?? null,
       hashMaxSizeFallback: hashMaxSizeFallback ?? null,
       hashIgnoreExtsFallback: hashIgnoreExtsFallback ?? null,
+      hashStreamFallback: hashStreamFallback ?? null,
     }),
   compareSingleFile: (
     profileId: string,

@@ -37,11 +37,11 @@ export function cleanPath(p?: string | null): string {
  */
 export function cleanRelPath(p?: string | null): string {
   if (!p) return "";
-  return p
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "");
+  let res = p.trim().replace(/\\/g, "/");
+  while (res.startsWith("./") || res.startsWith("/")) {
+    res = res.replace(/^(\.\/|\/)+/, "");
+  }
+  return res.replace(/\/+$/, "");
 }
 
 /**

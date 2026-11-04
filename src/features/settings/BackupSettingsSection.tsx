@@ -111,6 +111,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
         sftpHashFallbackMtime: s.sftpHashFallbackMtime,
         sftpHashMaxSizeFallback: s.sftpHashMaxSizeFallback,
         sftpHashIgnoreExtsFallback: s.sftpHashIgnoreExtsFallback,
+        sftpHashStreamFallback: s.sftpHashStreamFallback,
         sftpPreserveMtime: s.sftpPreserveMtime,
         explorerShowCheckboxes: s.explorerShowCheckboxes,
         sftpRemoteTreeShowCheckboxes: s.sftpRemoteTreeShowCheckboxes,
@@ -254,6 +255,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
           sftpHashFallbackMtime?: string | boolean;
           sftpHashMaxSizeFallback?: "size_mtime" | "size_only" | "skip";
           sftpHashIgnoreExtsFallback?: "size_mtime" | "size_only" | "skip";
+          sftpHashStreamFallback?: "fast_mtime" | "capped_5" | "always_stream";
           sftpPreserveMtime?: string | boolean;
           explorerShowCheckboxes?: string | boolean;
           sftpRemoteTreeShowCheckboxes?: string | boolean;
@@ -322,6 +324,9 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
         }
         if (p.sftpHashIgnoreExtsFallback !== undefined) {
           useSettingsStore.getState().setSftpHashIgnoreExtsFallback(p.sftpHashIgnoreExtsFallback);
+        }
+        if (p.sftpHashStreamFallback !== undefined) {
+          useSettingsStore.getState().setSftpHashStreamFallback(p.sftpHashStreamFallback);
         }
         if (p.sftpPreserveMtime !== undefined) {
           useSettingsStore.getState().setSftpPreserveMtime(Boolean(p.sftpPreserveMtime));
