@@ -415,7 +415,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setSidebarWidth: (width) => {
     const raw = typeof width === "function" ? width(get().sidebarWidth) : width;
-    const clamped = Math.max(180, Math.min(450, raw));
+    const clamped = Math.max(160, Math.min(450, raw));
     if (clamped !== get().sidebarWidth) {
       localStorage.setItem(STORAGE_KEYS.LAYOUT_SIDEBAR_WIDTH, String(clamped));
       set({ sidebarWidth: clamped });
@@ -423,7 +423,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setChangesWidth: (width) => {
     const raw = typeof width === "function" ? width(get().changesWidth) : width;
-    const clamped = Math.max(220, Math.min(550, raw));
+    const clamped = Math.max(180, Math.min(550, raw));
     if (clamped !== get().changesWidth) {
       localStorage.setItem(STORAGE_KEYS.LAYOUT_CHANGES_WIDTH, String(clamped));
       set({ changesWidth: clamped });
@@ -431,7 +431,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setHistoryWidth: (width) => {
     const raw = typeof width === "function" ? width(get().historyWidth) : width;
-    const clamped = Math.max(240, Math.min(600, raw));
+    const clamped = Math.max(200, Math.min(650, raw));
     if (clamped !== get().historyWidth) {
       localStorage.setItem(STORAGE_KEYS.LAYOUT_HISTORY_WIDTH, String(clamped));
       set({ historyWidth: clamped });
@@ -519,7 +519,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
     }
     if (layout.historyWidth !== undefined) {
-      const w = Math.max(240, Math.min(600, Number(layout.historyWidth)));
+      const w = Math.max(200, Math.min(650, Number(layout.historyWidth)));
       if (w !== curr.historyWidth) {
         localStorage.setItem(STORAGE_KEYS.LAYOUT_HISTORY_WIDTH, String(w));
         updates.historyWidth = w;

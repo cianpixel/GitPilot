@@ -15,13 +15,13 @@ export const GitGraphCell = React.memo(function GitGraphCell({
   totalMaxLanes = 0,
 }: GitGraphCellProps) {
   if (!data) {
-    return <div style={{ width: 24 }} className="shrink-0" />;
+    return <div style={{ width: laneWidth }} className="shrink-0" />;
   }
 
   const numLanes = Math.max(totalMaxLanes + 1, data.maxLane + 1, 1);
-  const width = Math.max(20, numLanes * laneWidth + 8);
+  const width = numLanes * laneWidth;
   const cy = rowHeight / 2;
-  const getX = (lane: number) => lane * laneWidth + 8;
+  const getX = (lane: number) => lane * laneWidth + laneWidth / 2;
 
   const dotColor = data.color;
   const dotX = getX(data.lane);

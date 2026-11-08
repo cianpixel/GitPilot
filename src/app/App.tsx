@@ -165,6 +165,16 @@ export default function App() {
   const bottomSplitRatio = useTerminalStore((s) => s.bottomSplitRatio);
   const setBottomSplitRatio = useTerminalStore((s) => s.setBottomSplitRatio);
 
+  // Window width reactive state to prevent panel overflow on resize
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1200,
+  );
+  useEffect(() => {
+    const handleResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
   const isBottomDockTerminalActive =
     (historyPlacement === "bottom" &&
       (activeBottomTab === "terminal" || activeBottomTab === "split" || !activeRepoId)) ||
@@ -934,15 +944,66 @@ export default function App() {
         const rightSplitShare = Math.max(0.15, Math.min(0.85, 1 - bottomSplitRatio)).toFixed(3);
         const maxRightSplitWidth = `calc(100% - ${sidebarWidth + changesWidth + 18}px)`;
 
+        // Layout boundaries to prevent any panel collision, track overflow, or accidental collapse
+        const MIN_SIDEBAR = 160;
+        const MIN_CHANGES = 180;
+        const MIN_HISTORY = 200;
+        const MIN_DIFF = 180;
+        const TOTAL_RESIZERS = 18; // 3 vertical resizers (6px each)
+
+        const availableSpace = Math.max(!isBottom ? 760 : 540, windowWidth);
+
+        const safeSidebar = !isBottom
+          ? Math.max(
+              MIN_SIDEBAR,
+              Math.min(
+                sidebarWidth,
+                Math.max(MIN_SIDEBAR, availableSpace - MIN_CHANGES - MIN_HISTORY - MIN_DIFF - TOTAL_RESIZERS),
+              ),
+            )
+          : Math.max(
+              MIN_SIDEBAR,
+              Math.min(
+                sidebarWidth,
+                Math.max(MIN_SIDEBAR, availableSpace - MIN_CHANGES - MIN_DIFF - 12),
+              ),
+            );
+
+        const safeHistory = !isBottom
+          ? Math.max(
+              MIN_HISTORY,
+              Math.min(
+                historyWidth,
+                Math.max(MIN_HISTORY, availableSpace - safeSidebar - MIN_CHANGES - MIN_DIFF - TOTAL_RESIZERS),
+              ),
+            )
+          : historyWidth;
+
+        const safeChanges = !isBottom
+          ? Math.max(
+              MIN_CHANGES,
+              Math.min(
+                changesWidth,
+                Math.max(MIN_CHANGES, availableSpace - safeSidebar - safeHistory - MIN_DIFF - TOTAL_RESIZERS),
+              ),
+            )
+          : Math.max(
+              MIN_CHANGES,
+              Math.min(
+                changesWidth,
+                Math.max(MIN_CHANGES, availableSpace - safeSidebar - MIN_DIFF - 12),
+              ),
+            );
+
         const gridTemplateColumns = !isBottom
-          ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(280px, 1fr) 6px ${historyWidth}px`
+          ? `${safeSidebar}px 6px ${safeChanges}px 6px minmax(0, 1fr) 6px ${safeHistory}px`
           : isSplitMode
             ? isBottomSpanRight
-              ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(180px, ${leftSplitFr}fr) 6px minmax(180px, ${rightSplitFr}fr)`
+              ? `${safeSidebar}px 6px ${safeChanges}px 6px minmax(180px, ${leftSplitFr}fr) 6px minmax(180px, ${rightSplitFr}fr)`
               : isBottomSpanChanges
-                ? `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc((100% - ${sidebarWidth + 6}px) * ${rightSplitShare}))`
-                : `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc(100% * ${rightSplitShare}))`
-            : `${sidebarWidth}px 6px ${changesWidth}px 6px minmax(280px, 1fr)`;
+                ? `${safeSidebar}px 6px ${safeChanges}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc((100% - ${safeSidebar + 6}px) * ${rightSplitShare}))`
+                : `${safeSidebar}px 6px ${safeChanges}px 6px minmax(0px, 1fr) 6px min(${maxRightSplitWidth}, calc(100% * ${rightSplitShare}))`
+            : `${safeSidebar}px 6px ${safeChanges}px 6px minmax(0, 1fr)`;
 
         const activeBottomHeight =
           isBottom && activeBottomTab === "history" && Boolean(activeRepo)
@@ -1046,6 +1107,12 @@ export default function App() {
             style={{
               gridTemplateColumns,
               gridTemplateRows,
+              overflowX: "clip",
+            }}
+            onScroll={(e) => {
+              if (e.currentTarget.scrollLeft !== 0) {
+                e.currentTarget.scrollLeft = 0;
+              }
             }}
           >
             {/* Pane 0: Repo Sidebar */}
@@ -1061,7 +1128,17 @@ export default function App() {
               style={vResizerSidebarStyle}
               orientation="vertical"
               onResize={(deltaX) => {
-                setSidebarWidth((w) => Math.max(180, Math.min(450, w + deltaX)));
+                const maxAllowedSidebar = !isBottom
+                  ? Math.max(
+                      MIN_SIDEBAR,
+                      windowWidth - safeChanges - safeHistory - TOTAL_RESIZERS - MIN_DIFF,
+                    )
+                  : Math.max(
+                      MIN_SIDEBAR,
+                      windowWidth - safeChanges - 12 - MIN_DIFF,
+                    );
+                const maxW = Math.min(450, maxAllowedSidebar);
+                setSidebarWidth((w) => Math.max(MIN_SIDEBAR, Math.min(maxW, w + deltaX)));
               }}
             />
 
@@ -1190,8 +1267,18 @@ export default function App() {
                   style={vResizer1Style}
                   orientation="vertical"
                   onResize={(deltaX) => {
+                    const maxAllowedChanges = !isBottom
+                      ? Math.max(
+                          MIN_CHANGES,
+                          windowWidth - safeSidebar - safeHistory - TOTAL_RESIZERS - MIN_DIFF,
+                        )
+                      : Math.max(
+                          MIN_CHANGES,
+                          windowWidth - safeSidebar - 12 - MIN_DIFF,
+                        );
+                    const maxW = Math.min(550, maxAllowedChanges);
                     setChangesWidth((w) =>
-                      Math.max(220, Math.min(550, w + deltaX)),
+                      Math.max(MIN_CHANGES, Math.min(maxW, w + deltaX)),
                     );
                   }}
                 />
@@ -1219,7 +1306,7 @@ export default function App() {
                       }
                     }
                   }}
-                  className="relative flex h-full min-h-0 min-w-[280px] flex-col overflow-hidden"
+                  className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden"
                 >
                   {/* Drop Overlay when dragging files over Editor Workspace */}
                   <AnimatePresence>
@@ -1313,9 +1400,14 @@ export default function App() {
                         );
                       }
                     } else {
-                      setHistoryWidth((w) =>
-                        Math.max(240, Math.min(600, w - delta)),
-                      );
+                    const maxAllowedHistory = Math.max(
+                      MIN_HISTORY,
+                      windowWidth - safeSidebar - safeChanges - TOTAL_RESIZERS - MIN_DIFF,
+                    );
+                    const maxW = Math.min(650, maxAllowedHistory);
+                    setHistoryWidth((w) =>
+                      Math.max(MIN_HISTORY, Math.min(maxW, w - delta)),
+                    );
                     }
                   }}
                 />

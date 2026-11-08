@@ -31,6 +31,9 @@ import {
   ArrowDown,
   ArrowUp,
   Globe,
+  Clock,
+  ExternalLink,
+  Layers,
 } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import * as ipc from "@/lib/ipc";
@@ -39,7 +42,9 @@ import { useTerminalStore } from "@/features/terminal/store";
 import { formatRelativeTime, cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/lib/toast";
-import { AnimatePresence } from "framer-motion";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { FileIcon } from "@/features/editor/fileIcons";
 import { useSettingsStore, type HistoryBottomSpan } from "@/app/settings";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { computeCommitGraph } from "./gitGraph";
@@ -74,7 +79,6 @@ interface Props {
 }
 
 const BOTTOM_ROW_HEIGHT = 28;
-const RIGHT_ROW_HEIGHT = 56;
 const OVERSCAN = 12;
 
 export function HistoryPane({
@@ -112,11 +116,14 @@ export function HistoryPane({
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [branchSearch, setBranchSearch] = useState("");
   const branchMenuRef = useRef<HTMLDivElement | null>(null);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const detailWidth = useSettingsStore((s) => s.historyDetailWidth);
   const setDetailWidth = useSettingsStore((s) => s.setHistoryDetailWidth);
-  const detailHeight = useSettingsStore((s) => s.historyDetailHeight);
-  const setDetailHeight = useSettingsStore((s) => s.setHistoryDetailHeight);
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
+  const [expandedOids, setExpandedOids] = useState<Set<string>>(new Set());
+  const [commitDetailsMap, setCommitDetailsMap] = useState<Record<string, ipc.CommitDetail>>({});
+  const [loadingOids, setLoadingOids] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ipc.CommitDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [hashed, setHashed] = useState(false);
@@ -138,24 +145,25 @@ export function HistoryPane({
   }, [scope, selectedBranch]);
 
   useEffect(() => {
-    if (!branchMenuOpen) return;
+    if (!branchMenuOpen && !scopeMenuOpen) return;
     function handleOutside(e: MouseEvent) {
       if (branchMenuRef.current && !branchMenuRef.current.contains(e.target as Node)) {
         setBranchMenuOpen(false);
       }
+      if (scopeMenuRef.current && !scopeMenuRef.current.contains(e.target as Node)) {
+        setScopeMenuOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [branchMenuOpen]);
+  }, [branchMenuOpen, scopeMenuOpen]);
 
-  // Virtual scrolling state & refs for Bottom and Right modes
+  // Virtual scrolling state & refs for Bottom mode
   const bottomScrollRef = useRef<HTMLDivElement>(null);
   const [bottomScrollTop, setBottomScrollTop] = useState(0);
   const [bottomViewportHeight, setBottomViewportHeight] = useState(400);
 
   const rightScrollRef = useRef<HTMLDivElement>(null);
-  const [rightScrollTop, setRightScrollTop] = useState(0);
-  const [rightViewportHeight, setRightViewportHeight] = useState(600);
 
   useEffect(() => {
     const el = bottomScrollRef.current;
@@ -170,20 +178,6 @@ export function HistoryPane({
     obs.observe(el);
     return () => obs.disconnect();
   }, [placement, isCollapsed]);
-
-  useEffect(() => {
-    const el = rightScrollRef.current;
-    if (!el) return;
-    const obs = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect.height > 0) {
-          setRightViewportHeight(entry.contentRect.height);
-        }
-      }
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [placement, selectedOid]);
 
   async function refresh() {
     if (!repo) return;
@@ -282,13 +276,143 @@ export function HistoryPane({
     setDetailLoading(true);
     ipc.history
       .show(repo.path, selectedOid)
-      .then((d) => !cancelled && setDetail(d))
+      .then((d) => {
+        if (!cancelled) {
+          commitDetailCacheRef.current[selectedOid] = d;
+          setDetail(d);
+        }
+      })
       .catch((e) => !cancelled && notify.error(e))
       .finally(() => !cancelled && setDetailLoading(false));
     return () => {
       cancelled = true;
     };
   }, [repo, selectedOid, refreshKey]);
+
+  // Hover card state
+  const [hoveredCommit, setHoveredCommit] = useState<ipc.CommitInfo | null>(null);
+  const [hoverCoords, setHoverCoords] = useState<{ top: number; left: number } | null>(null);
+  const [hoverDetail, setHoverDetail] = useState<ipc.CommitDetail | null>(null);
+  const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const leaveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const commitDetailCacheRef = useRef<Record<string, ipc.CommitDetail>>({});
+
+  // Repo remote URL for GitHub links
+  const [repoRemoteUrl, setRepoRemoteUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!repo?.path) {
+      setRepoRemoteUrl(null);
+      return;
+    }
+    ipc.git
+      .remotes(repo.path)
+      .then((remotes) => {
+        const origin = remotes.find((r) => r.name === "origin") ?? remotes[0];
+        setRepoRemoteUrl(origin?.url ?? null);
+      })
+      .catch(() => setRepoRemoteUrl(null));
+  }, [repo?.path]);
+
+  const handleCommitMouseEnter = (e: React.MouseEvent<HTMLElement>, commit: ipc.CommitInfo) => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    if (leaveTimeoutRef.current) {
+      clearTimeout(leaveTimeoutRef.current);
+      leaveTimeoutRef.current = null;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const delay = hoveredCommit ? 80 : 250;
+
+    hoverTimeoutRef.current = setTimeout(() => {
+      setHoveredCommit(commit);
+      const CARD_WIDTH = Math.min(480, window.innerWidth - 32);
+      const gap = 10;
+      let left: number;
+
+      // Position to the left if HistoryPane is on the right side of the window (like in VS Code)
+      if (rect.left >= CARD_WIDTH + gap) {
+        left = rect.left - CARD_WIDTH - gap;
+      } else if (window.innerWidth - rect.right >= CARD_WIDTH + gap) {
+        // If HistoryPane is on the left side, position to the right
+        left = rect.right + gap;
+      } else {
+        // Fallback: pick the side with more available space
+        if (rect.left > window.innerWidth - rect.right) {
+          left = Math.max(10, rect.left - CARD_WIDTH - gap);
+        } else {
+          left = Math.min(window.innerWidth - CARD_WIDTH - 10, rect.right + gap);
+        }
+      }
+
+      // Vertical positioning: align roughly with commit row, clamping inside viewport
+      const maxTop = Math.max(16, window.innerHeight - 380);
+      const top = Math.max(16, Math.min(rect.top - 6, maxTop));
+      setHoverCoords({ top, left });
+
+      if (commitDetailCacheRef.current[commit.id]) {
+        setHoverDetail(commitDetailCacheRef.current[commit.id]);
+      } else if (repo?.path) {
+        ipc.history
+          .show(repo.path, commit.id)
+          .then((d) => {
+            commitDetailCacheRef.current[commit.id] = d;
+            setHoverDetail(d);
+          })
+          .catch(() => {});
+      }
+    }, delay);
+  };
+
+  const handleCommitMouseLeave = () => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    leaveTimeoutRef.current = setTimeout(() => {
+      setHoveredCommit(null);
+      setHoverCoords(null);
+      setHoverDetail(null);
+    }, 250);
+  };
+
+  const toggleCommitExpand = (c: ipc.CommitInfo) => {
+    setSelectedOid(c.id);
+    setExpandedOids((prev) => {
+      const next = new Set(prev);
+      if (next.has(c.id)) {
+        next.delete(c.id);
+      } else {
+        next.add(c.id);
+        if (!commitDetailsMap[c.id]) {
+          if (commitDetailCacheRef.current[c.id]) {
+            setCommitDetailsMap((map) => ({
+              ...map,
+              [c.id]: commitDetailCacheRef.current[c.id],
+            }));
+          } else if (repo?.path) {
+            setLoadingOids((loading) => new Set(loading).add(c.id));
+            ipc.history
+              .show(repo.path, c.id)
+              .then((d) => {
+                commitDetailCacheRef.current[c.id] = d;
+                setCommitDetailsMap((map) => ({ ...map, [c.id]: d }));
+              })
+              .catch((err) => notify.error(err))
+              .finally(() => {
+                setLoadingOids((loading) => {
+                  const nextL = new Set(loading);
+                  nextL.delete(c.id);
+                  return nextL;
+                });
+              });
+          }
+        }
+      }
+      return next;
+    });
+  };
 
   const unpulledCount = useMemo(
     () => log.filter((c) => c.is_unpulled).length,
@@ -321,14 +445,6 @@ export function HistoryPane({
   const bottomEndIndex = Math.min(filtered.length, bottomStartIndex + bottomVisibleCount);
   const bottomVisibleItems = filtered.slice(bottomStartIndex, bottomEndIndex);
   const bottomOffsetY = bottomStartIndex * BOTTOM_ROW_HEIGHT;
-
-  // Virtual slicing calculations for right mode
-  const totalRightHeight = filtered.length * RIGHT_ROW_HEIGHT;
-  const rightStartIndex = Math.max(0, Math.floor(rightScrollTop / RIGHT_ROW_HEIGHT) - OVERSCAN);
-  const rightVisibleCount = Math.ceil(rightViewportHeight / RIGHT_ROW_HEIGHT) + OVERSCAN * 2;
-  const rightEndIndex = Math.min(filtered.length, rightStartIndex + rightVisibleCount);
-  const rightVisibleItems = filtered.slice(rightStartIndex, rightEndIndex);
-  const rightOffsetY = rightStartIndex * RIGHT_ROW_HEIGHT;
 
   function copySha(sha: string) {
     navigator.clipboard
@@ -460,7 +576,7 @@ export function HistoryPane({
               type="button"
               onClick={() => setOnlyUnpulled((v) => !v)}
               className={cn(
-                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
+                "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
                 onlyUnpulled
                   ? "bg-amber-500/20 text-amber-600 dark:text-amber-300 font-semibold ring-1 ring-amber-500/40"
                   : "bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20",
@@ -472,74 +588,90 @@ export function HistoryPane({
               )}
             >
               <ArrowDown className="size-3" />
-              <span>
-                {t("history.unpulledFilter", "Unpulled")} ({unpulledCount})
-              </span>
+              <span>{unpulledCount}</span>
             </button>
           )}
 
-          {/* Quick Scope Segmented Selector: Combined / Local / Remote / All */}
-          <div className="inline-flex items-center rounded border border-border/60 bg-background/70 p-0.5 text-[10px] font-mono">
-            {(
-              [
-                {
-                  id: "combined" as const,
-                  label: t("history.scopeCombined", "Combined"),
-                  title: t(
-                    "history.scopeCombinedHint",
-                    "View combined current branch (HEAD) and remote tracking branch (origin/...) to compare progress",
-                  ),
-                },
-                {
-                  id: "local" as const,
-                  label: "Local",
-                  title: t(
-                    "history.scopeLocalHint",
-                    "View current local branch history only (HEAD)",
-                  ),
-                },
-                {
-                  id: "remote" as const,
-                  label: "Remote",
-                  title: t(
-                    "history.scopeRemoteHint",
-                    "View remote tracking branch history only (origin/...)",
-                  ),
-                },
-                {
-                  id: "all" as const,
-                  label: "All",
-                  title: t(
-                    "history.scopeAllHint",
-                    "View history across all local & remote branches",
-                  ),
-                },
-              ]
-            ).map((item) => {
-              const active = !selectedBranch && scope === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedBranch(null);
-                    setScope(item.id);
-                    setAllRefs(item.id === "all");
-                  }}
-                  title={item.title}
-                  className={cn(
-                    "rounded-xs px-1.5 py-0.5 transition-colors cursor-pointer",
-                    active
-                      ? item.id === "remote"
-                        ? "bg-purple-500/20 text-purple-600 dark:text-purple-300 font-semibold"
-                        : "bg-primary/15 text-primary font-semibold"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+          {/* Compact Scope Dropdown: Combined / Local / Remote / All */}
+          <div ref={scopeMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setScopeMenuOpen((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
+                scopeMenuOpen
+                  ? "border-primary/40 bg-accent text-foreground"
+                  : "border-border/60 bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              title={t("history.changeScopeHint", "Filter history by scope (Combined, Local, Remote, All)")}
+            >
+              <Layers className="size-3 shrink-0 text-muted-foreground" />
+              <span className="capitalize">
+                {scope === "combined"
+                  ? t("history.scopeCombined", "Combined")
+                  : scope === "local"
+                    ? "Local"
+                    : scope === "remote"
+                      ? "Remote"
+                      : "All"}
+              </span>
+              <ChevronDown className="size-2.5 opacity-70" />
+            </button>
+
+            {scopeMenuOpen && (
+              <div className="absolute right-0 top-full z-50 mt-1 w-44 rounded-md border border-border bg-popover p-1 shadow-xl text-xs text-popover-foreground">
+                {(
+                  [
+                    {
+                      id: "combined" as const,
+                      label: t("history.scopeCombined", "Combined"),
+                      hint: t("history.scopeCombinedHint", "Current branch & remote tracking"),
+                    },
+                    {
+                      id: "local" as const,
+                      label: "Local",
+                      hint: t("history.scopeLocalHint", "Current local branch only"),
+                    },
+                    {
+                      id: "remote" as const,
+                      label: "Remote",
+                      hint: t("history.scopeRemoteHint", "Remote tracking branch only"),
+                    },
+                    {
+                      id: "all" as const,
+                      label: "All",
+                      hint: t("history.scopeAllHint", "All branches & tags"),
+                    },
+                  ]
+                ).map((item) => {
+                  const active = !selectedBranch && scope === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedBranch(null);
+                        setScope(item.id);
+                        setAllRefs(item.id === "all");
+                        setScopeMenuOpen(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs transition-colors cursor-pointer",
+                        active
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      )}
+                    >
+                      <div className="flex flex-col">
+                        <span className="font-medium text-foreground">{item.label}</span>
+                        <span className="text-[10px] text-muted-foreground">{item.hint}</span>
+                      </div>
+                      {active && <Check className="size-3 text-primary shrink-0 ml-1.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Specific Branch Picker Popover (Local & Remote branches) */}
@@ -918,8 +1050,16 @@ export function HistoryPane({
                             </div>
 
                             <div className="flex items-center gap-3 shrink-0 text-muted-foreground text-[11px] pl-2">
-                              <span className="truncate max-w-[130px]">{c.author_name}</span>
-                              <time className="shrink-0">
+                              <span
+                                className="truncate max-w-[130px]"
+                                title={c.author_email || c.author_name}
+                              >
+                                {c.author_name}
+                              </span>
+                              <time
+                                className="shrink-0"
+                                title={formatFullDateTime(c.timestamp)}
+                              >
                                 {formatRelativeTime(c.timestamp * 1000)}
                               </time>
                             </div>
@@ -958,53 +1098,43 @@ export function HistoryPane({
               </div>
             </div>
           ) : (
-            /* Right Column Mode: Stacked List with Resizable Detail */
-            <>
-              <AnimatePresence initial={false}>
-                {commitDetailPanel && (
-                  <>
-                    <div
-                      style={{ height: detailHeight }}
-                      className="max-h-[70%] w-full shrink-0 flex flex-col overflow-hidden"
-                    >
-                      {commitDetailPanel}
-                    </div>
-                    <ResizeHandle
-                      orientation="horizontal"
-                      onResize={(deltaY) => {
-                        setDetailHeight((h) => h + deltaY);
-                      }}
-                    />
-                  </>
-                )}
-              </AnimatePresence>
+            /* Right Column Mode: VS Code Style Inline Expandable List */
+            <div
+              ref={rightScrollRef}
+              className="flex-1 overflow-y-auto scrollbar-thin"
+            >
+              {filtered.length === 0 ? (
+                <CommitListEmpty loading={loading} t={t} />
+              ) : (
+                <ul className="divide-y divide-border/30">
+                  {filtered.map((c) => {
+                    const isExpanded = expandedOids.has(c.id);
+                    const rowData = graphMap.get(c.id);
+                    const numLanes = Math.max(totalMaxLanes + 1, (rowData?.maxLane ?? 0) + 1, 1);
+                    const laneWidth = 14;
+                    const graphWidth = numLanes * laneWidth;
+                    const dotX = (rowData?.lane ?? 0) * laneWidth + laneWidth / 2;
+                    const dotColor = rowData?.color ?? "currentColor";
+                    const hasDownwardLine = (c.parent_ids?.length ?? 0) > 0 || (rowData?.lowerLines?.length ?? 0) > 0;
+                    const commitDetail = commitDetailsMap[c.id] ?? commitDetailCacheRef.current[c.id] ?? (selectedOid === c.id ? detail : null);
+                    const isCommitLoading = loadingOids.has(c.id) && !commitDetail;
 
-              <div
-                ref={rightScrollRef}
-                onScroll={(e) => setRightScrollTop(e.currentTarget.scrollTop)}
-                className="flex-1 overflow-y-auto scrollbar-thin"
-              >
-                {filtered.length === 0 ? (
-                  <CommitListEmpty loading={loading} t={t} />
-                ) : (
-                  <div style={{ height: `${totalRightHeight}px`, position: "relative" }}>
-                    <ul
-                      style={{
-                        transform: `translateY(${rightOffsetY}px)`,
-                        position: "absolute",
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                      }}
-                    >
-                      {rightVisibleItems.map((c) => (
-                        <li
-                          key={c.id}
-                          onClick={() => setSelectedOid(c.id)}
-                          style={{ height: `${RIGHT_ROW_HEIGHT}px` }}
+                    return (
+                      <li
+                        key={c.id}
+                        className={cn(
+                          "group transition-colors select-none",
+                          isExpanded && "bg-accent/40",
+                        )}
+                      >
+                        {/* Main Commit Row Header */}
+                        <div
+                          onClick={() => toggleCommitExpand(c)}
+                          onMouseEnter={(e) => handleCommitMouseEnter(e, c)}
+                          onMouseLeave={handleCommitMouseLeave}
                           className={cn(
-                            "group flex items-start gap-2 border-b px-3 py-2 transition-colors hover:bg-accent cursor-pointer box-border",
-                            selectedOid === c.id && "bg-accent",
+                            "flex items-center gap-1.5 pl-1.5 pr-2 py-1.5 cursor-pointer hover:bg-accent/60 transition-colors",
+                            isExpanded && "bg-accent/50",
                             hashed &&
                               highlightSha &&
                               c.id.startsWith(highlightSha.slice(0, 7)) &&
@@ -1012,85 +1142,313 @@ export function HistoryPane({
                           )}
                         >
                           {/* Git Graph Node Dot & Branch Lines */}
-                          <div className="pt-0.5 shrink-0">
+                          <div className="shrink-0">
                             <GitGraphCell
-                              data={graphMap.get(c.id)}
-                              rowHeight={36}
+                              data={rowData}
+                              rowHeight={24}
                               totalMaxLanes={totalMaxLanes}
                             />
                           </div>
 
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  copySha(c.id);
-                                }}
-                                className="inline-flex items-center gap-1 rounded font-mono text-xs text-muted-foreground transition-colors hover:text-foreground shrink-0"
-                                title={t("history.copySha", "Copy SHA")}
-                              >
-                                {c.short_id}
-                                <Copy className="size-2.5 opacity-0 transition-opacity group-hover:opacity-100" />
-                              </button>
-                              {c.is_unpulled && (
-                                <span
-                                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
-                                  title={t(
-                                    "history.unpulledCommitHint",
-                                    "Commit mới trên Remote (chưa Pull vào nhánh cục bộ)",
-                                  )}
-                                >
-                                  <ArrowDown className="size-2.5" />
-                                  {t("history.remoteBadge", "Remote")}
+                          {/* Status Badges */}
+                          {c.is_unpulled && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.2 font-mono text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                              title={t("history.unpulledCommitHint", "Commit mới trên Remote")}
+                            >
+                              <ArrowDown className="size-2.5" />
+                            </span>
+                          )}
+                          {c.is_unpushed && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
+                              title={t("history.unpushedCommitHint", "Commit chưa Push lên Remote")}
+                            >
+                              <ArrowUp className="size-2.5" />
+                            </span>
+                          )}
+
+                          {/* Commit Summary (Primary) */}
+                          <span
+                            className="flex-1 truncate text-xs font-normal text-foreground"
+                            title={c.summary}
+                          >
+                            {c.summary}
+                          </span>
+
+                          {/* Branch / Tag Badges */}
+                          {c.refs.length > 0 && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {c.refs.slice(0, 2).map((r) => (
+                                <RefBadge key={r} name={r} />
+                              ))}
+                              {c.refs.length > 2 && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  +{c.refs.length - 2}
                                 </span>
                               )}
-                              {c.is_unpushed && (
-                                <span
-                                  className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1 py-0.2 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0"
-                                  title={t(
-                                    "history.unpushedCommitHint",
-                                    "Commit trên máy cục bộ chưa Push lên Remote",
+                            </div>
+                          )}
+
+                          {/* Author name (VS Code style subtle at the right) */}
+                          <span
+                            className="shrink-0 text-xs text-muted-foreground/75 max-w-[110px] truncate"
+                            title={c.author_email || c.author_name}
+                          >
+                            {c.author_name}
+                          </span>
+
+                          {/* Commit Time */}
+                          <time
+                            className="shrink-0 text-[11px] text-muted-foreground/60 whitespace-nowrap"
+                            title={formatFullDateTime(c.timestamp)}
+                          >
+                            {formatRelativeTime(c.timestamp * 1000)}
+                          </time>
+                        </div>
+
+                        {/* Inline Changed Files Expansion (Framer Motion Animation) */}
+                        <AnimatePresence initial={false}>
+                          {isExpanded && (
+                            <motion.div
+                              key={`inline-files-${c.id}`}
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: "auto", opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
+                              className="overflow-hidden bg-muted/10 group/expanded"
+                            >
+                              <div className="flex gap-1.5 pl-1.5 pr-2">
+                                {/* Continuous Git Graph Lane Line */}
+                                <div style={{ width: graphWidth }} className="shrink-0 relative self-stretch">
+                                  {hasDownwardLine && (
+                                    <div
+                                      style={{
+                                        position: "absolute",
+                                        left: dotX - 1,
+                                        top: 0,
+                                        bottom: 0,
+                                        width: 2,
+                                        backgroundColor: dotColor,
+                                      }}
+                                    />
                                   )}
-                                >
-                                  <ArrowUp className="size-2.5" />
-                                </span>
-                              )}
-                              {c.refs.length > 0 && (
-                                <div className="flex items-center gap-1 shrink-0">
-                                  {c.refs.slice(0, 2).map((r) => (
-                                    <RefBadge key={r} name={r} />
+                                  {rowData?.passingLanes.map((passing) => (
+                                    <div
+                                      key={`inline-pass-${passing.lane}`}
+                                      style={{
+                                        position: "absolute",
+                                        left: passing.lane * laneWidth + laneWidth / 2 - 1,
+                                        top: 0,
+                                        bottom: 0,
+                                        width: 2,
+                                        backgroundColor: passing.color,
+                                      }}
+                                    />
                                   ))}
-                                  {c.refs.length > 2 && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      +{c.refs.length - 2}
-                                    </span>
+                                </div>
+
+                                {/* Files list */}
+                                <div className="relative flex-1 min-w-0 py-1 space-y-0.5">
+                                  {/* Gray vertical guide line in front of the file list on hover */}
+                                  <div
+                                    aria-hidden="true"
+                                    className="absolute -left-1 top-0.5 bottom-0.5 w-[1px] bg-muted-foreground/35 dark:bg-muted-foreground/45 opacity-0 group-hover/expanded:opacity-100 transition-opacity duration-150 pointer-events-none"
+                                  />
+                                  {isCommitLoading ? (
+                                    <div className="py-2 text-xs text-muted-foreground animate-pulse pl-1">
+                                      Loading changed files…
+                                    </div>
+                                  ) : (commitDetail?.files ?? []).length === 0 ? (
+                                    <div className="py-2 text-xs text-muted-foreground italic pl-1">
+                                      No changed files
+                                    </div>
+                                  ) : (
+                                    (commitDetail?.files ?? []).map((file) => {
+                                      const pathParts = file.path.replace(/\\/g, "/").split("/");
+                                      const fileName = pathParts.pop() ?? file.path;
+                                      const dirPath = pathParts.join("/");
+
+                                      return (
+                                        <div
+                                          key={file.path}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (commitDetail && onSelectCommitFile) {
+                                              onSelectCommitFile(commitDetail, file);
+                                            }
+                                          }}
+                                          className={cn(
+                                            "group/file flex items-center justify-between gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                                            selectedCommitFilePath === file.path
+                                              ? "bg-primary/20 text-primary font-medium"
+                                              : "hover:bg-accent/60 text-foreground/90",
+                                          )}
+                                          title={`${file.path} (${file.status})`}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <FileIcon name={fileName} className="size-3.5 shrink-0" />
+                                            <span className="font-medium text-foreground truncate">{fileName}</span>
+                                            {dirPath && (
+                                              <span className="text-[11px] text-muted-foreground/60 truncate font-mono">
+                                                {dirPath}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <FileStatusBadge status={file.status as FileStatus} />
+                                        </div>
+                                      );
+                                    })
                                   )}
                                 </div>
-                              )}
-                              <span className="flex-1 truncate text-sm">{c.summary}</span>
-                              <span className="shrink-0 text-xs text-muted-foreground max-w-[130px] truncate">
-                                {c.author_name}
-                              </span>
-                              <time className="shrink-0 text-xs text-muted-foreground">
-                                {formatRelativeTime(c.timestamp * 1000)}
-                              </time>
-                            </div>
-                            {c.body && (
-                              <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                                · {c.body.split("\n")[0]}
                               </div>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            </>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           )}
         </>
+      )}
+
+      {/* Floating Hover Card for Commit Info (VS Code Style) */}
+      {hoveredCommit && hoverCoords && typeof document !== "undefined" && createPortal(
+        <div
+          onMouseEnter={() => {
+            if (leaveTimeoutRef.current) {
+              clearTimeout(leaveTimeoutRef.current);
+              leaveTimeoutRef.current = null;
+            }
+          }}
+          onMouseLeave={handleCommitMouseLeave}
+          style={{
+            position: "fixed",
+            top: hoverCoords.top,
+            left: hoverCoords.left,
+            zIndex: 99999,
+            width: 480,
+            maxHeight: "80vh",
+          }}
+          className="rounded-lg border border-border/80 bg-popover/95 p-3.5 shadow-2xl backdrop-blur-md text-popover-foreground text-xs overflow-y-auto animate-in fade-in zoom-in-95 duration-150 select-text"
+        >
+          {/* Header: Author, relative time, full date */}
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
+            <User className="size-3.5 text-muted-foreground shrink-0" />
+            <span
+              className="font-semibold text-foreground cursor-help hover:underline decoration-dotted"
+              title={hoverDetail?.author_email ?? hoveredCommit.author_email}
+            >
+              {hoverDetail?.author_name ?? hoveredCommit.author_name}
+            </span>
+            <span className="text-muted-foreground/50">,</span>
+            <Clock className="size-3 text-muted-foreground shrink-0 ml-0.5" />
+            <span>{formatRelativeTime((hoverDetail?.timestamp ?? hoveredCommit.timestamp) * 1000)}</span>
+            <span className="text-muted-foreground/70 truncate">
+              ({formatFullDateTime(hoverDetail?.timestamp ?? hoveredCommit.timestamp)})
+            </span>
+          </div>
+
+          {/* Title / Summary */}
+          <div className="mt-2 text-sm font-semibold text-foreground leading-snug">
+            {hoverDetail?.summary ?? hoveredCommit.summary}
+          </div>
+
+          {/* Body / Bullet points */}
+          {hoverDetail?.body && (
+            <div className="mt-2.5 space-y-1 text-xs text-foreground/90 leading-relaxed max-h-48 overflow-y-auto pr-1">
+              {hoverDetail.body.split("\n").map((line, idx) => {
+                const trimmed = line.trim();
+                if (!trimmed) return <div key={idx} className="h-1" />;
+                const isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ");
+                const content = isBullet ? trimmed.replace(/^[-*•]\s*/, "") : trimmed;
+                return (
+                  <div key={idx} className={cn("flex items-start gap-1.5", isBullet && "pl-1.5")}>
+                    {isBullet ? (
+                      <span className="text-muted-foreground text-[10px] leading-4 select-none shrink-0">•</span>
+                    ) : null}
+                    <span className="flex-1 break-words leading-relaxed">{content}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Stats: X files changed, Y insertions(+), Z deletions(-) */}
+          {(hoverDetail?.stats || (hoverDetail?.files && hoverDetail.files.length > 0)) && (
+            <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap border-t border-border/40 pt-2">
+              <span className="font-medium text-foreground">
+                {hoverDetail.stats?.files_changed ?? hoverDetail.files.length}{" "}
+                {(hoverDetail.stats?.files_changed ?? hoverDetail.files.length) === 1 ? "file" : "files"} changed
+              </span>
+              {hoverDetail.stats && (hoverDetail.stats.insertions > 0 || hoverDetail.stats.deletions > 0) && (
+                <>
+                  <span>,</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {hoverDetail.stats.insertions} insertions(+)
+                  </span>
+                  {hoverDetail.stats.deletions > 0 && (
+                    <>
+                      <span>,</span>
+                      <span className="font-medium text-red-600 dark:text-red-400">
+                        {hoverDetail.stats.deletions} deletions(-)
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Branch / Tag Badges */}
+          {(hoverDetail?.refs?.length || hoveredCommit.refs.length) ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {(hoverDetail?.refs ?? hoveredCommit.refs).map((r) => (
+                <RefBadge key={r} name={r} />
+              ))}
+            </div>
+          ) : null}
+
+          {/* Footer: SHA | Open on GitHub */}
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/40 pt-2">
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  copySha(hoverDetail?.id ?? hoveredCommit.id);
+                }}
+                className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                title={t("history.detail.copySha", "Copy full SHA")}
+              >
+                <GitCommit className="size-3 text-primary" />
+                <span>{(hoverDetail?.id ?? hoveredCommit.id).slice(0, 7)}</span>
+                <Copy className="size-2.5 opacity-60" />
+              </button>
+              {repoRemoteUrl && getGitHubCommitUrl(repoRemoteUrl, hoverDetail?.id ?? hoveredCommit.id) && (
+                <>
+                  <span className="text-muted-foreground/40">|</span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const url = getGitHubCommitUrl(repoRemoteUrl, hoverDetail?.id ?? hoveredCommit.id);
+                      if (url) openExternal(url);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs text-sky-500 hover:text-sky-400 hover:underline transition-colors cursor-pointer"
+                    title="Open commit on GitHub"
+                  >
+                    <Globe className="size-3" />
+                    <span>Open on GitHub</span>
+                    <ExternalLink className="size-2.5 opacity-70" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -1147,11 +1505,42 @@ interface DetailProps {
   selectedCommitFilePath?: string | null;
 }
 
-function getInitials(name: string): string {
-  if (!name) return "?";
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+function formatFullDateTime(timestampSec: number): string {
+  try {
+    const date = new Date(timestampSec * 1000);
+    return date.toLocaleString(undefined, {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function getGitHubCommitUrl(remoteUrl: string | null | undefined, commitSha: string): string | null {
+  if (!remoteUrl) return null;
+  const clean = remoteUrl.trim();
+  let repoPath = "";
+  if (clean.includes("github.com/")) {
+    repoPath = clean.split("github.com/")[1] ?? "";
+  } else if (clean.includes("github.com:")) {
+    repoPath = clean.split("github.com:")[1] ?? "";
+  }
+  if (!repoPath) return null;
+  repoPath = repoPath.replace(/\.git$/, "").replace(/\/$/, "");
+  return `https://github.com/${repoPath}/commit/${commitSha}`;
+}
+
+async function openExternal(url: string) {
+  try {
+    const { open } = await import("@tauri-apps/plugin-shell");
+    await open(url);
+  } catch {
+    window.open(url, "_blank");
+  }
 }
 
 function CommitDetailPanel({
@@ -1167,7 +1556,6 @@ function CommitDetailPanel({
 }: DetailProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
-  const [showFullBody, setShowFullBody] = useState(false);
   const isDescriptionCollapsed = useSettingsStore((s) => s.historyDescCollapsed);
   const setHistoryDescCollapsed = useSettingsStore((s) => s.setHistoryDescCollapsed);
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
@@ -1199,6 +1587,35 @@ function CommitDetailPanel({
   useEffect(() => {
     setLocalDetail(detail);
   }, [detail]);
+
+  const [gitHubUrl, setGitHubUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const commitId = localDetail?.id;
+    if (!commitId || !repoPath) {
+      setGitHubUrl(null);
+      return;
+    }
+    ipc.git
+      .remotes(repoPath)
+      .then((remotes) => {
+        const origin = remotes.find((r) => r.name === "origin") ?? remotes[0];
+        if (origin?.url) {
+          setGitHubUrl(getGitHubCommitUrl(origin.url, commitId));
+        }
+      })
+      .catch(() => setGitHubUrl(null));
+  }, [repoPath, localDetail?.id]);
+
+  const openOnGitHub = async () => {
+    if (!gitHubUrl) return;
+    try {
+      const { open } = await import("@tauri-apps/plugin-shell");
+      await open(gitHubUrl);
+    } catch {
+      window.open(gitHubUrl, "_blank");
+    }
+  };
 
   useEffect(() => {
     if (!detail || refreshKey === 0) return;
@@ -1372,52 +1789,35 @@ function CommitDetailPanel({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-background text-foreground select-text">
-      {/* Top Header Card */}
+      {/* Top Header Card (VS Code Style) */}
       <div className="border-b border-border/60 bg-muted/10 p-3">
-        <div className="flex items-start justify-between gap-2">
-          {/* Author & Commit Metadata */}
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary select-none">
-              {localDetail ? getInitials(localDetail.author_name) : <User className="size-3.5" />}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-semibold text-xs text-foreground truncate">
-                  {localDetail?.author_name ?? "Loading…"}
-                </span>
-                {localDetail?.author_email && (
-                  <span className="text-[11px] text-muted-foreground truncate">
-                    &lt;{localDetail.author_email}&gt;
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                {localDetail?.timestamp && (
-                  <span>{formatRelativeTime(localDetail.timestamp * 1000)}</span>
-                )}
-                <span>•</span>
-                <button
-                  onClick={copyFull}
-                  className="inline-flex items-center gap-1 font-mono text-muted-foreground hover:text-foreground transition-colors"
-                  title={t("history.detail.copySha", "Copy full SHA")}
-                >
-                  <GitCommit className="size-2.5" />
-                  <span>{shortId}</span>
-                  {copiedSha ? (
-                    <Check className="size-2.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="size-2.5 opacity-60" />
-                  )}
-                </button>
-              </div>
-            </div>
+        {/* Row 1: Author, relative time, full date, controls */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap min-w-0">
+            <User className="size-3.5 text-muted-foreground shrink-0" />
+            <span className="font-semibold text-foreground">
+              {localDetail?.author_name ?? (loading ? "Loading…" : "")}
+            </span>
+            {localDetail?.author_email && (
+              <span className="text-[11px] text-muted-foreground/70 truncate">
+                &lt;{localDetail.author_email}&gt;
+              </span>
+            )}
+            <span className="text-muted-foreground/50">,</span>
+            <Clock className="size-3 text-muted-foreground shrink-0 ml-0.5" />
+            <span>{localDetail ? formatRelativeTime(localDetail.timestamp * 1000) : ""}</span>
+            {localDetail && (
+              <span className="text-muted-foreground/70 truncate">
+                ({formatFullDateTime(localDetail.timestamp)})
+              </span>
+            )}
           </div>
 
           {/* Header Controls: Collapse/Expand description & Close */}
           <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={toggleDescription}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
               title={
                 isDescriptionCollapsed
                   ? t("history.detail.expandDesc", "Expand description")
@@ -1432,7 +1832,7 @@ function CommitDetailPanel({
             </button>
             <button
               onClick={onClose}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors shrink-0"
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors shrink-0 cursor-pointer"
               title={t("common.close", "Close")}
               aria-label={t("common.close", "Close")}
             >
@@ -1441,16 +1841,17 @@ function CommitDetailPanel({
           </div>
         </div>
 
-        {/* Commit Summary & Body */}
-        {loading ? (
+        {/* Loading placeholder */}
+        {loading && !localDetail ? (
           <div className="mt-2 text-xs text-muted-foreground animate-pulse">
             {t("history.detail.loading", "Loading commit…")}
           </div>
         ) : localDetail ? (
-          <div className="mt-2.5">
+          <div className="mt-2">
+            {/* Commit Title / Summary */}
             <div
               className={cn(
-                "text-xs font-semibold text-foreground leading-snug",
+                "text-sm font-semibold text-foreground leading-snug",
                 isDescriptionCollapsed && "truncate cursor-pointer hover:text-primary select-none",
               )}
               onClick={isDescriptionCollapsed ? toggleDescription : undefined}
@@ -1461,34 +1862,58 @@ function CommitDetailPanel({
 
             {!isDescriptionCollapsed && (
               <>
-                {/* Branches / Tags Ref Pills */}
-                {localDetail.refs.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {localDetail.refs.map((r) => (
-                      <RefBadge key={r} name={r} />
-                    ))}
+                {/* Commit Message Body (Formatted Bullet Points) */}
+                {localDetail.body && (
+                  <div className="mt-2 space-y-1 text-xs text-foreground/90 leading-relaxed max-h-56 overflow-y-auto pr-1">
+                    {localDetail.body.split("\n").map((line, idx) => {
+                      const trimmed = line.trim();
+                      if (!trimmed) return <div key={idx} className="h-1.5" />;
+                      const isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ");
+                      const content = isBullet ? trimmed.replace(/^[-*•]\s*/, "") : trimmed;
+                      return (
+                        <div key={idx} className={cn("flex items-start gap-1.5", isBullet && "pl-1.5")}>
+                          {isBullet ? (
+                            <span className="text-muted-foreground text-[10px] leading-4 select-none shrink-0">•</span>
+                          ) : null}
+                          <span className="flex-1 break-words leading-relaxed">{content}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
-                {/* Extended Commit Message Body */}
-                {localDetail.body && (
-                  <div className="mt-2 rounded border border-border/50 bg-background/80 p-2">
-                    <div
-                      className={cn(
-                        "text-[11px] font-mono whitespace-pre-wrap text-foreground/80 leading-relaxed",
-                        !showFullBody && "line-clamp-4",
-                      )}
-                    >
-                      {localDetail.body}
-                    </div>
-                    {localDetail.body.split("\n").length > 4 && (
-                      <button
-                        onClick={() => setShowFullBody((v) => !v)}
-                        className="mt-1 text-[10px] font-medium text-primary hover:underline select-none"
-                      >
-                        {showFullBody ? "Show less ▲" : "Show full message ▼"}
-                      </button>
+                {/* Diff Stats Line: X files changed, Y insertions(+), Z deletions(-) */}
+                {(localDetail.stats || localDetail.files.length > 0) && (
+                  <div className="mt-2.5 flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
+                    <span className="font-medium text-foreground">
+                      {localDetail.stats?.files_changed ?? localDetail.files.length}{" "}
+                      {(localDetail.stats?.files_changed ?? localDetail.files.length) === 1 ? "file" : "files"} changed
+                    </span>
+                    {localDetail.stats && (localDetail.stats.insertions > 0 || localDetail.stats.deletions > 0) && (
+                      <>
+                        <span>,</span>
+                        <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                          {localDetail.stats.insertions} insertions(+)
+                        </span>
+                        {localDetail.stats.deletions > 0 && (
+                          <>
+                            <span>,</span>
+                            <span className="font-medium text-red-600 dark:text-red-400">
+                              {localDetail.stats.deletions} deletions(-)
+                            </span>
+                          </>
+                        )}
+                      </>
                     )}
+                  </div>
+                )}
+
+                {/* Branches / Tags Ref Pills */}
+                {localDetail.refs.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {localDetail.refs.map((r) => (
+                      <RefBadge key={r} name={r} />
+                    ))}
                   </div>
                 )}
 
@@ -1506,101 +1931,116 @@ function CommitDetailPanel({
                 )}
               </>
             )}
+
+            {/* Footer Toolbar: Short SHA | Open on GitHub + Action buttons */}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/40 pt-2.5 flex-wrap">
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  onClick={copyFull}
+                  className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  title={t("history.detail.copySha", "Copy full SHA")}
+                >
+                  <GitCommit className="size-3 text-primary" />
+                  <span>{shortId}</span>
+                  {copiedSha ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3 opacity-60" />}
+                </button>
+                {gitHubUrl && (
+                  <>
+                    <span className="text-muted-foreground/40">|</span>
+                    <button
+                      onClick={openOnGitHub}
+                      className="inline-flex items-center gap-1 text-xs text-sky-500 hover:text-sky-400 hover:underline transition-colors cursor-pointer"
+                      title="Open commit on GitHub"
+                    >
+                      <Globe className="size-3" />
+                      <span>Open on GitHub</span>
+                      <ExternalLink className="size-2.5 opacity-70" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Action Toolbar */}
+              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                <button
+                  onClick={cherryPick}
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
+                  title={t("history.detail.pickAction", "Cherry-pick onto HEAD")}
+                >
+                  {busy === "cherry-pick" ? (
+                    <RefreshCw className="size-3 animate-spin" />
+                  ) : (
+                    <CherryIcon className="size-3 text-pink-500" />
+                  )}
+                  <span>Cherry-pick</span>
+                </button>
+
+                <button
+                  onClick={revert}
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
+                  title={t("history.detail.revertAction", "Revert this commit")}
+                >
+                  {busy === "revert" ? (
+                    <RefreshCw className="size-3 animate-spin" />
+                  ) : (
+                    <Undo2 className="size-3 text-amber-500" />
+                  )}
+                  <span>Revert</span>
+                </button>
+
+                {/* Reset Dropdown */}
+                <div className="relative" ref={resetMenuRef}>
+                  <button
+                    onClick={() => setResetMenuOpen((v) => !v)}
+                    disabled={busy !== null}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer",
+                      resetMenuOpen && "bg-accent border-primary/40",
+                    )}
+                    title={t("history.resetBranch", "Reset branch to this commit")}
+                  >
+                    {busy && busy.startsWith("reset-") ? (
+                      <RefreshCw className="size-3 animate-spin" />
+                    ) : (
+                      <RotateCcw className="size-3 text-sky-500" />
+                    )}
+                    <span>Reset…</span>
+                    <ChevronDown className="size-2.5 text-muted-foreground" />
+                  </button>
+
+                  {resetMenuOpen && (
+                    <div className="absolute right-0 top-full mt-1 z-30 w-56 rounded-md border border-border/80 bg-popover p-1 shadow-lg text-popover-foreground">
+                      <button
+                        onClick={() => resetTo("soft")}
+                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors cursor-pointer"
+                      >
+                        <span className="font-semibold text-foreground">Soft Reset</span>
+                        <span className="text-[10px] text-muted-foreground">Keep all changes staged</span>
+                      </button>
+                      <button
+                        onClick={() => resetTo("mixed")}
+                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors cursor-pointer"
+                      >
+                        <span className="font-semibold text-foreground">Mixed Reset (Default)</span>
+                        <span className="text-[10px] text-muted-foreground">Keep changes in working tree</span>
+                      </button>
+                      <div className="my-1 border-t border-border/40" />
+                      <button
+                        onClick={() => resetTo("hard")}
+                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                      >
+                        <span className="font-semibold">⚠️ Hard Reset</span>
+                        <span className="text-[10px] opacity-80">Discard all uncommitted changes</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         ) : null}
-
-        {/* Smart Action Toolbar */}
-        {localDetail && (
-          <div className="mt-2.5 flex items-center gap-1.5 pt-2 border-t border-border/40">
-            {/* Cherry-Pick */}
-            <button
-              onClick={cherryPick}
-              disabled={busy !== null}
-              className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-              title={t("history.detail.pickAction", "Cherry-pick onto HEAD")}
-            >
-              {busy === "cherry-pick" ? (
-                <RefreshCw className="size-3 animate-spin" />
-              ) : (
-                <CherryIcon className="size-3 text-pink-500" />
-              )}
-              <span>Cherry-pick</span>
-            </button>
-
-            {/* Revert */}
-            <button
-              onClick={revert}
-              disabled={busy !== null}
-              className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-              title={t("history.detail.revertAction", "Revert this commit")}
-            >
-              {busy === "revert" ? (
-                <RefreshCw className="size-3 animate-spin" />
-              ) : (
-                <Undo2 className="size-3 text-amber-500" />
-              )}
-              <span>Revert</span>
-            </button>
-
-            {/* Reset Menu Dropdown */}
-            <div className="relative" ref={resetMenuRef}>
-              <button
-                onClick={() => setResetMenuOpen((v) => !v)}
-                disabled={busy !== null}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50",
-                  resetMenuOpen && "bg-accent border-primary/40",
-                )}
-                title={t("history.resetBranch", "Reset branch to this commit")}
-              >
-                {busy && busy.startsWith("reset-") ? (
-                  <RefreshCw className="size-3 animate-spin" />
-                ) : (
-                  <RotateCcw className="size-3 text-sky-500" />
-                )}
-                <span>Reset…</span>
-                <ChevronDown className="size-2.5 text-muted-foreground" />
-              </button>
-
-              {resetMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 z-30 w-56 rounded-md border border-border/80 bg-popover p-1 shadow-lg text-popover-foreground">
-                  <button
-                    onClick={() => resetTo("soft")}
-                    className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors"
-                  >
-                    <span className="font-semibold text-foreground">Soft Reset</span>
-                    <span className="text-[10px] text-muted-foreground">Keep all changes staged</span>
-                  </button>
-                  <button
-                    onClick={() => resetTo("mixed")}
-                    className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors"
-                  >
-                    <span className="font-semibold text-foreground">Mixed Reset (Default)</span>
-                    <span className="text-[10px] text-muted-foreground">Keep changes in working tree</span>
-                  </button>
-                  <div className="my-1 border-t border-border/40" />
-                  <button
-                    onClick={() => resetTo("hard")}
-                    className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
-                  >
-                    <span className="font-semibold">⚠️ Hard Reset</span>
-                    <span className="text-[10px] opacity-80">Discard all uncommitted changes</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Quick Copy SHA */}
-            <button
-              onClick={copyFull}
-              className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors ml-auto"
-              title={t("history.copyFullSha", "Copy full SHA")}
-            >
-              {copiedSha ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
-              <span>SHA</span>
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Changed Files List Section */}
