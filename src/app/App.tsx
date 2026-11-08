@@ -72,7 +72,6 @@ export default function App() {
   const { t } = useTranslation();
   const tr = t; // alias for use in callbacks
   useShortcuts();
-  useCommandBridge();
   const { repos, activeRepoId, loadRepos } = useRepoStore();
   // Header reflects the account used by the *active* repo:
   // per-repo pin takes priority, then the global default. This keeps the
@@ -96,6 +95,7 @@ export default function App() {
     setRefreshKey((k) => k + 1);
     setExplorerRefreshKey((k) => k + 1);
   }, []);
+  useCommandBridge(triggerRefresh);
   const [lastCommittedSha, setLastCommittedSha] = useState<string | null>(null);
   const [diffTarget, setDiffTarget] = useState<DiffTarget>("working_tree_vs_index");
   const [focusFile, setFocusFile] = useState<string | null>(null);
