@@ -8,6 +8,13 @@ use crate::{diff, GitResult, RepoHandle};
 use git2::ObjectType;
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CommitStats {
+    pub files_changed: usize,
+    pub insertions: usize,
+    pub deletions: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitDetail {
     /// Full 40-char SHA.
@@ -27,6 +34,40 @@ pub struct CommitDetail {
     pub refs: Vec<String>,
     /// Diff that this commit introduces vs its first parent.
     pub files: Vec<diff::FileDiff>,
+    /// Diff summary stats (files changed, insertions, deletions).
+    #[serde(default)]
+    pub stats: Option<CommitStats>,
+}
+
+fn parse_shortstat(s: &str) -> Option<CommitStats> {
+    let mut files_changed = 0;
+    let mut insertions = 0;
+    let mut deletions = 0;
+    for part in s.split(',') {
+        let trimmed = part.trim();
+        if trimmed.contains("file changed") || trimmed.contains("files changed") {
+            if let Some(num_str) = trimmed.split_whitespace().next() {
+                files_changed = num_str.parse().unwrap_or(0);
+            }
+        } else if trimmed.contains("insertion") {
+            if let Some(num_str) = trimmed.split_whitespace().next() {
+                insertions = num_str.parse().unwrap_or(0);
+            }
+        } else if trimmed.contains("deletion") {
+            if let Some(num_str) = trimmed.split_whitespace().next() {
+                deletions = num_str.parse().unwrap_or(0);
+            }
+        }
+    }
+    if files_changed > 0 || insertions > 0 || deletions > 0 {
+        Some(CommitStats {
+            files_changed,
+            insertions,
+            deletions,
+        })
+    } else {
+        None
+    }
 }
 
 pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
@@ -126,6 +167,19 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
                         }
                     }
 
+                    // Parse stats from git show --shortstat
+                    let stat_out = crate::silent_command("git")
+                        .args(["show", "--shortstat", "--format=", oid_str])
+                        .current_dir(&workdir)
+                        .output();
+                    let stats = stat_out.ok().and_then(|out| {
+                        if out.status.success() {
+                            parse_shortstat(&String::from_utf8_lossy(&out.stdout))
+                        } else {
+                            None
+                        }
+                    });
+
                     tracing::info!(
                         "[GitPilot BE] ✅ Commit detail (show) completed via Native Git CLI: {} ({} files) in {:?}",
                         id,
@@ -146,6 +200,7 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
                         parent_ids,
                         refs,
                         files,
+                        stats,
                     });
                 }
             }
@@ -225,6 +280,27 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
             start_time.elapsed()
         );
 
+        let stats = match commit.parent(0) {
+            Ok(parent) => {
+                let parent_tree = parent.tree().ok();
+                let commit_tree = commit.tree().ok();
+                r.diff_tree_to_tree(parent_tree.as_ref(), commit_tree.as_ref(), None)
+                    .ok()
+                    .and_then(|d| d.stats().ok())
+            }
+            Err(_) => {
+                let commit_tree = commit.tree().ok();
+                r.diff_tree_to_tree(None, commit_tree.as_ref(), None)
+                    .ok()
+                    .and_then(|d| d.stats().ok())
+            }
+        };
+        let stats = stats.map(|s| CommitStats {
+            files_changed: s.files_changed(),
+            insertions: s.insertions(),
+            deletions: s.deletions(),
+        });
+
         Ok(CommitDetail {
             id: commit.id().to_string(),
             short_id: commit.id().to_string().chars().take(7).collect(),
@@ -238,6 +314,7 @@ pub fn show(repo: &RepoHandle, oid_str: &str) -> GitResult<CommitDetail> {
             parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
             refs,
             files,
+            stats,
         })
     })
 }

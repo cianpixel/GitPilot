@@ -134,6 +134,12 @@ export interface CommitLog {
   has_more: boolean;
 }
 
+export interface CommitStats {
+  files_changed: number;
+  insertions: number;
+  deletions: number;
+}
+
 export interface CommitDetail {
   id: string;
   short_id: string;
@@ -149,6 +155,7 @@ export interface CommitDetail {
   refs: string[];
   /** File-level diff this commit introduces vs its first parent. */
   files: FileDiff[];
+  stats?: CommitStats | null;
 }
 
 export interface FileDiff {
