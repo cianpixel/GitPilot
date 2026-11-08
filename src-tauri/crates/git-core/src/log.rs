@@ -4,6 +4,7 @@ use crate::{GitResult, RepoHandle};
 use chrono::{DateTime, TimeZone, Utc};
 use git2::Oid;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitInfo {
@@ -225,6 +226,34 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
             }
         }
 
+        // Precompute unpulled (head..remote) and unpushed (remote..head) commits
+        // once before iterating. This avoids running graph_descendant_of (a full
+        // revwalk) twice for every single commit in the loop.
+        let mut unpulled_set = HashSet::new();
+        let mut unpushed_set = HashSet::new();
+        if let (Some(h), Some(rem)) = (head_oid, remote_oid) {
+            if h != rem {
+                // Commits in remote tracking branch not yet merged into HEAD
+                if let Ok(mut w) = r.revwalk() {
+                    w.set_sorting(git2::Sort::TOPOLOGICAL).ok();
+                    if w.push(rem).is_ok() && w.hide(h).is_ok() {
+                        for oid in w.flatten() {
+                            unpulled_set.insert(oid);
+                        }
+                    }
+                }
+                // Commits in local HEAD not yet pushed to remote
+                if let Ok(mut w) = r.revwalk() {
+                    w.set_sorting(git2::Sort::TOPOLOGICAL).ok();
+                    if w.push(h).is_ok() && w.hide(rem).is_ok() {
+                        for oid in w.flatten() {
+                            unpushed_set.insert(oid);
+                        }
+                    }
+                }
+            }
+        }
+
         let mut commits = Vec::with_capacity(opts.limit);
         let mut total = 0;
         let mut idx = 0;
@@ -262,15 +291,8 @@ pub fn log(repo: &RepoHandle, opts: LogOptions) -> GitResult<CommitLog> {
             });
 
             let is_head = head_oid == Some(oid);
-            let in_head = head_oid
-                .map(|h| oid == h || r.graph_descendant_of(h, oid).unwrap_or(false))
-                .unwrap_or(false);
-            let in_remote = remote_oid
-                .map(|rem| oid == rem || r.graph_descendant_of(rem, oid).unwrap_or(false))
-                .unwrap_or(false);
-
-            let is_unpulled = head_oid.is_some() && !in_head;
-            let is_unpushed = in_head && remote_oid.map(|_| !in_remote).unwrap_or(false);
+            let is_unpulled = unpulled_set.contains(&oid);
+            let is_unpushed = unpushed_set.contains(&oid);
 
             commits.push(CommitInfo {
                 id: oid.to_string(),

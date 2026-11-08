@@ -312,14 +312,21 @@ export function RepoToolbar({
     setOpBusy("push");
     setIsPushingStore(true);
     try {
-      await notify.promise(
-        ipc.remote.push({
+      const pushPromise = ipc.remote
+        .push({
           repo_path: repoPath,
           remote,
           branch: branch.name,
           force,
           account_id: currentAccount?.id ?? null,
-        }),
+        })
+        .then((res) => {
+          onRefresh?.();
+          return res;
+        });
+
+      await notify.promise(
+        pushPromise,
         {
           loading: tr("toolbar.pushing", { defaultValue: "Pushing…" }),
           success: tr("toolbar.pushed", { defaultValue: "Pushed to {{remote}}", remote }),
@@ -334,7 +341,6 @@ export function RepoToolbar({
             );
           }),
       );
-      onRefresh?.();
     } catch {
       // already toasted
     } finally {
@@ -372,20 +378,26 @@ export function RepoToolbar({
     const remote = getDefaultRemote();
     setOpBusy("fetch");
     try {
-      await notify.promise(
-        ipc.remote.fetch({
+      const fetchPromise = ipc.remote
+        .fetch({
           repo_path: repoPath,
           remote,
           prune: true,
           account_id: currentAccount?.id ?? null,
-        }),
+        })
+        .then((res) => {
+          onRefresh?.();
+          return res;
+        });
+
+      await notify.promise(
+        fetchPromise,
         {
           loading: tr("toolbar.fetching", "Fetching…"),
           success: tr("toolbar.fetched", "Fetched remote changes"),
           error: tr("toolbar.fetchFailed", "Fetch failed"),
         },
       );
-      onRefresh?.();
     } catch {
       // handled
     } finally {
@@ -406,20 +418,26 @@ export function RepoToolbar({
     const remote = getDefaultRemote();
     setOpBusy("pull");
     try {
-      await notify.promise(
-        ipc.remote.pull({
+      const pullPromise = ipc.remote
+        .pull({
           repo_path: repoPath,
           remote,
           branch: branch.name,
           account_id: currentAccount?.id ?? null,
-        }),
+        })
+        .then((res) => {
+          onRefresh?.();
+          return res;
+        });
+
+      await notify.promise(
+        pullPromise,
         {
           loading: tr("toolbar.pulling", "Pulling…"),
           success: tr("toolbar.pulled", "Pulled"),
           error: tr("toolbar.pullFailed", "Pull failed"),
         },
       );
-      onRefresh?.();
     } catch {
       // handled
     } finally {

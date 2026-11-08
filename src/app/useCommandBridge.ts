@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
  * root. Each command is registered/unregistered as the relevant state appears,
  * so the palette always reflects current capabilities.
  */
-export function useCommandBridge() {
+export function useCommandBridge(onRefresh?: () => void) {
   const { t: tr, i18n } = useTranslation();
   const register = usePaletteStore((s) => s.register);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
@@ -218,7 +218,18 @@ export function useCommandBridge() {
                 notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
                 return;
               }
-              await notify.promise(ipc.remote.fetch({ repo_path: activeRepo.path, remote: "origin", prune: true, account_id: current?.id ?? null }), {
+              const fetchPromise = ipc.remote
+                .fetch({
+                  repo_path: activeRepo.path,
+                  remote: "origin",
+                  prune: true,
+                  account_id: current?.id ?? null,
+                })
+                .then((res) => {
+                  onRefresh?.();
+                  return res;
+                });
+              await notify.promise(fetchPromise, {
                 loading: tr("cmd.fetching", "Fetching…"),
                 success: tr("toolbar.fetched", "Fetched remote changes"),
                 error: tr("cmd.fetchFailed", "Fetch failed"),
@@ -244,7 +255,19 @@ export function useCommandBridge() {
                 notify.error(tr("cmd.noBranch", "No branch to pull"));
                 return;
               }
-              await notify.promise(ipc.remote.pull({ repo_path: activeRepo.path, remote: "origin", branch: branch.name, fast_forward: false, account_id: current?.id ?? null }), {
+              const pullPromise = ipc.remote
+                .pull({
+                  repo_path: activeRepo.path,
+                  remote: "origin",
+                  branch: branch.name,
+                  fast_forward: false,
+                  account_id: current?.id ?? null,
+                })
+                .then((res) => {
+                  onRefresh?.();
+                  return res;
+                });
+              await notify.promise(pullPromise, {
                 loading: tr("cmd.pulling", "Pulling…"),
                 success: tr("cmd.pulled", "Pulled"),
                 error: tr("cmd.pullFailed", "Pull failed"),
@@ -281,14 +304,20 @@ export function useCommandBridge() {
                 );
                 return;
               }
-              await notify.promise(
-                ipc.remote.push({
+              const pushPromise = ipc.remote
+                .push({
                   repo_path: activeRepo.path,
                   remote: "origin",
                   branch: branch.name,
                   force: false,
                   account_id: current?.id ?? null,
-                }),
+                })
+                .then((res) => {
+                  onRefresh?.();
+                  return res;
+                });
+              await notify.promise(
+                pushPromise,
                 {
                   loading: tr("cmd.pushing", "Pushing…"),
                   success: tr("cmd.pushed", "Pushed"),
@@ -371,5 +400,5 @@ export function useCommandBridge() {
       for (const u of unregisters) u();
       for (const u of repoUnregisters) u();
     };
-  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos, activeRepo, current?.id, i18n.language, tr]);
+  }, [register, setPaletteOpen, setSettingsOpen, setSwitcherOpen, setTheme, repos, activeRepoId, selectRepo, refreshRepos, activeRepo, current?.id, i18n.language, tr, onRefresh]);
 }
