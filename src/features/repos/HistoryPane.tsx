@@ -1021,7 +1021,7 @@ export function HistoryPane({
                           </div>
 
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-baseline gap-2">
+                            <div className="flex items-center gap-2">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -1056,29 +1056,31 @@ export function HistoryPane({
                                   <ArrowUp className="size-2.5" />
                                 </span>
                               )}
+                              {c.refs.length > 0 && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {c.refs.slice(0, 2).map((r) => (
+                                    <RefBadge key={r} name={r} />
+                                  ))}
+                                  {c.refs.length > 2 && (
+                                    <span className="text-[10px] text-muted-foreground">
+                                      +{c.refs.length - 2}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               <span className="flex-1 truncate text-sm">{c.summary}</span>
+                              <span className="shrink-0 text-xs text-muted-foreground max-w-[130px] truncate">
+                                {c.author_name}
+                              </span>
                               <time className="shrink-0 text-xs text-muted-foreground">
                                 {formatRelativeTime(c.timestamp * 1000)}
                               </time>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              <span>{c.author_name}</span>
-                              {c.refs.length > 0 && (
-                                <span className="flex flex-wrap items-center gap-1">
-                                  {c.refs.slice(0, 3).map((r) => (
-                                    <RefBadge key={r} name={r} />
-                                  ))}
-                                  {c.refs.length > 3 && (
-                                    <span className="text-[10px] opacity-70">
-                                      +{c.refs.length - 3}
-                                    </span>
-                                  )}
-                                </span>
-                              )}
-                              {c.body && (
-                                <span className="truncate">· {c.body.split("\n")[0]}</span>
-                              )}
-                            </div>
+                            {c.body && (
+                              <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                                · {c.body.split("\n")[0]}
+                              </div>
+                            )}
                           </div>
                         </li>
                       ))}
