@@ -165,14 +165,24 @@ export default function App() {
   const bottomSplitRatio = useTerminalStore((s) => s.bottomSplitRatio);
   const setBottomSplitRatio = useTerminalStore((s) => s.setBottomSplitRatio);
 
-  // Window width reactive state to prevent panel overflow on resize
+  // Window width reactive state to prevent panel overflow on resize (throttled with rAF)
   const [windowWidth, setWindowWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1200,
   );
   useEffect(() => {
-    const handleResize = () => setWindowWidth(window.innerWidth);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    let rAF: number | null = null;
+    const handleResize = () => {
+      if (rAF !== null) return;
+      rAF = requestAnimationFrame(() => {
+        rAF = null;
+        setWindowWidth(window.innerWidth);
+      });
+    };
+    window.addEventListener("resize", handleResize, { passive: true });
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      if (rAF !== null) cancelAnimationFrame(rAF);
+    };
   }, []);
 
   const isBottomDockTerminalActive =
@@ -745,7 +755,7 @@ export default function App() {
 
   return (
     <div
-      className="flex h-screen flex-col bg-background text-foreground"
+      className="flex h-screen w-screen w-full flex-col bg-background text-foreground overflow-hidden"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

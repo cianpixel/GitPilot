@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { STORAGE_KEYS } from "@/lib/storageKeys";
+import { STORAGE_KEYS, debouncedSetItem } from "@/lib/storageKeys";
 import { useTerminalStore } from "@/features/terminal/store";
 
 export type SftpBadgeStyle = "full" | "compact" | "icon_only";
@@ -417,7 +417,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const raw = typeof width === "function" ? width(get().sidebarWidth) : width;
     const clamped = Math.max(160, Math.min(450, raw));
     if (clamped !== get().sidebarWidth) {
-      localStorage.setItem(STORAGE_KEYS.LAYOUT_SIDEBAR_WIDTH, String(clamped));
+      debouncedSetItem(STORAGE_KEYS.LAYOUT_SIDEBAR_WIDTH, String(clamped));
       set({ sidebarWidth: clamped });
     }
   },
@@ -425,7 +425,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const raw = typeof width === "function" ? width(get().changesWidth) : width;
     const clamped = Math.max(180, Math.min(550, raw));
     if (clamped !== get().changesWidth) {
-      localStorage.setItem(STORAGE_KEYS.LAYOUT_CHANGES_WIDTH, String(clamped));
+      debouncedSetItem(STORAGE_KEYS.LAYOUT_CHANGES_WIDTH, String(clamped));
       set({ changesWidth: clamped });
     }
   },
@@ -433,7 +433,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const raw = typeof width === "function" ? width(get().historyWidth) : width;
     const clamped = Math.max(200, Math.min(650, raw));
     if (clamped !== get().historyWidth) {
-      localStorage.setItem(STORAGE_KEYS.LAYOUT_HISTORY_WIDTH, String(clamped));
+      debouncedSetItem(STORAGE_KEYS.LAYOUT_HISTORY_WIDTH, String(clamped));
       set({ historyWidth: clamped });
     }
   },
@@ -490,7 +490,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const raw = typeof height === "function" ? height(get().historyHeight) : height;
     const clamped = Math.max(140, Math.min(650, raw));
     if (clamped !== get().historyHeight) {
-      localStorage.setItem(STORAGE_KEYS.HISTORY_HEIGHT, String(clamped));
+      debouncedSetItem(STORAGE_KEYS.HISTORY_HEIGHT, String(clamped));
       set({ historyHeight: clamped });
     }
   },
