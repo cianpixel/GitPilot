@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
-import { STORAGE_KEYS } from "@/lib/storageKeys";
+import { STORAGE_KEYS, debouncedSetItem } from "@/lib/storageKeys";
 import { useSettingsStore } from "@/app/settings";
 
 export type BottomDockTab = "history" | "terminal" | "split";
@@ -197,11 +197,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       140,
       Math.min(650, typeof height === "function" ? height(get().terminalHeight) : height),
     );
-    try {
-      localStorage.setItem(STORAGE_KEYS.TERMINAL_HEIGHT, String(next));
-    } catch {
-      /* ignore */
-    }
+    debouncedSetItem(STORAGE_KEYS.TERMINAL_HEIGHT, String(next));
     set({ terminalHeight: next });
   },
 
@@ -210,11 +206,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
       0.25,
       Math.min(0.75, typeof ratio === "function" ? ratio(get().bottomSplitRatio) : ratio),
     );
-    try {
-      localStorage.setItem(STORAGE_KEYS.BOTTOM_SPLIT_RATIO, String(next));
-    } catch {
-      /* ignore */
-    }
+    debouncedSetItem(STORAGE_KEYS.BOTTOM_SPLIT_RATIO, String(next));
     set({ bottomSplitRatio: next });
   },
 

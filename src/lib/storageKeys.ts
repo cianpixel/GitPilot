@@ -45,3 +45,23 @@ export const STORAGE_KEYS = {
   TERMINAL_SHOW_SESSION_LIST: "gitpilot.terminal.showSessionList",
   TERMINAL_SESSION_LIST_WIDTH: "gitpilot.terminal.sessionListWidth",
 } as const;
+
+const debouncedStorageTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+
+/**
+ * Persists a key-value pair to localStorage with debounce to avoid blocking synchronous I/O
+ * during rapid high-frequency UI events like panel dragging and window resizing.
+ */
+export function debouncedSetItem(key: string, value: string, delay = 300): void {
+  if (debouncedStorageTimers[key]) {
+    clearTimeout(debouncedStorageTimers[key]);
+  }
+  debouncedStorageTimers[key] = setTimeout(() => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* ignore */
+    }
+    delete debouncedStorageTimers[key];
+  }, delay);
+}
