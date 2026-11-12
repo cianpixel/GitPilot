@@ -429,7 +429,8 @@ export function TerminalPane({
             .readText()
             .then((text) => {
               if (text) {
-                void ipc.terminal.write(session.id, text);
+                // Let xterm normalize CRLF/LF and honor the shell's bracketed paste mode.
+                term.paste(text);
               }
             })
             .catch(() => {});
@@ -453,7 +454,8 @@ export function TerminalPane({
             .readText()
             .then((text) => {
               if (text) {
-                void ipc.terminal.write(session.id, text);
+                // Let xterm normalize CRLF/LF and honor the shell's bracketed paste mode.
+                term.paste(text);
               }
             })
             .catch(() => {});
