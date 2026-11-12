@@ -61,13 +61,13 @@ npm install
 ### Develop
 
 ```bash
-npm run tauri dev
+npm run tauri:dev
 ```
 
 ### Build
 
 ```bash
-npm run tauri build
+npm run tauri:build
 ```
 
 ## 🤖 AI Providers
