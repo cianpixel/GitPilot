@@ -231,3 +231,106 @@ fn create_commit_from_index(
     r.checkout_head(Some(&mut CheckoutBuilder::new().force()))?;
     Ok(oid.to_string())
 }
+
+/// Compare two committed trees, independent of staged or working-tree changes.
+pub fn compare_to_head(repo: &RepoHandle, oid: &str) -> GitResult<String> {
+    repo.with(|r| {
+        let base = r.find_commit(git2::Oid::from_str(oid)?)?.tree()?;
+        let head = r.head()?.peel_to_commit()?.tree()?;
+        let mut diff = r.diff_tree_to_tree(Some(&base), Some(&head), None)?;
+        diff.find_similar(None)?;
+        let mut patch = Vec::new();
+        diff.print(git2::DiffFormat::Patch, |_, _, line| {
+            if matches!(line.origin(), '+' | '-' | ' ') {
+                patch.push(line.origin() as u8);
+            }
+            patch.extend_from_slice(line.content());
+            true
+        })?;
+        Ok(String::from_utf8_lossy(&patch).into_owned())
+    })
+}
+
+/// Checkout a commit without overwriting conflicting local changes.
+pub fn checkout_commit(repo: &RepoHandle, oid: &str) -> GitResult<()> {
+    repo.with(|r| {
+        let commit = r.find_commit(git2::Oid::from_str(oid)?)?;
+        let mut checkout = CheckoutBuilder::new();
+        checkout.safe();
+        r.checkout_tree(commit.as_object(), Some(&mut checkout))?;
+        r.set_head_detached(commit.id())?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod commit_menu_tests {
+    use super::*;
+
+    fn commit_file(repo: &git2::Repository, content: &str) -> git2::Oid {
+        std::fs::write(repo.workdir().unwrap().join("file.txt"), content).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("file.txt")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents: Vec<_> = parent.iter().collect();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "test",
+            &tree,
+            &parents,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn comparison_uses_committed_trees_and_correct_direction() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let raw = git2::Repository::init(dir.path()).unwrap();
+        raw.config()
+            .unwrap()
+            .set_bool("core.autocrlf", false)
+            .unwrap();
+        let first = commit_file(&raw, "before\n");
+        let second = commit_file(&raw, "after\n");
+        let handle = RepoHandle::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("file.txt"), "uncommitted\n").unwrap();
+        let patch = compare_to_head(&handle, &first.to_string()).unwrap();
+        assert!(patch.contains("-before\n"));
+        assert!(patch.contains("+after\n"));
+        assert!(!patch.contains("uncommitted"));
+        assert_eq!(compare_to_head(&handle, &second.to_string()).unwrap(), "");
+    }
+
+    #[test]
+    fn checkout_detaches_head_and_preserves_conflicting_edits() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let raw = git2::Repository::init(dir.path()).unwrap();
+        raw.config()
+            .unwrap()
+            .set_bool("core.autocrlf", false)
+            .unwrap();
+        let first = commit_file(&raw, "before\n");
+        let second = commit_file(&raw, "after\n");
+        let handle = RepoHandle::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("file.txt"), "local edits\n").unwrap();
+        assert!(checkout_commit(&handle, &first.to_string()).is_err());
+        assert_eq!(raw.head().unwrap().target(), Some(second));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("file.txt")).unwrap(),
+            "local edits\n"
+        );
+        std::fs::write(dir.path().join("file.txt"), "after\n").unwrap();
+        checkout_commit(&handle, &first.to_string()).unwrap();
+        assert!(raw.head_detached().unwrap());
+        assert_eq!(raw.head().unwrap().target(), Some(first));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("file.txt")).unwrap(),
+            "before\n"
+        );
+    }
+}

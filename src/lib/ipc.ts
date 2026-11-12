@@ -654,6 +654,10 @@ export interface RevertResult {
 }
 
 export const history = {
+  compareToHead: (repoPath: string, oid: string) =>
+    tauriInvoke<string>("git_compare_to_head", { repoPath, oid }),
+  checkoutCommit: (repoPath: string, oid: string) =>
+    tauriInvoke<void>("git_checkout_commit", { input: { repo_path: repoPath, commit_oid: oid } }),
   show: (repoPath: string, oid: string) =>
     tauriInvoke<CommitDetail>("git_show", { repoPath, oid }),
   /** Restore a single file in the working tree to its state at `oid`. */
