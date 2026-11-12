@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   Check,
@@ -50,6 +50,7 @@ import { ResizeHandle } from "@/components/ResizeHandle";
 import { computeCommitGraph } from "./gitGraph";
 import { GitGraphCell } from "./GitGraphCell";
 import { buildCompactTree, collectFolderPaths, type CompactTreeNode } from "./treeUtils";
+import { CreateBranchDialog } from "./CreateBranchDialog";
 import { TreePaginationFooter } from "./TreePaginationFooter";
 
 interface Props {
@@ -77,6 +78,8 @@ interface Props {
   onSelectCommitFile?: (commit: ipc.CommitDetail, file: ipc.FileDiff) => void;
   selectedCommitFilePath?: string | null;
 }
+
+type ExtraCommitAction = "branch" | "tag" | "compare" | "checkout" | "copyMessage" | "openRemote";
 
 const BOTTOM_ROW_HEIGHT = 28;
 const OVERSCAN = 12;
@@ -120,6 +123,9 @@ export function HistoryPane({
   const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const detailWidth = useSettingsStore((s) => s.historyDetailWidth);
   const setDetailWidth = useSettingsStore((s) => s.setHistoryDetailWidth);
+  const [commitMenu, setCommitMenu] = useState<{ commit: ipc.CommitInfo; x: number; y: number } | null>(null);
+  const [commitDialog, setCommitDialog] = useState<{ commit: ipc.CommitInfo; kind: "branch" | "tag" | "compare" } | null>(null);
+  const [commitActionBusy, setCommitActionBusy] = useState(false);
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
   const [expandedOids, setExpandedOids] = useState<Set<string>>(new Set());
   const [commitDetailsMap, setCommitDetailsMap] = useState<Record<string, ipc.CommitDetail>>({});
@@ -128,6 +134,11 @@ export function HistoryPane({
   const [detailLoading, setDetailLoading] = useState(false);
   const [hashed, setHashed] = useState(false);
   const fadeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCommitMenu(null);
+    setCommitDialog(null);
+  }, [activeRepoId, placement, isCollapsed, refreshKey]);
 
   const commitQueryParams = useMemo(() => {
     if (selectedBranch) {
@@ -455,6 +466,83 @@ export function HistoryPane({
       .catch(() => notify.error(t("common.copyFailed", "Copy failed")));
   }
 
+  function openCommitMenu(event: React.MouseEvent, commit: ipc.CommitInfo) {
+    event.preventDefault();
+    event.stopPropagation();
+    setHoveredCommit(null);
+    setCommitMenu({ commit, x: event.clientX, y: event.clientY });
+  }
+
+  async function runCommitAction(commit: ipc.CommitInfo, action: "cherryPick" | "revert" | "soft" | "mixed" | "hard") {
+    if (!repo || commitActionBusy) return;
+    setCommitMenu(null);
+    const isReset = action === "soft" || action === "mixed" || action === "hard";
+    const description = action === "hard"
+      ? t("history.detail.confirm.resetHard", "WARNING: Hard reset will DISCARD ALL uncommitted changes and move HEAD to this commit. This cannot be undone. Continue?")
+      : action === "mixed"
+        ? t("history.detail.confirm.resetMixed", "Mixed reset will move HEAD to this commit and leave changes unstaged. Continue?")
+        : action === "soft"
+          ? t("history.detail.confirm.resetSoft", "Soft reset will move HEAD to this commit and keep changes staged. Continue?")
+          : action === "cherryPick"
+            ? t("history.detail.confirm.cherryPick", "Cherry-pick this commit onto HEAD?")
+            : t("history.detail.confirm.revert", "Create a revert commit that undoes this commit...");
+    setCommitActionBusy(true);
+    try {
+      if (!await confirmAction({ description, variant: action === "hard" ? "danger" : "warning" })) return;
+      if (isReset) {
+        await ipc.history.resetTo(repo.path, commit.id, action);
+        notify.success(t("history.detail.success.reset", "Reset to {{short}}", { short: commit.short_id }));
+      } else {
+        const result = await (action === "cherryPick" ? ipc.history.cherryPick : ipc.history.revert)(repo.path, commit.id);
+        if (result.conflicts.length) {
+          notify.warning(t("history.detail.success.conflicts", "Conflicts left in: {{files}}", { files: result.conflicts.join(", ") }));
+        } else {
+          notify.success(action === "cherryPick"
+            ? t("history.detail.success.cherryPicked", "Cherry-picked {{short}}", { short: commit.short_id })
+            : t("history.detail.success.reverted", "Reverted {{short}}", { short: commit.short_id }));
+        }
+      }
+      onMutated?.();
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setCommitActionBusy(false);
+    }
+  }
+
+  async function runExtraCommitAction(commit: ipc.CommitInfo, action: ExtraCommitAction) {
+    if (!repo) return;
+    setCommitMenu(null);
+    if (action === "branch" || action === "tag" || action === "compare") {
+      setCommitDialog({ commit, kind: action });
+      return;
+    }
+    try {
+      if (action === "copyMessage") {
+        const full = await ipc.history.show(repo.path, commit.id);
+        await navigator.clipboard.writeText(full.summary + (full.body ? `\n\n${full.body}` : ""));
+        notify.success(t("history.messageCopied", "Commit message copied"));
+      } else if (action === "openRemote") {
+        const url = getRemoteCommitUrl(repoRemoteUrl, commit.id);
+        if (url) await openExternal(url);
+      } else {
+        if (commitActionBusy) return;
+        setCommitActionBusy(true);
+        if (!await confirmAction({
+          description: t("history.confirmCheckout", "Checkout {{sha}}? HEAD will be detached. Create a branch before making new commits.", { sha: commit.short_id }),
+          variant: "warning",
+        })) return;
+        await ipc.history.checkoutCommit(repo.path, commit.id);
+        notify.success(t("history.checkedOut", "Checked out {{sha}}", { sha: commit.short_id }));
+        onMutated?.();
+      }
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      if (action === "checkout") setCommitActionBusy(false);
+    }
+  }
+
   const isBottom = placement === "bottom";
   const terminalCount = useTerminalStore((s) => s.sessions.length);
   const setActiveBottomTab = useTerminalStore((s) => s.setActiveBottomTab);
@@ -465,7 +553,7 @@ export function HistoryPane({
 
   const commitDetailPanel = selectedOid ? (
     <CommitDetailPanel
-      key="detail"
+      key={`${repo.id}:${selectedOid}`}
       detail={detail}
       loading={detailLoading}
       repoPath={repo.path}
@@ -978,6 +1066,7 @@ export function HistoryPane({
                         {bottomVisibleItems.map((c) => (
                           <li
                             key={c.id}
+                            onContextMenu={(event) => openCommitMenu(event, c)}
                             onClick={() => setSelectedOid(c.id)}
                             style={{ height: `${BOTTOM_ROW_HEIGHT}px` }}
                             className={cn(
@@ -1082,7 +1171,7 @@ export function HistoryPane({
               {/* Right Column: Commit Detail */}
               <div
                 style={{ width: detailWidth }}
-                className="max-w-[70%] h-full shrink-0 flex flex-col bg-background/50 overflow-y-auto"
+                className="max-w-[70%] h-full min-h-0 shrink-0 flex flex-col bg-background/50 overflow-hidden"
               >
                 {commitDetailPanel ?? (
                   <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
@@ -1129,6 +1218,7 @@ export function HistoryPane({
                       >
                         {/* Main Commit Row Header */}
                         <div
+                          onContextMenu={(event) => openCommitMenu(event, c)}
                           onClick={() => toggleCommitExpand(c)}
                           onMouseEnter={(e) => handleCommitMouseEnter(e, c)}
                           onMouseLeave={handleCommitMouseLeave}
@@ -1315,8 +1405,46 @@ export function HistoryPane({
         </>
       )}
 
+      {commitMenu && createPortal(
+        <CommitContextMenu
+          key={`${repo.id}:${commitMenu.commit.id}:${commitMenu.x}:${commitMenu.y}`}
+          x={commitMenu.x}
+          y={commitMenu.y}
+          disabled={commitActionBusy || !isRepoReady}
+          onClose={() => setCommitMenu(null)}
+          onCopy={() => { copySha(commitMenu.commit.id); setCommitMenu(null); }}
+          remoteAvailable={Boolean(getRemoteCommitUrl(repoRemoteUrl, commitMenu.commit.id))}
+          onExtra={(action) => { void runExtraCommitAction(commitMenu.commit, action); }}
+          onAction={(action) => { void runCommitAction(commitMenu.commit, action); }}
+        />,
+        document.body,
+      )}
+
+      {commitDialog?.kind === "branch" && createPortal(
+        <CreateBranchDialog
+          key={`${repo.id}:${commitDialog.commit.id}`}
+          open
+          repoPath={repo.path}
+          currentBranch={branches.find((branch) => branch.is_current)?.name ?? null}
+          initialStartPoint={commitDialog.commit.id}
+          branches={branches}
+          onClose={() => setCommitDialog(null)}
+          onCreated={() => onMutated?.()}
+        />, document.body,
+      )}
+      {commitDialog && commitDialog.kind !== "branch" && createPortal(
+        <CommitActionDialog
+          key={`${repo.id}:${commitDialog.commit.id}:${commitDialog.kind}`}
+          repoPath={repo.path}
+          commit={commitDialog.commit}
+          kind={commitDialog.kind}
+          onClose={() => setCommitDialog(null)}
+          onMutated={() => onMutated?.()}
+        />, document.body,
+      )}
+
       {/* Floating Hover Card for Commit Info (VS Code Style) */}
-      {hoveredCommit && hoverCoords && typeof document !== "undefined" && createPortal(
+      {!commitMenu && hoveredCommit && hoverCoords && typeof document !== "undefined" && createPortal(
         <div
           onMouseEnter={() => {
             if (leaveTimeoutRef.current) {
@@ -1543,6 +1671,155 @@ async function openExternal(url: string) {
   }
 }
 
+function getRemoteCommitUrl(remote: string | null, sha: string): string | null {
+  if (!remote) return null;
+  try {
+    const normalized = remote.replace(/^git@([^:]+):/, "https://$1/");
+    const url = new URL(normalized);
+    if (url.hostname !== "github.com" && url.hostname !== "gitlab.com") return null;
+    const path = url.pathname.replace(/\.git$/, "").replace(/\/$/, "");
+    return `https://${url.hostname}${path}/${url.hostname === "gitlab.com" ? "-/commit" : "commit"}/${sha}`;
+  } catch {
+    return null;
+  }
+}
+
+function CommitActionDialog({ repoPath, commit, kind, onClose, onMutated }: {
+  repoPath: string;
+  commit: ipc.CommitInfo;
+  kind: "tag" | "compare";
+  onClose: () => void;
+  onMutated: () => void;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState("");
+  const [patch, setPatch] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (kind !== "compare") return;
+    let cancelled = false;
+    ipc.history.compareToHead(repoPath, commit.id)
+      .then((result) => { if (!cancelled) setPatch(result); })
+      .catch((reason) => { if (!cancelled) setError(notify.fromError(reason)); });
+    return () => { cancelled = true; };
+  }, [repoPath, commit.id, kind]);
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [busy, onClose]);
+  async function createTag(event: React.FormEvent) {
+    event.preventDefault();
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Check before creation: do not silently replace an existing tag.
+      const tags = await ipc.tags.list(repoPath);
+      if (tags.some((tag) => tag.name === name.trim())) throw new Error(t("history.tagExists", "A tag with this name already exists."));
+      await ipc.tags.create({ repo_path: repoPath, name: name.trim(), target_oid: commit.id });
+      notify.success(t("history.tagCreated", "Created tag {{name}} at {{sha}}", { name: name.trim(), sha: commit.short_id }));
+      onMutated();
+      onClose();
+    } catch (reason) {
+      setError(notify.fromError(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => { if (!busy) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="commit-action-title" className={cn("flex max-h-[85vh] w-full flex-col rounded-xl border border-border bg-background shadow-xl", kind === "compare" ? "max-w-5xl" : "max-w-md")} onClick={(event) => event.stopPropagation()}>
+        <header className="flex items-center justify-between border-b border-border p-3">
+          <h2 id="commit-action-title" className="text-sm font-medium">{kind === "compare" ? t("history.compareTitle", "{{sha}} -> HEAD", { sha: commit.short_id }) : t("history.tagTitle", "Create tag at {{sha}}", { sha: commit.short_id })}</h2>
+          <button type="button" disabled={busy} onClick={onClose} aria-label={t("common.close", "Close")}><X className="size-4" /></button>
+        </header>
+        {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
+        {kind === "compare" ? (
+          <pre tabIndex={0} className="min-h-0 overflow-auto p-4 font-mono text-xs select-text">{patch === null ? (error ? "" : t("common.loading", "Loading?")) : patch || t("history.noDifferences", "No differences from HEAD.")}</pre>
+        ) : (
+          <form onSubmit={(event) => { void createTag(event); }} className="space-y-3 p-4">
+            <label className="block text-xs">{t("history.tagName", "Tag name (lightweight)")}
+              <input autoFocus value={name} onChange={(event) => setName(event.target.value)} disabled={busy} placeholder="v1.0.0" className="mt-1 w-full rounded border border-border bg-background px-3 py-2 text-sm" />
+            </label>
+            <button type="submit" disabled={busy || !name.trim()} className="rounded bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">{busy ? t("common.loading", "Loading?") : t("history.createTag", "Create tag at commit...")}</button>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function CommitContextMenu({ x, y, disabled, onClose, onCopy, onAction, onExtra, remoteAvailable }: {
+  x: number;
+  y: number;
+  disabled: boolean;
+  onClose: () => void;
+  onCopy: () => void;
+  remoteAvailable: boolean;
+  onExtra: (action: ExtraCommitAction) => void;
+  onAction: (action: "cherryPick" | "revert" | "soft" | "mixed" | "hard") => void;
+}) {
+  const { t } = useTranslation();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+  useEffect(() => {
+    const rect = menuRef.current?.getBoundingClientRect();
+    if (rect) setPosition({
+      left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
+    });
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const dismiss = (event: Event) => {
+      if (!menuRef.current?.contains(event.target as Node)) onClose();
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", keydown);
+    document.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", keydown);
+      document.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [x, y, onClose]);
+  const itemClass = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent focus:bg-accent focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed";
+  return (
+    <div ref={menuRef} role="menu" aria-label={t("nav.history")} style={position}
+      onContextMenu={(event) => event.preventDefault()}
+      className="fixed z-[100000] w-60 max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+      <button type="button" role="menuitem" className={itemClass} onClick={onCopy}><Copy className="size-3.5" />{t("history.detail.copySha", "Copy full SHA")}</button>
+      <button type="button" role="menuitem" className={itemClass} onClick={() => onExtra("copyMessage")}><Copy className="size-3.5" />{t("history.copyMessage", "Copy commit message")}</button>
+      <button type="button" role="menuitem" className={itemClass} disabled={!remoteAvailable} onClick={() => onExtra("openRemote")}><ExternalLink className="size-3.5" />{t("history.openRemote", "Open on GitHub / GitLab")}</button>
+      <div role="separator" className="my-1 border-t border-border" />
+      <button type="button" role="menuitem" className={itemClass} disabled={disabled} onClick={() => onExtra("branch")}><GitBranch className="size-3.5" />{t("history.createBranch", "Create branch from commit...")}</button>
+      <button type="button" role="menuitem" className={itemClass} disabled={disabled} onClick={() => onExtra("tag")}><Tag className="size-3.5" />{t("history.createTag", "Create tag at commit...")}</button>
+      <button type="button" role="menuitem" className={itemClass} onClick={() => onExtra("compare")}><Columns2 className="size-3.5" />{t("history.compareHead", "Compare with HEAD")}</button>
+      <button type="button" role="menuitem" className={itemClass} disabled={disabled} onClick={() => onExtra("checkout")}><GitCommit className="size-3.5" />{t("history.checkoutCommit", "Checkout commit...")}</button>
+      <div role="separator" className="my-1 border-t border-border" />
+      <button type="button" role="menuitem" className={itemClass} disabled={disabled} onClick={() => onAction("cherryPick")}><CherryIcon className="size-3.5" />{t("history.detail.pickAction", "Cherry-pick onto HEAD")}</button>
+      <button type="button" role="menuitem" className={itemClass} disabled={disabled} onClick={() => onAction("revert")}><Undo2 className="size-3.5" />{t("history.detail.revertAction", "Revert this commit")}</button>
+      <div role="separator" className="my-1 border-t border-border" />
+      {(["soft", "mixed", "hard"] as const).map((kind) => (
+        <button key={kind} type="button" role="menuitem" disabled={disabled} className={cn(itemClass, kind === "hard" && "text-destructive")} onClick={() => onAction(kind)}>
+          <RotateCcw className="size-3.5" />Reset ({kind})...
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function CommitDetailPanel({
   detail,
   loading,
@@ -1550,37 +1827,21 @@ function CommitDetailPanel({
   shortId,
   refreshKey = 0,
   onClose,
-  onMutated,
   onSelectCommitFile,
   selectedCommitFilePath,
 }: DetailProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
+  const detailHeaderRef = useRef<HTMLDivElement>(null);
+  const detailHeight = useSettingsStore((state) => state.historyDetailHeight);
+  const setDetailHeight = useSettingsStore((state) => state.setHistoryDetailHeight);
   const isDescriptionCollapsed = useSettingsStore((s) => s.historyDescCollapsed);
   const setHistoryDescCollapsed = useSettingsStore((s) => s.setHistoryDescCollapsed);
-  const [resetMenuOpen, setResetMenuOpen] = useState(false);
   const [copiedSha, setCopiedSha] = useState(false);
-  const resetMenuRef = useRef<HTMLDivElement | null>(null);
 
   const toggleDescription = () => {
     setHistoryDescCollapsed((prev) => !prev);
   };
-
-  // Close reset menu on outside click
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (
-        resetMenuRef.current &&
-        !resetMenuRef.current.contains(e.target as Node)
-      ) {
-        setResetMenuOpen(false);
-      }
-    }
-    if (resetMenuOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [resetMenuOpen]);
 
   // Re-fetch detail when refreshKey changes (e.g. after push) to update refs
   const [localDetail, setLocalDetail] = useState(detail);
@@ -1639,117 +1900,6 @@ function CommitDetailPanel({
     });
   }
 
-  async function resetTo(kind: "soft" | "mixed" | "hard") {
-    if (!detail) return;
-    setResetMenuOpen(false);
-    const msgKey =
-      kind === "hard"
-        ? "history.detail.confirm.resetHard"
-        : kind === "mixed"
-          ? "history.detail.confirm.resetMixed"
-          : "history.detail.confirm.resetSoft";
-    const defaultMsg =
-      kind === "hard"
-        ? "⚠️ WARNING: Hard reset will DISCARD ALL uncommitted changes and move HEAD to this commit. This cannot be undone. Continue?"
-        : kind === "mixed"
-          ? "Mixed reset will move HEAD to this commit and leave changes unstaged. Continue?"
-          : "Soft reset will move HEAD to this commit and keep changes staged. Continue?";
-
-    const variant = kind === "hard" ? "danger" : "warning";
-    const confirmed = await confirmDialog(t(msgKey, defaultMsg), variant);
-    if (!confirmed) {
-      return;
-    }
-    setBusy(`reset-${kind}`);
-    try {
-      await ipc.history.resetTo(repoPath, detail.id, kind);
-      notify.success(
-        t("history.detail.success.reset", "Reset to {{short}}", {
-          short: shortId,
-        }),
-      );
-      onMutated();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function cherryPick() {
-    if (!detail) return;
-    const confirmed = await confirmDialog(
-      t(
-        "history.detail.confirm.cherryPick",
-        "Cherry-pick this commit onto HEAD?",
-      ),
-    );
-    if (!confirmed) {
-      return;
-    }
-    setBusy("cherry-pick");
-    try {
-      const r = await ipc.history.cherryPick(repoPath, detail.id);
-      if (r.conflicts.length > 0) {
-        notify.warning(
-          t(
-            "history.detail.success.conflicts",
-            "Conflicts left in: {{files}}",
-            { files: r.conflicts.join(", ") },
-          ),
-        );
-      } else {
-        notify.success(
-          t(
-            "history.detail.success.cherryPicked",
-            "Cherry-picked {{short}}",
-            { short: shortId },
-          ),
-        );
-      }
-      onMutated();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function revert() {
-    if (!detail) return;
-    const confirmed = await confirmDialog(
-      t(
-        "history.detail.confirm.revert",
-        "Create a revert commit that undoes this commit?",
-      ),
-    );
-    if (!confirmed) {
-      return;
-    }
-    setBusy("revert");
-    try {
-      const r = await ipc.history.revert(repoPath, detail.id);
-      if (r.conflicts.length > 0) {
-        notify.warning(
-          t("history.detail.success.conflicts", "Conflicts left in: {{files}}", {
-            files: r.conflicts.join(", "),
-          }),
-        );
-      } else {
-        notify.success(
-          t("history.detail.success.reverted", "Reverted {{short}}", {
-            short: shortId,
-          }),
-        );
-      }
-      onMutated();
-    } catch (e) {
-      notify.error(e);
-    } finally {
-      setBusy(null);
-    }
-  }
-
   function copyFull() {
     if (!localDetail) return;
     navigator.clipboard
@@ -1790,7 +1940,11 @@ function CommitDetailPanel({
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-background text-foreground select-text">
       {/* Top Header Card (VS Code Style) */}
-      <div className="border-b border-border/60 bg-muted/10 p-3">
+      <div
+        ref={detailHeaderRef}
+        style={{ height: detailHeight, maxHeight: "max(0px, calc(100% - 112px))" }}
+        className="shrink-0 overflow-y-auto border-b border-border/60 bg-muted/10 p-3"
+      >
         {/* Row 1: Author, relative time, full date, controls */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap min-w-0">
@@ -1932,7 +2086,7 @@ function CommitDetailPanel({
               </>
             )}
 
-            {/* Footer Toolbar: Short SHA | Open on GitHub + Action buttons */}
+            {/* Footer Toolbar: Short SHA | Open on GitHub */}
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/40 pt-2.5 flex-wrap">
               <div className="flex items-center gap-2 text-xs">
                 <button
@@ -1960,92 +2114,28 @@ function CommitDetailPanel({
                 )}
               </div>
 
-              {/* Action Toolbar */}
-              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                <button
-                  onClick={cherryPick}
-                  disabled={busy !== null}
-                  className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
-                  title={t("history.detail.pickAction", "Cherry-pick onto HEAD")}
-                >
-                  {busy === "cherry-pick" ? (
-                    <RefreshCw className="size-3 animate-spin" />
-                  ) : (
-                    <CherryIcon className="size-3 text-pink-500" />
-                  )}
-                  <span>Cherry-pick</span>
-                </button>
 
-                <button
-                  onClick={revert}
-                  disabled={busy !== null}
-                  className="inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
-                  title={t("history.detail.revertAction", "Revert this commit")}
-                >
-                  {busy === "revert" ? (
-                    <RefreshCw className="size-3 animate-spin" />
-                  ) : (
-                    <Undo2 className="size-3 text-amber-500" />
-                  )}
-                  <span>Revert</span>
-                </button>
-
-                {/* Reset Dropdown */}
-                <div className="relative" ref={resetMenuRef}>
-                  <button
-                    onClick={() => setResetMenuOpen((v) => !v)}
-                    disabled={busy !== null}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded border border-border/60 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer",
-                      resetMenuOpen && "bg-accent border-primary/40",
-                    )}
-                    title={t("history.resetBranch", "Reset branch to this commit")}
-                  >
-                    {busy && busy.startsWith("reset-") ? (
-                      <RefreshCw className="size-3 animate-spin" />
-                    ) : (
-                      <RotateCcw className="size-3 text-sky-500" />
-                    )}
-                    <span>Reset…</span>
-                    <ChevronDown className="size-2.5 text-muted-foreground" />
-                  </button>
-
-                  {resetMenuOpen && (
-                    <div className="absolute right-0 top-full mt-1 z-30 w-56 rounded-md border border-border/80 bg-popover p-1 shadow-lg text-popover-foreground">
-                      <button
-                        onClick={() => resetTo("soft")}
-                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors cursor-pointer"
-                      >
-                        <span className="font-semibold text-foreground">Soft Reset</span>
-                        <span className="text-[10px] text-muted-foreground">Keep all changes staged</span>
-                      </button>
-                      <button
-                        onClick={() => resetTo("mixed")}
-                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs hover:bg-accent transition-colors cursor-pointer"
-                      >
-                        <span className="font-semibold text-foreground">Mixed Reset (Default)</span>
-                        <span className="text-[10px] text-muted-foreground">Keep changes in working tree</span>
-                      </button>
-                      <div className="my-1 border-t border-border/40" />
-                      <button
-                        onClick={() => resetTo("hard")}
-                        className="flex flex-col w-full text-left rounded px-2 py-1.5 text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                      >
-                        <span className="font-semibold">⚠️ Hard Reset</span>
-                        <span className="text-[10px] opacity-80">Discard all uncommitted changes</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
           </div>
         ) : null}
       </div>
 
+      {localDetail && (
+        <ResizeHandle
+          orientation="horizontal"
+          onResize={(delta) => {
+            const header = detailHeaderRef.current;
+            if (!header) return;
+            const available = Math.max(150, (header.parentElement?.clientHeight ?? 262) - 112);
+            setDetailHeight(Math.min(available, header.getBoundingClientRect().height + delta));
+          }}
+        />
+      )}
+
       {/* Changed Files List Section */}
       {localDetail && (
         <FileGroupList
+          key={localDetail.id}
           files={localDetail.files}
           onCheckout={checkoutFile}
           onSelectFile={(f) => onSelectCommitFile?.(localDetail, f)}
@@ -2356,11 +2446,17 @@ function FileGroupList({
   // Virtual calculations for detail file flat list
   const DETAIL_FILE_ROW_HEIGHT = 28;
   const totalFileHeight = filteredFiles.length * DETAIL_FILE_ROW_HEIGHT;
-  const fileStartIndex = Math.max(0, Math.floor(fileScrollTop / DETAIL_FILE_ROW_HEIGHT) - 8);
+  const clampedFileScrollTop = Math.min(fileScrollTop, Math.max(0, totalFileHeight - fileViewportHeight));
+  const fileStartIndex = Math.max(0, Math.floor(clampedFileScrollTop / DETAIL_FILE_ROW_HEIGHT) - 8);
   const fileVisibleCount = Math.ceil(fileViewportHeight / DETAIL_FILE_ROW_HEIGHT) + 16;
   const fileEndIndex = Math.min(filteredFiles.length, fileStartIndex + fileVisibleCount);
   const fileVisibleItems = filteredFiles.slice(fileStartIndex, fileEndIndex);
   const fileOffsetY = fileStartIndex * DETAIL_FILE_ROW_HEIGHT;
+
+  useLayoutEffect(() => {
+    if (fileScrollRef.current) fileScrollRef.current.scrollTop = 0;
+    setFileScrollTop(0);
+  }, [files, filter, viewMode]);
 
   function copyPath(p: string) {
     navigator.clipboard
@@ -2486,7 +2582,7 @@ function FileGroupList({
       <div
         ref={fileScrollRef}
         onScroll={(e) => setFileScrollTop(e.currentTarget.scrollTop)}
-        className="flex-1 overflow-y-auto scrollbar-thin"
+        className="min-h-0 flex-1 overflow-y-auto scrollbar-thin"
       >
         {filteredFiles.length === 0 ? (
           <div className="px-3 py-4 text-center text-xs text-muted-foreground">
@@ -2561,8 +2657,9 @@ function FileGroupList({
 
                       <div className="truncate flex items-baseline gap-1.5 min-w-0">
                         <span
+                          title={f.path}
                           className={cn(
-                            "font-medium shrink-0",
+                            "min-w-0 truncate font-medium",
                             isSelected ? "text-primary font-bold" : "text-foreground",
                           )}
                         >

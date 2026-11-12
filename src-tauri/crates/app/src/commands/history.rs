@@ -55,3 +55,15 @@ pub async fn git_reset_to(input: ResetToInput) -> CommandResult<()> {
     let handle = gc::RepoHandle::open(&input.repo_path)?;
     blocking(move || gc::history_ops_reset_to(&handle, &input.commit_oid, input.kind)).await
 }
+
+#[tauri::command]
+pub async fn git_compare_to_head(repo_path: String, oid: String) -> CommandResult<String> {
+    let handle = gc::RepoHandle::open(&repo_path)?;
+    blocking(move || gc::history_ops::compare_to_head(&handle, &oid)).await
+}
+
+#[tauri::command]
+pub async fn git_checkout_commit(input: CommitOpInput) -> CommandResult<()> {
+    let handle = gc::RepoHandle::open(&input.repo_path)?;
+    blocking(move || gc::history_ops::checkout_commit(&handle, &input.commit_oid)).await
+}

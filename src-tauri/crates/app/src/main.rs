@@ -151,6 +151,8 @@ fn main() {
             commands::repos::replace_single_match,
             commands::repos::preview_replace,
             commands::history::git_show,
+            commands::history::git_compare_to_head,
+            commands::history::git_checkout_commit,
             commands::history::git_checkout_file,
             commands::history::git_cherry_pick,
             commands::history::git_revert,

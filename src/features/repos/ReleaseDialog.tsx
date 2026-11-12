@@ -311,10 +311,29 @@ export function ReleaseDialog({
     return remoteName;
   }
 
+  async function resolveReleaseAuthor(): Promise<{ name: string; email: string }> {
+    // The commit identity picker persists the selected identity to repo config.
+    const configured = await ipc.git.identity(repoPath);
+    if (configured.name?.trim() && configured.email?.trim()) {
+      return { name: configured.name.trim(), email: configured.email.trim() };
+    }
+    const identities = await ipc.gitIdentities.list();
+    const preferred = identities.find((identity) => identity.is_default);
+    if (preferred?.name.trim() && preferred.email.trim()) {
+      return { name: preferred.name.trim(), email: preferred.email.trim() };
+    }
+    const global = await ipc.git.globalIdentity();
+    if (global.name?.trim() && global.email?.trim()) {
+      return { name: global.name.trim(), email: global.email.trim() };
+    }
+    throw new Error(t("release.identityRequired", "Configure a Git identity with a name and email before creating a release or annotated tag."));
+  }
+
   async function handleRelease() {
     if (!repoPath || !effectiveTag.trim() || busy) return;
     setBusy(true);
     try {
+      const author = await resolveReleaseAuthor();
       const cleanVer = effectiveTag.replace(/^v/i, "");
       const filesToStage: string[] = [];
 
@@ -333,21 +352,11 @@ export function ReleaseDialog({
       if (uniqueToStage.length > 0) {
         await ipc.repos.stage(repoPath, uniqueToStage);
 
-        let authorName = "GitPilot User";
-        let authorEmail = "user@gitpilot.app";
-        try {
-          const ident = await ipc.git.identity(repoPath);
-          if (ident.name) authorName = ident.name;
-          if (ident.email) authorEmail = ident.email;
-        } catch {
-          /* ignore */
-        }
-
         await ipc.repos.commit({
           repo_path: repoPath,
           message: `chore: release ${effectiveTag.trim()}`,
-          author_name: authorName,
-          author_email: authorEmail,
+          author_name: author.name,
+          author_email: author.email,
           amend: false,
           stage_all: false,
         });
@@ -364,6 +373,8 @@ export function ReleaseDialog({
         repo_path: repoPath,
         name: effectiveTag.trim(),
         message: message.trim() || `Release ${effectiveTag}`,
+        author_name: author.name,
+        author_email: author.email,
       });
 
       // 3. Push branch and tag to remote if enabled
@@ -488,10 +499,13 @@ export function ReleaseDialog({
     if (!newTagName.trim()) return;
     return runTagAction(async () => {
       const tag = newTagName.trim();
+      const author = newTagMessage.trim() ? await resolveReleaseAuthor() : null;
       await ipc.tags.create({
         repo_path: repoPath,
         name: tag,
         message: newTagMessage.trim() || null,
+        author_name: author?.name,
+        author_email: author?.email,
       });
       if (newTagPushRemote) {
         await pushTagRef(`refs/tags/${tag}`);

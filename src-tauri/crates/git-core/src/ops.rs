@@ -2332,6 +2332,11 @@ pub fn create_tag(
     target_oid: Option<&str>,
     author: Option<(&str, &str)>,
 ) -> GitResult<()> {
+    let configured = if author.is_none() && message.is_some_and(|msg| !msg.trim().is_empty()) {
+        Some(crate::config_remote::identity(repo)?)
+    } else {
+        None
+    };
     repo.with(|r| {
         let target_obj = match target_oid {
             Some(oid_str) if !oid_str.trim().is_empty() => {
@@ -2345,7 +2350,22 @@ pub fn create_tag(
         };
 
         if let Some(msg) = message.filter(|m| !m.trim().is_empty()) {
-            let (aname, aemail) = author.unwrap_or(("GitPilot User", "user@gitpilot.app"));
+            let (aname, aemail) = match author {
+                Some((name, email)) => (name.trim(), email.trim()),
+                None => {
+                    let identity = configured.as_ref().expect("identity was resolved");
+                    (
+                        identity.name.as_deref().unwrap_or("").trim(),
+                        identity.email.as_deref().unwrap_or("").trim(),
+                    )
+                }
+            };
+            if aname.is_empty() || aemail.is_empty() {
+                return Err(GitError::Invalid(
+                    "Configure Git user.name and user.email before creating an annotated tag"
+                        .into(),
+                ));
+            }
             let sig = git2::Signature::now(aname, aemail)?;
             r.tag(name, &target_obj, &sig, msg, true)?;
         } else {
@@ -2395,6 +2415,55 @@ mod tests {
     use super::*;
     use crate::diff::{diff, DiffStatus, DiffTarget};
     use tempfile::TempDir;
+
+    #[test]
+    fn annotated_tag_uses_real_identity() {
+        let dir = TempDir::new().unwrap();
+        let raw = git2::Repository::init(dir.path()).unwrap();
+        let handle = RepoHandle::open(dir.path()).unwrap();
+        std::fs::write(dir.path().join("file.txt"), "release").unwrap();
+        stage(&handle, &["file.txt".into()]).unwrap();
+        commit(
+            &handle,
+            CommitOptions {
+                message: "initial".into(),
+                author_name: "Commit Author".into(),
+                author_email: "commit@example.com".into(),
+                amend: false,
+                stage_all: false,
+            },
+        )
+        .unwrap();
+        let mut config = raw.config().unwrap();
+        config.set_str("user.name", "").unwrap();
+        config.set_str("user.email", "").unwrap();
+        assert!(create_tag(&handle, "missing", Some("Release"), None, None).is_err());
+        assert!(raw.find_reference("refs/tags/missing").is_err());
+        // Lightweight tags do not require a tagger.
+        create_tag(&handle, "lightweight", None, None, None).unwrap();
+        config.set_str("user.name", "Configured Author").unwrap();
+        config
+            .set_str("user.email", "configured@example.com")
+            .unwrap();
+        create_tag(&handle, "configured", Some("Release"), None, None).unwrap();
+        create_tag(
+            &handle,
+            "explicit",
+            Some("Release"),
+            None,
+            Some(("Selected Author", "selected@example.com")),
+        )
+        .unwrap();
+        let tags = list_tags(&handle).unwrap();
+        for (name, author, email) in [
+            ("configured", "Configured Author", "configured@example.com"),
+            ("explicit", "Selected Author", "selected@example.com"),
+        ] {
+            let tag = tags.iter().find(|tag| tag.name == name).unwrap();
+            assert_eq!(tag.tagger_name.as_deref(), Some(author));
+            assert_eq!(tag.tagger_email.as_deref(), Some(email));
+        }
+    }
 
     #[test]
     fn test_stage_deleted_file() {

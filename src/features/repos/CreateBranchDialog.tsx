@@ -20,6 +20,7 @@ interface Props {
   onClose: () => void;
   repoPath: string;
   currentBranch: string | null;
+  initialStartPoint?: string;
   branches: ipc.BranchSummary[];
   onCreated?: (branchName: string) => void;
 }
@@ -31,6 +32,7 @@ export function CreateBranchDialog({
   onClose,
   repoPath,
   currentBranch,
+  initialStartPoint,
   branches,
   onCreated,
 }: Props) {
@@ -44,7 +46,7 @@ export function CreateBranchDialog({
   useEffect(() => {
     if (open) {
       setRawName("");
-      setStartPoint(currentBranch ?? "");
+      setStartPoint(initialStartPoint ?? currentBranch ?? "");
       setCheckoutAfterCreate(true);
       setBusy(false);
       const timer = window.setTimeout(() => {
@@ -296,6 +298,9 @@ export function CreateBranchDialog({
                     disabled={busy}
                     className="w-full rounded-md border border-border bg-background pl-8 pr-3 py-2 font-mono text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 cursor-pointer"
                   >
+                    {initialStartPoint && !branches.some((branch) => branch.name === initialStartPoint) && (
+                      <option value={initialStartPoint}>{initialStartPoint.slice(0, 12)} (commit)</option>
+                    )}
                     {localBranches.length > 0 && (
                       <optgroup label={t("branch.localBranches", "Local branches")}>
                         {localBranches.map((b) => (
