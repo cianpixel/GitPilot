@@ -557,40 +557,7 @@ pub fn import_backup(
             }
         }
 
-        // 2. Git Identities
-        if options.include_identities {
-            if mode == ImportMode::CleanReplace {
-                tx.execute("DELETE FROM git_identities", [])?;
-            }
-
-            let mut insert_id_stmt = tx.prepare(
-                "INSERT INTO git_identities (id, name, email, avatar_url, provider, linked_account_id, created_at, is_default)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(name, email) DO UPDATE SET
-                    avatar_url = excluded.avatar_url,
-                    provider = excluded.provider,
-                    linked_account_id = excluded.linked_account_id,
-                    is_default = excluded.is_default",
-            )?;
-
-            for i in backup.git_identities {
-                let id = Uuid::new_v4().to_string();
-                let is_def = if i.is_default == Some(true) { 1 } else { 0 };
-                insert_id_stmt.execute(params![
-                    id,
-                    i.name,
-                    i.email,
-                    i.avatar_url,
-                    i.provider,
-                    i.linked_account_id,
-                    now,
-                    is_def,
-                ])?;
-                report.identities_imported += 1;
-            }
-        }
-
-        // 3. Git Remote Accounts
+        // 2. Git Remote Accounts
         if options.include_accounts {
             if mode == ImportMode::CleanReplace {
                 tx.execute("DELETE FROM accounts", [])?;
@@ -625,6 +592,39 @@ pub fn import_backup(
                     is_def,
                 ])?;
                 report.accounts_imported += 1;
+            }
+        }
+
+        // 3. Git Identities (accounts must exist before linked identities)
+        if options.include_identities {
+            if mode == ImportMode::CleanReplace {
+                tx.execute("DELETE FROM git_identities", [])?;
+            }
+
+            let mut insert_id_stmt = tx.prepare(
+                "INSERT INTO git_identities (id, name, email, avatar_url, provider, linked_account_id, created_at, is_default)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(name, email) DO UPDATE SET
+                    avatar_url = excluded.avatar_url,
+                    provider = excluded.provider,
+                    linked_account_id = excluded.linked_account_id,
+                    is_default = excluded.is_default",
+            )?;
+
+            for i in backup.git_identities {
+                let id = Uuid::new_v4().to_string();
+                let is_def = if i.is_default == Some(true) { 1 } else { 0 };
+                insert_id_stmt.execute(params![
+                    id,
+                    i.name,
+                    i.email,
+                    i.avatar_url,
+                    i.provider,
+                    i.linked_account_id,
+                    now,
+                    is_def,
+                ])?;
+                report.identities_imported += 1;
             }
         }
 
@@ -817,6 +817,50 @@ mod tests {
         assert_eq!(report.identities_imported, 1);
         assert_eq!(repos::list(&db2).unwrap().len(), 1);
         assert_eq!(git_identities::list(&db2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_json_roundtrip_with_linked_identity() {
+        let source = Db::open_in_memory().unwrap();
+        let account_id = Uuid::new_v4().to_string();
+        source.with_conn(|c| {
+            c.execute(
+                "INSERT INTO accounts (id, provider, username, email, display_name, keyring_key, created_at, last_used_at) VALUES (?1, 'github', 'alice', 'alice@example.com', 'Alice', 'test-key', 0, 0)",
+                params![account_id],
+            )?;
+            Ok(())
+        }).unwrap();
+        git_identities::upsert(
+            &source,
+            git_identities::UpsertIdentity {
+                id: None,
+                name: "Alice",
+                email: "alice@example.com",
+                avatar_url: None,
+                provider: Some("github"),
+                linked_account_id: Some(Uuid::parse_str(&account_id).unwrap()),
+                is_default: Some(true),
+            },
+        )
+        .unwrap();
+        let json = serde_json::to_string(&export_backup(&source, None).unwrap()).unwrap();
+        for mode in [ImportMode::Merge, ImportMode::CleanReplace] {
+            let target = Db::open_in_memory().unwrap();
+            // Re-import as well to exercise replacement of existing account links.
+            for _ in 0..2 {
+                let backup = serde_json::from_str(&json).unwrap();
+                let report =
+                    import_backup(&target, backup, mode, ImportOptions::default()).unwrap();
+                assert_eq!(report.accounts_imported, 1);
+                assert_eq!(report.identities_imported, 1);
+                let identities = git_identities::list(&target).unwrap();
+                assert_eq!(identities.len(), 1);
+                assert_eq!(
+                    identities[0].linked_account_id.unwrap().to_string(),
+                    account_id
+                );
+            }
+        }
     }
 
     #[test]

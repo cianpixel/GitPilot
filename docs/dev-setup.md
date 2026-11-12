@@ -35,7 +35,7 @@ WebView2 runtime is preinstalled on Windows 11. For Windows 10 use the
 git clone https://github.com/gitpilot/gitpilot
 cd gitpilot
 npm install
-npm run tauri dev
+npm run tauri:dev
 ```
 
 The dev server boots on port `1420` and the Tauri window opens
@@ -47,9 +47,9 @@ backend (`cargo`).
 | Command | Effect |
 |---|---|
 | `npm run dev` | Frontend only (Vite dev server) |
-| `npm run tauri dev` | Full app with hot reload |
+| `npm run tauri:dev` | Full app with hot reload |
 | `npm run build` | Build the frontend to `dist/` |
-| `npm run tauri build` | Build the full release bundle |
+| `npm run tauri:build` | Build the full release bundle |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
 | `cargo test --workspace` | Run Rust tests (run from `src-tauri/`) |
