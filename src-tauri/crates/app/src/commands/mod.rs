@@ -9,6 +9,7 @@ pub mod ai;
 pub mod backup;
 pub mod clipboard;
 pub mod git_identities;
+pub mod github_actions;
 pub mod health;
 pub mod history;
 pub mod repos;

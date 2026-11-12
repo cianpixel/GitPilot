@@ -9,6 +9,7 @@
 //!   * Create repository
 
 mod github;
+pub mod github_actions;
 mod gitlab;
 
 pub use github::GitHubProvider;
