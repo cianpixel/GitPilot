@@ -35,6 +35,7 @@ const DeleteBranchDialog = lazy(() =>
 const ShareDialog = lazy(() =>
   import("@/features/repos/ShareDialog").then((m) => ({ default: m.ShareDialog })),
 );
+const GitHubActionsDialog = lazy(() => import("./GitHubActionsDialog").then((module) => ({ default: module.GitHubActionsDialog })));
 const ReleaseDialog = lazy(() =>
   import("@/features/repos/ReleaseDialog").then((m) => ({ default: m.ReleaseDialog })),
 );
@@ -143,6 +144,7 @@ export function RepoToolbar({
   const [remotes, setRemotes] = useState<ipc.RemoteInfo[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
   const [hasOpenedShare, setHasOpenedShare] = useState(false);
   const [hasOpenedRelease, setHasOpenedRelease] = useState(false);
@@ -942,6 +944,17 @@ export function RepoToolbar({
         <span className="hidden sm:inline">{tr("toolbar.share", "Share")}</span>
       </button>
 
+      {/* GitHub Actions */}
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-muted disabled:opacity-50"
+        disabled={!isRepoReady}
+        onClick={() => setActionsOpen(true)}
+        title="GitHub Actions"
+      >
+        <Play className="size-3.5" />
+        <span className="hidden sm:inline">Actions</span>
+      </button>
       {/* Release & Tag */}
       <button
         className={cn(
@@ -1316,6 +1329,17 @@ export function RepoToolbar({
             repoPath={repoPath}
             accountId={currentAccount?.id ?? null}
             onReleased={() => onRefresh?.()}
+          />
+        </Suspense>
+      )}
+      {actionsOpen && repo && (
+        <Suspense fallback={null}>
+          <GitHubActionsDialog
+            key={repo.id}
+            repoPath={repoPath}
+            accountId={currentAccount?.id ?? null}
+            branchName={branch.name ?? null}
+            onClose={() => setActionsOpen(false)}
           />
         </Suspense>
       )}

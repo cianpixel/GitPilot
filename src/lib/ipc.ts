@@ -653,6 +653,55 @@ export interface RevertResult {
   conflicts: string[];
 }
 
+export interface GitHubActionsContext {
+  repo_path: string;
+  account_id: string;
+  remote_name: string;
+}
+
+export interface GitHubWorkflow {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+}
+
+export interface GitHubWorkflowRun {
+  id: number;
+  name: string | null;
+  display_title: string;
+  head_branch: string | null;
+  head_sha: string;
+  run_number: number;
+  run_attempt: number;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  created_at: string;
+  html_url: string;
+}
+
+export interface GitHubWorkflowJob {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+  steps: { name: string; number: number; status: string; conclusion: string | null }[];
+}
+
+export type GitHubActionsMutation =
+  | { kind: "dispatch"; workflow_id: number; git_ref: string; inputs: Record<string, unknown> }
+  | { kind: "rerun" | "rerun_failed" | "cancel"; run_id: number };
+
+export const githubActions = {
+  overview: (context: GitHubActionsContext) => tauriInvoke<{ repository: string; workflows: GitHubWorkflow[] }>("github_actions_overview", { context }),
+  runs: (context: GitHubActionsContext, workflowId: number | null, page: number) => tauriInvoke<{ total_count: number; workflow_runs: GitHubWorkflowRun[] }>("github_actions_runs", { context, workflowId, page }),
+  jobs: (context: GitHubActionsContext, runId: number) => tauriInvoke<GitHubWorkflowJob[]>("github_actions_jobs", { context, runId }),
+  logs: (context: GitHubActionsContext, jobId: number) => tauriInvoke<{ text: string; truncated: boolean }>("github_actions_logs", { context, jobId }),
+  mutate: (context: GitHubActionsContext, mutation: GitHubActionsMutation) => tauriInvoke<void>("github_actions_mutate", { context, mutation }),
+};
+
 export const history = {
   compareToHead: (repoPath: string, oid: string) =>
     tauriInvoke<string>("git_compare_to_head", { repoPath, oid }),

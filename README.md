@@ -90,6 +90,10 @@ GitPilot can generate commit messages with three providers. Pick one in Settings
 
 See `docs/roadmap.md` for the full plan.
 
+Use the repository toolbar's **Actions** button to view GitHub workflow runs,
+jobs and logs, dispatch workflows, re-run jobs, and cancel runs. See
+[GitHub Actions setup and permissions](docs/github-actions.md).
+
 ## 📦 License
 
 Licensed under the MIT License. See `LICENSE`. Third-party dependencies are
