@@ -47,7 +47,11 @@ import { useSettingsStore } from "@/app/settings";
 
 
 import { useEditorStore } from "@/features/editor/store";
-import { buildCompactTree, type CompactTreeNode as GenericCompactTreeNode } from "./treeUtils";
+import {
+  buildCompactTree,
+  collectFolderPaths,
+  type CompactTreeNode as GenericCompactTreeNode,
+} from "./treeUtils";
 import { TreePaginationFooter } from "./TreePaginationFooter";
 
 type CompactTreeNode = GenericCompactTreeNode<ipc.StatusEntry>;
@@ -160,6 +164,8 @@ export function ChangesPane({
 }: Props) {
   const { t, i18n } = useTranslation();
   const repo = useRepoStore((s) => s.repos.find((r) => r.id === s.activeRepoId));
+  const browseUninitialized = useSettingsStore((s) => s.browseUninitialized);
+  const setBrowseUninitialized = useSettingsStore((s) => s.setBrowseUninitialized);
   const [status, setStatus] = useState<ipc.WorkingTreeStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [isGitRepo, setIsGitRepo] = useState(true);
@@ -237,31 +243,40 @@ export function ChangesPane({
   const prevStatusStampRef = useRef<unknown>(null);
   useEffect(() => {
     if (!status) return;
-    const stamp = status.entries.length;
+    const stamp = `${status.entries.length}:${status.staged_count}:${status.unstaged_count}:${status.untracked_count}`;
     const repoKey = repo?.path ?? null;
     const isNewRepo = prevRepoRef.current !== repoKey;
     const entries = status.entries;
+    const hasTrackedChanges = status.staged_count > 0 || status.unstaged_count > 0;
     if (isNewRepo) {
       // Brand-new repo: rebuild selection from scratch.
       const next = new Set<string>();
-      for (const e of entries) {
-        if (e.status === "staged" || e.status === "unstaged") next.add(e.path);
+      if (hasTrackedChanges) {
+        for (const e of entries) {
+          if (e.status === "staged" || e.status === "unstaged") next.add(e.path);
+        }
       }
       setChecked(next);
     } else if (prevStatusStampRef.current !== stamp) {
       // Same repo, status changed (e.g. user edited a file). Preserve
       // existing checks, fill in any newly-tracked modifications.
       setChecked((prev) => {
+        if (!hasTrackedChanges && prev.size === 0) return prev;
         const next = new Set(prev);
-        for (const e of entries) {
-          if (next.has(e.path)) continue;
-          if (e.status === "staged" || e.status === "unstaged") {
-            next.add(e.path);
+        if (hasTrackedChanges) {
+          for (const e of entries) {
+            if (next.has(e.path)) continue;
+            if (e.status === "staged" || e.status === "unstaged") {
+              next.add(e.path);
+            }
           }
         }
-        // Drop checks for files that no longer exist.
-        for (const p of Array.from(next)) {
-          if (!entries.some((e) => e.path === p)) next.delete(p);
+        // Drop checks for files that no longer exist in O(N).
+        if (next.size > 0) {
+          const entryPathSet = new Set(entries.map((e) => e.path));
+          for (const p of Array.from(next)) {
+            if (!entryPathSet.has(p)) next.delete(p);
+          }
         }
         return next;
       });
@@ -409,6 +424,20 @@ export function ChangesPane({
     if (!repo) return;
     setLoading(true);
     try {
+      const isRepo = await ipc.repos.isRepo(repo.path);
+      setIsGitRepo(isRepo);
+      onGitRepoStatusChange?.(isRepo);
+      if (!isRepo && !useSettingsStore.getState().browseUninitialized) {
+        setStatus({
+          entries: [],
+          staged_count: 0,
+          unstaged_count: 0,
+          untracked_count: 0,
+        });
+        setSelectedFile(null);
+        onFileSelect?.(null);
+        return;
+      }
       const s = await ipc.repos.scanStatus(repo.path);
       setStatus(s);
       setSelectedFile((prev) => {
@@ -462,6 +491,19 @@ export function ChangesPane({
         setIsGitRepo(isRepo);
         onGitRepoStatusChange?.(isRepo);
 
+        if (!isRepo && !browseUninitialized) {
+          setStatus({
+            entries: [],
+            staged_count: 0,
+            unstaged_count: 0,
+            untracked_count: 0,
+          });
+          setChecked(new Set());
+          setSelectedFile(null);
+          onFileSelect?.(null);
+          return;
+        }
+
         const s = await ipc.repos.scanStatus(repo.path);
         if (statusReqIdRef.current !== reqId) return;
 
@@ -490,7 +532,7 @@ export function ChangesPane({
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo?.id, repo?.path, refreshKey]);
+  }, [repo?.id, repo?.path, refreshKey, browseUninitialized]);
 
   // Re-group entries by status for visual clarity.
   const grouped = useMemo(() => {
@@ -1052,9 +1094,13 @@ export function ChangesPane({
                     {t("common.untracked", "untracked")}
                   </span>
                 </>
-              ) : (
+              ) : browseUninitialized ? (
                 <span className="text-violet-500 font-medium font-mono text-[11px]">
                   {status?.entries.length ?? 0} {t("common.untracked", "untracked files")}
+                </span>
+              ) : (
+                <span className="text-amber-600 dark:text-amber-400 font-medium text-[11px]">
+                  {t("init.notRepo", "Not a Git Repository")}
                 </span>
               )}
             </div>
@@ -1090,224 +1136,282 @@ export function ChangesPane({
         </div>
       </header>
 
-      {/* Sleek 1-line notification when uninitialized repo */}
-      {!isGitRepo && (
-        <div className="flex items-center justify-between px-3.5 py-1.5 bg-amber-500/8 border-b border-amber-500/20 text-xs select-none">
-          <div className="flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300 text-[11px]">
-            <FolderPlus className="size-3.5 shrink-0 text-amber-500" />
-            <span className="truncate">{t("init.hintShort", "Initialize Git to start tracking files")}</span>
-          </div>
-          <button
-            onClick={handleInitGit}
-            disabled={initting}
-            className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:underline px-1 transition-colors cursor-pointer"
-          >
-            {initting ? t("init.loading", "Initializing…") : t("init.initNow", "Initialize now →")}
-          </button>
-        </div>
-      )}
-
-      {/* Inline commit panel */}
-      <div className="border-b bg-muted/20">
-        <div className="px-3 pt-2">
-          <textarea
-            ref={subjectRef}
-            value={subject}
-            onChange={(e) => {
-              setSubject(e.target.value);
-              autoResize(e.target);
-            }}
-            onKeyDown={onCommitKeyDown}
-            placeholder={t(
-              "commit.placeholder",
-              "Commit message — summarize the change",
-            )}
-            rows={1}
-            disabled={committing}
-            className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-            style={{ minHeight: "32px" }}
-          />
-          <AnimatePresence initial={false}>
-            {showBody && (
-              <motion.textarea
-                key="body"
-                ref={bodyRef}
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.12 }}
-                value={body}
-                onChange={(e) => {
-                  setBody(e.target.value);
-                  autoResize(e.target);
-                }}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    void doCommit();
-                  }
-                }}
-                placeholder={t(
-                  "commit.bodyPlaceholder",
-                  "Extended description (optional)",
-                )}
-                rows={3}
-                disabled={committing}
-                className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
-              />
-            )}
-          </AnimatePresence>
-        </div>
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => {
-                setShowBody((s) => !s);
-                // Focus body shortly after expand.
-                if (!showBody) {
-                  setTimeout(() => bodyRef.current?.focus(), 60);
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-              title={
-                showBody
-                  ? t("commit.hideBody", "Hide description")
-                  : t("commit.addBody", "Add description")
-              }
-            >
-              <ChevronDown
-                className={cn(
-                  "size-3 transition-transform",
-                  showBody && "rotate-180",
-                )}
-              />
-              {showBody
-                ? t("commit.hideBody", "Hide description")
-                : t("commit.addBody", "Add description")}
-            </button>
-            <button
-              onClick={() => generateMessage()}
-              disabled={aiBusy || committing}
-              className={cn(
-                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                aiBusy
-                  ? "text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                aiBusy && "animate-pulse",
-              )}
-              title={
-                checkedCount === 0
-                  ? t("commit.aiNoChanges", "Select files to summarize")
-                  : t(
-                    "commit.aiTitle",
-                    "Generate commit message from {{count}} file(s)",
-                    { count: checkedCount },
-                  )
-              }
-            >
-              <Sparkles
-                className={cn(
-                  "size-3",
-                  aiBusy && "animate-pulse text-primary",
-                )}
-              />
-              {aiBusy
-                ? t("commit.aiBusy", "Generating…")
-                : t("commit.aiButtonWithCount", "Generate ({{count}})", {
-                  count: checkedCount,
-                })}
-            </button>
-            {isGitRepo && (
-              <button
-                type="button"
-                onClick={() => useStashStore.getState().setSaveDialogOpen(true, false)}
-                disabled={committing || (status?.entries.length ?? 0) === 0}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40"
-                title={t("toolbar.stash", "Stash changes")}
-              >
-                <Archive className="size-3" />
-                <span className="hidden xl:inline">{t("toolbar.stash", "Stash")}</span>
-              </button>
-            )}
-          </div>
-          <button
-            onClick={() => doCommit()}
-            disabled={committing}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 cursor-pointer",
-            )}
-            title={
-              checkedCount === 0
-                ? t("commit.noFiles", "Select files to commit first")
-                : !subject.trim()
-                  ? t("commit.noSubject", "Write a commit message first")
-                  : t(
-                    "commit.submitShortcut",
-                    "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
-                    { count: checkedCount },
-                  )
-            }
-          >
-            {committing ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <Send className="size-3" />
-            )}
-            {isGitRepo
-              ? t("actions.commitWithCount", "Commit ({{count}})", {
-                  count: checkedCount,
-                })
-              : t("init.commitBtn", "Initialize & Commit ({{count}})", {
-                  count: checkedCount,
-                })}
-          </button>
-        </div>
-      </div>
-
       {/* Identity form dialog (for adding new curated identity). */}
       <GitIdentityFormDialog
         open={identityFormOpen}
         onClose={() => setIdentityFormOpen(false)}
       />
 
-      {/* File list with checkbox model */}
-      <div className="flex-1 min-h-0 flex flex-col p-1">
-        {loading && totalChanges === 0 ? (
-          <Skeleton />
-        ) : totalChanges === 0 ? (
-          <div className="flex flex-1 items-center justify-center px-2 text-center text-sm text-muted-foreground">
-            {t("empty.noChanges")}
+      {!isGitRepo && !browseUninitialized ? (
+        <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center select-none">
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-amber-500/10 border border-amber-500/25 text-amber-500 mb-3.5 shadow-xs">
+            <FolderPlus className="size-6" />
           </div>
-        ) : (
-          <div className="flex flex-1 min-h-0 flex-col">
-            <FileList
-              repoPath={repo?.path ?? ""}
-              grouped={grouped}
-              busyPaths={busyPaths}
-              checked={checked}
-              setChecked={setChecked}
-              selectedFile={selectedFile}
-              onSelectFile={(p, status) => {
-                setSelectedFile(p);
-                if (status === "staged") {
-                  onDiffTargetChange?.("index_vs_head");
-                } else if (status) {
-                  onDiffTargetChange?.("working_tree_vs_index");
+          <h3 className="text-sm font-semibold text-foreground">
+            {t("init.notRepo", "Not a Git Repository")}
+          </h3>
+          <p className="mt-1.5 max-w-[260px] text-xs leading-relaxed text-muted-foreground">
+            {t(
+              "init.classicDesc",
+              "This folder is not tracked by Git yet. Initialize a repository to start tracking changes and making commits.",
+            )}
+          </p>
+          <div className="mt-5 flex flex-col items-center gap-2 w-full max-w-[240px]">
+            <button
+              type="button"
+              onClick={handleInitGit}
+              disabled={initting}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {initting ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <FolderPlus className="size-3.5" />
+              )}
+              <span>
+                {initting
+                  ? t("init.loading", "Initializing…")
+                  : t("init.button", "Initialize Git Repository")}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBrowseUninitialized(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+            >
+              <Eye className="size-3" />
+              <span>
+                {t("init.settingTitle", "Preview files in uninitialized folders")}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Sleek 1-line notification when uninitialized repo */}
+          {!isGitRepo && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 bg-amber-500/8 border-b border-amber-500/20 text-xs select-none">
+              <div className="flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300 text-[11px]">
+                <FolderPlus className="size-3.5 shrink-0 text-amber-500" />
+                <span className="truncate">{t("init.hintShort", "Initialize Git to start tracking files")}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setBrowseUninitialized(false)}
+                  className="text-[10px] text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded hover:bg-accent/60 transition-colors cursor-pointer"
+                  title={t("init.settingHint", "Switch to lightweight Initialize screen")}
+                >
+                  {t("common.hide", "Hide files")}
+                </button>
+                <button
+                  onClick={handleInitGit}
+                  disabled={initting}
+                  className="shrink-0 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 hover:underline px-1 transition-colors cursor-pointer"
+                >
+                  {initting ? t("init.loading", "Initializing…") : t("init.initNow", "Initialize now →")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Inline commit panel */}
+          <div className="border-b bg-muted/20">
+            <div className="px-3 pt-2">
+              <textarea
+                ref={subjectRef}
+                value={subject}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  autoResize(e.target);
+                }}
+                onKeyDown={onCommitKeyDown}
+                placeholder={t(
+                  "commit.placeholder",
+                  "Commit message — summarize the change",
+                )}
+                rows={1}
+                disabled={committing}
+                className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm leading-snug outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
+                style={{ minHeight: "32px" }}
+              />
+              <AnimatePresence initial={false}>
+                {showBody && (
+                  <motion.textarea
+                    key="body"
+                    ref={bodyRef}
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.12 }}
+                    value={body}
+                    onChange={(e) => {
+                      setBody(e.target.value);
+                      autoResize(e.target);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void doCommit();
+                      }
+                    }}
+                    placeholder={t(
+                      "commit.bodyPlaceholder",
+                      "Extended description (optional)",
+                    )}
+                    rows={3}
+                    disabled={committing}
+                    className="mt-1.5 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs leading-relaxed outline-none ring-ring transition-shadow placeholder:text-muted-foreground/70 focus:ring-2 disabled:opacity-50"
+                  />
+                )}
+              </AnimatePresence>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => {
+                    setShowBody((s) => !s);
+                    // Focus body shortly after expand.
+                    if (!showBody) {
+                      setTimeout(() => bodyRef.current?.focus(), 60);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  title={
+                    showBody
+                      ? t("commit.hideBody", "Hide description")
+                      : t("commit.addBody", "Add description")
+                  }
+                >
+                  <ChevronDown
+                    className={cn(
+                      "size-3 transition-transform",
+                      showBody && "rotate-180",
+                    )}
+                  />
+                  {showBody
+                    ? t("commit.hideBody", "Hide description")
+                    : t("commit.addBody", "Add description")}
+                </button>
+                <button
+                  onClick={() => generateMessage()}
+                  disabled={aiBusy || committing}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                    aiBusy
+                      ? "text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    aiBusy && "animate-pulse",
+                  )}
+                  title={
+                    checkedCount === 0
+                      ? t("commit.aiNoChanges", "Select files to summarize")
+                      : t(
+                        "commit.aiTitle",
+                        "Generate commit message from {{count}} file(s)",
+                        { count: checkedCount },
+                      )
+                  }
+                >
+                  <Sparkles
+                    className={cn(
+                      "size-3",
+                      aiBusy && "animate-pulse text-primary",
+                    )}
+                  />
+                  {aiBusy
+                    ? t("commit.aiBusy", "Generating…")
+                    : t("commit.aiButtonWithCount", "Generate ({{count}})", {
+                      count: checkedCount,
+                    })}
+                </button>
+                {isGitRepo && (
+                  <button
+                    type="button"
+                    onClick={() => useStashStore.getState().setSaveDialogOpen(true, false)}
+                    disabled={committing || (status?.entries.length ?? 0) === 0}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40"
+                    title={t("toolbar.stash", "Stash changes")}
+                  >
+                    <Archive className="size-3" />
+                    <span className="hidden xl:inline">{t("toolbar.stash", "Stash")}</span>
+                  </button>
+                )}
+              </div>
+              <button
+                onClick={() => doCommit()}
+                disabled={committing}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 cursor-pointer",
+                )}
+                title={
+                  checkedCount === 0
+                    ? t("commit.noFiles", "Select files to commit first")
+                    : !subject.trim()
+                      ? t("commit.noSubject", "Write a commit message first")
+                      : t(
+                        "commit.submitShortcut",
+                        "Commit {{count}} file(s) (⌘/Ctrl+Enter)",
+                        { count: checkedCount },
+                      )
                 }
-                onFileSelect?.(p);
-              }}
-              onStagePaths={handleStagePaths}
-              onUnstagePaths={handleUnstagePaths}
-              onDiscardPaths={handleDiscardPaths}
-              onDeletePaths={handleDeletePaths}
-              onIgnore={handleIgnore}
-              onReveal={handleReveal}
-              onOpenInEditor={handleOpenEditor}
-              t={t}
-            />
+              >
+                {committing ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Send className="size-3" />
+                )}
+                {isGitRepo
+                  ? t("actions.commitWithCount", "Commit ({{count}})", {
+                      count: checkedCount,
+                    })
+                  : t("init.commitBtn", "Initialize & Commit ({{count}})", {
+                      count: checkedCount,
+                    })}
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* File list with checkbox model */}
+          <div className="flex-1 min-h-0 flex flex-col p-1">
+            {loading && totalChanges === 0 ? (
+              <Skeleton />
+            ) : totalChanges === 0 ? (
+              <div className="flex flex-1 items-center justify-center px-2 text-center text-sm text-muted-foreground">
+                {t("empty.noChanges")}
+              </div>
+            ) : (
+              <div className="flex flex-1 min-h-0 flex-col">
+                <FileList
+                  repoPath={repo?.path ?? ""}
+                  grouped={grouped}
+                  busyPaths={busyPaths}
+                  checked={checked}
+                  setChecked={setChecked}
+                  selectedFile={selectedFile}
+                  onSelectFile={(p, status) => {
+                    setSelectedFile(p);
+                    if (status === "staged") {
+                      onDiffTargetChange?.("index_vs_head");
+                    } else if (status) {
+                      onDiffTargetChange?.("working_tree_vs_index");
+                    }
+                    onFileSelect?.(p);
+                  }}
+                  onStagePaths={handleStagePaths}
+                  onUnstagePaths={handleUnstagePaths}
+                  onDiscardPaths={handleDiscardPaths}
+                  onDeletePaths={handleDeletePaths}
+                  onIgnore={handleIgnore}
+                  onReveal={handleReveal}
+                  onOpenInEditor={handleOpenEditor}
+                  t={t}
+                />
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Discard / Rollback Confirmation Modal */}
       {discardTarget && (
@@ -1403,11 +1507,18 @@ function TreeRow({
   }
 
   const isCollapsed = Boolean(collapsedFolders[node.path]);
-  const allChecked = node.allPaths.length > 0 && node.allPaths.every((p) => checked.has(p));
-  const someChecked = node.allPaths.some((p) => checked.has(p));
+  const allChecked =
+    checked.size > 0 &&
+    node.allPaths.length > 0 &&
+    node.allPaths.every((p) => checked.has(p));
+  const someChecked =
+    checked.size > 0 && node.allPaths.some((p) => checked.has(p));
 
-  const isFolderBusy = node.allPaths.some((p) => busyPaths.has(p));
-  const folderBusyCount = node.allPaths.filter((p) => busyPaths.has(p)).length;
+  const isFolderBusy =
+    busyPaths.size > 0 && node.allPaths.some((p) => busyPaths.has(p));
+  const folderBusyCount = isFolderBusy
+    ? node.allPaths.filter((p) => busyPaths.has(p)).length
+    : 0;
 
   const childrenToDisplay = node.children.slice(0, childLimit);
 
@@ -1659,6 +1770,12 @@ function FileList({
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [limitCount, setLimitCount] = useState<number>(100);
+  const [treeRootLimits, setTreeRootLimits] = useState<Record<ipc.FileStatus, number>>({
+    conflicted: 50,
+    staged: 50,
+    unstaged: 50,
+    untracked: 50,
+  });
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const allPaths = useMemo(
@@ -1667,7 +1784,9 @@ function FileList({
   );
 
   const allChecked =
-    allPaths.length > 0 && allPaths.every((p) => checked.has(p));
+    allPaths.length > 0 &&
+    checked.size >= allPaths.length &&
+    allPaths.every((p) => checked.has(p));
 
   const toggleAll = () => {
     if (allChecked) {
@@ -1748,6 +1867,24 @@ function FileList({
     return result;
   }, [filteredGrouped, viewMode]);
 
+  // Auto-collapse folders when opening a large repository in Tree View (> 200 files)
+  // so deeply nested trees do not mount thousands of DOM nodes simultaneously.
+  const prevTreeRepoRef = useRef<string>("");
+  useEffect(() => {
+    if (viewMode !== "tree") return;
+    if (prevTreeRepoRef.current === repoPath) return;
+    prevTreeRepoRef.current = repoPath;
+    if (totalFilteredCount > 200) {
+      const collapsedMap: Record<string, boolean> = {};
+      for (const kind of SECTION_ORDER) {
+        Object.assign(collapsedMap, collectFolderPaths(treesByKind[kind] ?? []));
+      }
+      setCollapsedFolders(collapsedMap);
+    } else {
+      setCollapsedFolders({});
+    }
+  }, [repoPath, viewMode, totalFilteredCount, treesByKind]);
+
   return (
     <div
       className="flex flex-1 min-h-0 flex-col gap-1 relative"
@@ -1822,22 +1959,33 @@ function FileList({
           <span className="text-[10px] text-muted-foreground/40">•</span>
 
           <button
-            onClick={() =>
+            onClick={() => {
               setCollapsed((p) =>
                 Object.fromEntries(Object.keys(p).map((k) => [k, false])) as Record<ipc.FileStatus, boolean>,
-              )
-            }
+              );
+              if (viewMode === "tree") {
+                setCollapsedFolders({});
+              }
+            }}
             className="text-[10px] text-muted-foreground underline hover:text-foreground"
           >
             {t("common.expandAll", "Expand all")}
           </button>
           <span className="text-[10px] text-muted-foreground/40">•</span>
           <button
-            onClick={() =>
-              setCollapsed((p) =>
-                Object.fromEntries(Object.keys(p).map((k) => [k, true])) as Record<ipc.FileStatus, boolean>,
-              )
-            }
+            onClick={() => {
+              if (viewMode === "tree") {
+                const allFolders: Record<string, boolean> = {};
+                for (const kind of SECTION_ORDER) {
+                  Object.assign(allFolders, collectFolderPaths(treesByKind[kind] ?? []));
+                }
+                setCollapsedFolders(allFolders);
+              } else {
+                setCollapsed((p) =>
+                  Object.fromEntries(Object.keys(p).map((k) => [k, true])) as Record<ipc.FileStatus, boolean>,
+                );
+              }
+            }}
             className="text-[10px] text-muted-foreground underline hover:text-foreground"
           >
             {t("common.collapseAll", "Collapse all")}
@@ -1884,13 +2032,24 @@ function FileList({
           {SECTION_ORDER.flatMap((kind) => {
             const items = filteredGrouped[kind];
             if (items.length === 0) return [];
-            const allInSection = items.every((it) => checked.has(it.path));
-            const someInSection = items.some((it) => checked.has(it.path));
+            const allInSection =
+              checked.size > 0 && items.every((it) => checked.has(it.path));
+            const someInSection =
+              checked.size > 0 && items.some((it) => checked.has(it.path));
 
-            const isSectionBusy = items.some((it) => busyPaths.has(it.path));
-            const sectionBusyCount = items.filter((it) => busyPaths.has(it.path)).length;
+            const isSectionBusy =
+              busyPaths.size > 0 && items.some((it) => busyPaths.has(it.path));
+            const sectionBusyCount = isSectionBusy
+              ? items.filter((it) => busyPaths.has(it.path)).length
+              : 0;
 
             const displayedItems = totalFilteredCount > 200 ? items.slice(0, limitCount) : items;
+            const otherSectionsEntries = SECTION_ORDER
+              .filter((k) => k !== kind)
+              .flatMap((k) => grouped[k] ?? []);
+            const treeNodes = treesByKind[kind] ?? [];
+            const rootLimit = treeRootLimits[kind] ?? 50;
+            const displayedTreeNodes = treeNodes.slice(0, rootLimit);
 
             return [
               <div
@@ -2082,30 +2241,56 @@ function FileList({
                     className="overflow-hidden"
                   >
                     {viewMode === "tree" ? (
-                      treesByKind[kind].map((node) => (
-                        <TreeRow
-                          key={node.id}
-                          node={node}
-                          depth={1}
-                          busyPaths={busyPaths}
-                          checked={checked}
-                          selectedFile={selectedFile}
-                          collapsedFolders={collapsedFolders}
-                          onToggleFolder={(path) =>
-                            setCollapsedFolders((p) => ({ ...p, [path]: !p[path] }))
+                      <>
+                        {displayedTreeNodes.map((node) => (
+                          <TreeRow
+                            key={node.id}
+                            node={node}
+                            depth={1}
+                            busyPaths={busyPaths}
+                            checked={checked}
+                            selectedFile={selectedFile}
+                            collapsedFolders={collapsedFolders}
+                            onToggleFolder={(path) =>
+                              setCollapsedFolders((p) => ({ ...p, [path]: !p[path] }))
+                            }
+                            onToggleCheckPaths={toggleCheckPaths}
+                            onSelectFile={onSelectFile}
+                            onStagePaths={onStagePaths}
+                            onUnstagePaths={onUnstagePaths}
+                            onDiscardPaths={onDiscardPaths}
+                            onContextMenu={(_e, st) => setContextMenu(st)}
+                            otherSectionsEntries={otherSectionsEntries}
+                            t={t}
+                          />
+                        ))}
+                        <TreePaginationFooter
+                          totalCount={treeNodes.length}
+                          displayedCount={displayedTreeNodes.length}
+                          depth={0}
+                          defaultLimit={50}
+                          step={100}
+                          onLoadMore={() =>
+                            setTreeRootLimits((p) => ({
+                              ...p,
+                              [kind]: (p[kind] ?? 50) + 100,
+                            }))
                           }
-                          onToggleCheckPaths={toggleCheckPaths}
-                          onSelectFile={onSelectFile}
-                          onStagePaths={onStagePaths}
-                          onUnstagePaths={onUnstagePaths}
-                          onDiscardPaths={onDiscardPaths}
-                          onContextMenu={(_e, st) => setContextMenu(st)}
-                          otherSectionsEntries={SECTION_ORDER
-                            .filter((k) => k !== kind)
-                            .flatMap((k) => grouped[k] ?? [])}
+                          onLoadAll={() =>
+                            setTreeRootLimits((p) => ({
+                              ...p,
+                              [kind]: treeNodes.length,
+                            }))
+                          }
+                          onCollapse={() =>
+                            setTreeRootLimits((p) => ({
+                              ...p,
+                              [kind]: 50,
+                            }))
+                          }
                           t={t}
                         />
-                      ))
+                      </>
                     ) : (
                       displayedItems.map((entry) => (
                         <Row
@@ -2238,10 +2423,7 @@ function Row({
   const badge = getStatusBadge(entry);
 
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
+    <div
       onClick={onSelect}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -2401,7 +2583,7 @@ function Row({
           {badge.letter}
         </span>
       </div>
-    </motion.div>
+    </div>
   );
 }
 

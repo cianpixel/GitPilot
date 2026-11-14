@@ -79,7 +79,9 @@ export function buildCompactTree<T extends { path: string }>(
         allPaths.push(current.item.path);
       }
       for (const child of children) {
-        allPaths.push(...child.allPaths);
+        for (const p of child.allPaths) {
+          allPaths.push(p);
+        }
       }
 
       result.push({

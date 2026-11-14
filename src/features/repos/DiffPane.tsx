@@ -25,9 +25,19 @@ import {
   ImageIcon,
   X,
   FileCode2,
+  AlertTriangle,
+  Eye,
 } from "lucide-react";
 import * as ipc from "@/lib/ipc";
-import { cn, pathsEqual, isImagePath, detectLineEnding, isLineEndingsDiffOnly } from "@/lib/utils";
+import {
+  cn,
+  pathsEqual,
+  normalizePath,
+  formatBytes,
+  isImagePath,
+  detectLineEnding,
+  isLineEndingsDiffOnly,
+} from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { useThemeStore, useIsDark } from "@/app/theme";
@@ -75,8 +85,12 @@ const DEFAULT_STATUS_CONFIG = {
   icon: FileQuestion,
 };
 
+function diffItemKey(item: ipc.FileDiff): string {
+  return `${normalizePath(item.path)}:::${normalizePath(item.old_path)}:::${item.status}`;
+}
+
 /**
- * Merges a newly fetched diff list with the previous list:
+ * Merges a newly fetched diff list with the previous list in O(N):
  * - Reuses existing `FileDiff` object references when `path`, `old_path`, and `status` match.
  * - Returns the exact `prev` array reference if the list of entries is unchanged, preventing unnecessary React re-renders.
  */
@@ -84,15 +98,14 @@ function mergeDiffList(
   prev: ipc.FileDiff[] | null,
   next: ipc.FileDiff[],
 ): ipc.FileDiff[] {
-  if (!prev) return next;
+  if (!prev || prev.length === 0) return next;
+  const prevMap = new Map<string, ipc.FileDiff>();
+  for (const p of prev) {
+    prevMap.set(diffItemKey(p), p);
+  }
   let allSame = prev.length === next.length;
   const merged = next.map((item, idx) => {
-    const existing = prev.find(
-      (p) =>
-        pathsEqual(p.path, item.path) &&
-        pathsEqual(p.old_path, item.old_path) &&
-        p.status === item.status,
-    );
+    const existing = prevMap.get(diffItemKey(item));
     if (existing) {
       if (prev[idx] !== existing) {
         allSame = false;
@@ -267,6 +280,7 @@ interface Props {
   /** Callback to clear historical commit diff context and return to working tree. */
   onClearCommitContext?: () => void;
   isRepoReady?: boolean;
+  isGitRepo?: boolean;
   onEditFile?: (path: string) => void;
 }
 
@@ -281,10 +295,12 @@ export function DiffPane({
   commitContext = null,
   onClearCommitContext,
   isRepoReady = false,
+  isGitRepo = true,
   onEditFile,
 }: Props) {
   const { t } = useTranslation();
   const isDark = useIsDark();
+  const browseUninitialized = useSettingsStore((s) => s.browseUninitialized);
 
   const [diffList, setDiffList] = useState<ipc.FileDiff[] | null>(null);
   const [loadingDiffList, setLoadingDiffList] = useState(false);
@@ -353,6 +369,13 @@ export function DiffPane({
       return;
     }
 
+    if (!isGitRepo && !browseUninitialized) {
+      pinnedDefaultPathRef.current = null;
+      applyDiffList([]);
+      setLoadingDiffList(false);
+      return;
+    }
+
     let cancelled = false;
     // Only show full-pane skeleton on initial load or repository switch — never on background refreshKey updates
     if (isRepoSwitch || diffListRef.current === null) {
@@ -368,7 +391,7 @@ export function DiffPane({
         if (cancelled) return;
         const currentFocus = focusPathRef.current;
         // If focusPath is specified, verify if it exists in current diff list
-        if (currentFocus) {
+        if (currentFocus && isGitRepo) {
           const found = d.some(
             (f) => pathsEqual(f.path, currentFocus) || pathsEqual(f.old_path, currentFocus),
           );
@@ -403,11 +426,11 @@ export function DiffPane({
     return () => {
       cancelled = true;
     };
-  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, commitContext, applyDiffList]);
+  }, [repoPath, refreshKey, effectiveTarget, isRepoReady, isGitRepo, browseUninitialized, commitContext, applyDiffList]);
 
   // Smart fallback when user clicks a file (`focusPath` changes) that belongs to the alternate target (staged vs unstaged)
   useEffect(() => {
-    if (!repoPath || !isRepoReady || commitContext || !focusPath) return;
+    if (!repoPath || !isRepoReady || !isGitRepo || commitContext || !focusPath) return;
     const currentList = diffListRef.current;
     if (!currentList) return;
     const found = currentList.some(
@@ -442,7 +465,7 @@ export function DiffPane({
     return () => {
       cancelled = true;
     };
-  }, [focusPath, repoPath, isRepoReady, commitContext, effectiveTarget, applyDiffList]);
+  }, [focusPath, repoPath, isRepoReady, isGitRepo, commitContext, effectiveTarget, applyDiffList]);
 
   // Determine active file diff (preserving default file selection when focusPath is null so external file additions don't hijack the view)
   const activeFileDiff: ipc.FileDiff | null = useMemo(() => {
@@ -470,10 +493,14 @@ export function DiffPane({
         return pinned;
       }
     }
+    // Avoid auto-reading/diffing the first file when opening an uninitialized repo or a repo with > 200 changes
+    if (!commitContext && (!isGitRepo || diffList.length > 200)) {
+      return null;
+    }
     const first = diffList[0];
     pinnedDefaultPathRef.current = first.path;
     return first;
-  }, [diffList, focusPath]);
+  }, [diffList, focusPath, commitContext, isGitRepo]);
 
   // File navigation index
   const currentIndex = useMemo(() => {
@@ -509,6 +536,8 @@ export function DiffPane({
   const [originalSize, setOriginalSize] = useState<number>(0);
   const [modifiedSize, setModifiedSize] = useState<number>(0);
   const [isBinary, setIsBinary] = useState<boolean>(false);
+  const [isTooLarge, setIsTooLarge] = useState<boolean>(false);
+  const [forceLoadKey, setForceLoadKey] = useState<string | null>(null);
   const [contentLoading, setContentLoading] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -532,6 +561,7 @@ export function DiffPane({
     originalSize: number;
     modifiedSize: number;
     isBinary: boolean;
+    isTooLarge: boolean;
   }>({
     original: "",
     modified: "",
@@ -540,6 +570,7 @@ export function DiffPane({
     originalSize: 0,
     modifiedSize: 0,
     isBinary: false,
+    isTooLarge: false,
   });
 
   const isImageFile = useMemo(() => {
@@ -558,6 +589,7 @@ export function DiffPane({
         originalSize: 0,
         modifiedSize: 0,
         isBinary: false,
+        isTooLarge: false,
       };
       setOriginalContent("");
       setModifiedContent("");
@@ -566,20 +598,22 @@ export function DiffPane({
       setOriginalSize(0);
       setModifiedSize(0);
       setIsBinary(false);
+      setIsTooLarge(false);
       setContentLoading(false);
       return;
     }
 
+    const forceFullLoad = forceLoadKey === activeFileKey;
     const isNewFile = loadedFileKeyRef.current !== activeFileKey;
 
     // Historical commit diffs are immutable — skip re-fetching on working tree refreshKey ticks
-    if (!isNewFile && commitId !== null) {
+    if (!isNewFile && commitId !== null && !forceFullLoad) {
       return;
     }
 
     let cancelled = false;
     // Only show loading overlay when switching to a different file/target/commit, never on background refreshes
-    if (isNewFile) {
+    if (isNewFile || forceFullLoad) {
       setContentLoading(true);
     }
 
@@ -612,7 +646,12 @@ export function DiffPane({
       if (commitId !== null) {
         return ipc.repos.readFileContent(repoPath, activePath, commitId);
       }
-      const rev = target === "index_vs_head" ? "index" : undefined;
+      const rev =
+        target === "index_vs_head"
+          ? "index"
+          : forceFullLoad
+            ? "working_tree"
+            : "diff_workdir";
       return ipc.repos.readFileContent(repoPath, activePath, rev);
     };
 
@@ -620,8 +659,11 @@ export function DiffPane({
       .then(([orig, mod]) => {
         if (cancelled) return;
         const nextIsBinary = Boolean(orig.is_binary || mod.is_binary);
-        const nextOrigContent = nextIsBinary ? "" : orig.content;
-        const nextModContent = nextIsBinary ? "" : mod.content;
+        const nextIsTooLarge = Boolean(
+          !forceFullLoad && (orig.is_too_large || mod.is_too_large),
+        );
+        const nextOrigContent = nextIsBinary || nextIsTooLarge ? "" : orig.content;
+        const nextModContent = nextIsBinary || nextIsTooLarge ? "" : mod.content;
         const nextOrigDataUrl = orig.data_url ?? null;
         const nextModDataUrl = mod.data_url ?? null;
         const nextOrigSize = orig.size;
@@ -631,6 +673,7 @@ export function DiffPane({
         const isUnchanged =
           !isNewFile &&
           prev.isBinary === nextIsBinary &&
+          prev.isTooLarge === nextIsTooLarge &&
           prev.original === nextOrigContent &&
           prev.modified === nextModContent &&
           prev.originalDataUrl === nextOrigDataUrl &&
@@ -651,9 +694,11 @@ export function DiffPane({
           originalSize: nextOrigSize,
           modifiedSize: nextModSize,
           isBinary: nextIsBinary,
+          isTooLarge: nextIsTooLarge,
         };
 
         setIsBinary(nextIsBinary);
+        setIsTooLarge(nextIsTooLarge);
         setOriginalContent(nextOrigContent);
         setModifiedContent(nextModContent);
         setOriginalDataUrl(nextOrigDataUrl);
@@ -683,6 +728,7 @@ export function DiffPane({
     refreshKey,
     commitId,
     parentId,
+    forceLoadKey,
   ]);
 
   const originalLineEnding = useMemo(() => detectLineEnding(originalContent), [originalContent]);
@@ -767,13 +813,16 @@ export function DiffPane({
 
   const canHunkActions = useMemo(() => {
     return (
+      isGitRepo &&
       !commitContext &&
       activeStatus !== "deleted" &&
+      activeStatus !== "untracked" &&
       !isBinary &&
+      !isTooLarge &&
       !isImageFile &&
       Boolean(activePath && repoPath)
     );
-  }, [commitContext, activeStatus, isBinary, isImageFile, activePath, repoPath]);
+  }, [isGitRepo, commitContext, activeStatus, isBinary, isTooLarge, isImageFile, activePath, repoPath]);
 
   const canHunkActionsRef = useRef(canHunkActions);
   useEffect(() => {
@@ -1000,7 +1049,7 @@ export function DiffPane({
     const lineChanges = editor.getLineChanges();
     const origModel = modelsRef.current.original;
     const modModel = modelsRef.current.modified;
-    if (!lineChanges || lineChanges.length === 0 || !origModel || !modModel) return;
+    if (!lineChanges || lineChanges.length === 0 || lineChanges.length > 150 || !origModel || !modModel) return;
 
     const modEditor = editor.getModifiedEditor();
     const origEditor = editor.getOriginalEditor();
@@ -1171,6 +1220,12 @@ export function DiffPane({
           modelFileKeyRef.current === fileKey &&
           modelLangRef.current === lang,
       );
+
+      const isFastMode = orig.length === 0 || orig.length + mod.length > 100_000;
+      editor.updateOptions({
+        diffAlgorithm: isFastMode ? "legacy" : "advanced",
+        maxComputationTime: isFastMode ? 500 : 2000,
+      });
 
       if (isSameFileAndLang && oldOriginal && oldModified) {
         if (oldOriginal.getValue() !== orig) {
@@ -1415,22 +1470,44 @@ export function DiffPane({
       : t("diff.workingTreeRev", "Working Tree");
   }, [commitContext, target, t]);
 
+  const isLineEndingsOnly = useMemo(
+    () => isLineEndingsDiffOnly(originalContent, modifiedContent),
+    [originalContent, modifiedContent],
+  );
+
   if (!repoPath || loadingDiffList) {
     return <DiffSkeleton />;
   }
 
   if (!diffList || diffList.length === 0 || !activeFileDiff) {
+    const hasAvailableFiles = Boolean(diffList && diffList.length > 0 && !activeFileDiff);
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground select-none">
         <FileCode className="size-9 opacity-40" />
         <div className="space-y-1">
           <span className="text-sm font-medium text-foreground/80 block">
-            {t("diff.noDiff", "No changes to display")}
+            {hasAvailableFiles
+              ? t("diff.selectFileToPreview", "Select a file from the left panel to preview")
+              : t("diff.noDiff", "No changes to display")}
           </span>
           <span className="text-xs text-muted-foreground block">
-            {t("diff.workingTreeClean", "Working directory is clean")}
+            {hasAvailableFiles
+              ? t("diff.filesAvailableHint", "{{count}} file(s) ready to inspect", {
+                  count: diffList?.length ?? 0,
+                })
+              : t("diff.workingTreeClean", "Working directory is clean")}
           </span>
         </div>
+        {hasAvailableFiles && diffList && diffList.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onFocusPath?.(diffList[0].path)}
+            className="mt-1 inline-flex items-center gap-1.5 rounded-md bg-secondary/80 hover:bg-secondary px-3.5 py-1.5 text-xs font-medium text-foreground transition-all shadow-xs border border-border/60 hover:border-border cursor-pointer"
+          >
+            <Eye className="size-3.5 text-primary" />
+            <span>{t("diff.previewFirstFile", "Preview first file")}</span>
+          </button>
+        )}
         {canUndoHunk && (
           <div className="mt-2 flex flex-col items-center gap-1.5 animate-in fade-in zoom-in-95 duration-200">
             <button
@@ -1450,7 +1527,6 @@ export function DiffPane({
     );
   }
 
-  const isLineEndingsOnly = isLineEndingsDiffOnly(originalContent, modifiedContent);
   const StatusIcon = statusBadge.icon;
 
   return (
@@ -1754,7 +1830,7 @@ export function DiffPane({
       )}
 
 
-      {/* Image Preview / Diff vs Binary File vs Monaco Diff Editor */}
+      {/* Image Preview / Diff vs Binary File vs Large File Guard vs Monaco Diff Editor */}
       <div className="relative flex flex-1 min-h-0 w-full flex-col overflow-hidden">
         {isImageFile && (originalDataUrl || modifiedDataUrl) ? (
           <ImageDiffViewer
@@ -1774,13 +1850,56 @@ export function DiffPane({
             </span>
             <span className="font-mono text-xs">{activeFileDiff.path}</span>
           </div>
+        ) : isTooLarge ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground select-none">
+            <div className="flex size-11 items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-500">
+              <AlertTriangle className="size-5" />
+            </div>
+            <div className="space-y-1 max-w-sm">
+              <span className="text-sm font-semibold text-foreground block">
+                {t("diff.fileTooLargeTitle", "File is large ({{size}})", {
+                  size: formatBytes(Math.max(originalSize, modifiedSize)),
+                })}
+              </span>
+              <span className="text-xs text-muted-foreground block leading-relaxed">
+                {t(
+                  "diff.fileTooLargeDesc",
+                  "Auto-diffing was skipped to keep the interface responsive.",
+                )}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground/70 block pt-0.5 truncate">
+                {activeFileDiff.path}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 mt-1">
+              <button
+                type="button"
+                onClick={() => setForceLoadKey(activeFileKey)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer shadow-xs"
+              >
+                <Eye className="size-3.5" />
+                <span>{t("diff.loadDiffAnyway", "Load Diff Anyway")}</span>
+              </button>
+              {onEditFile && (
+                <button
+                  type="button"
+                  onClick={() => onEditFile(activeFileDiff.path)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-secondary/70 hover:bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors cursor-pointer"
+                >
+                  <FileCode2 className="size-3.5" />
+                  <span>{t("editor.editFile", "Edit File in Code Editor")}</span>
+                </button>
+              )}
+            </div>
+          </div>
         ) : null}
 
         {/* Monaco Diff Editor (Kept permanently mounted to prevent ContextKeyService disposal errors) */}
         <div
           className={cn(
             "relative flex-1 min-h-0 w-full overflow-hidden",
-            ((isImageFile && (originalDataUrl || modifiedDataUrl)) || isBinary) && "hidden",
+            ((isImageFile && (originalDataUrl || modifiedDataUrl)) || isBinary || isTooLarge) &&
+              "hidden",
           )}
         >
           {contentLoading && (

@@ -177,6 +177,8 @@ export function SettingsDialog({ open, onClose }: Props) {
   const setExplorerShowCheckboxes = useSettingsStore((s) => s.setExplorerShowCheckboxes);
   const sftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.sftpRemoteTreeShowCheckboxes);
   const setSftpRemoteTreeShowCheckboxes = useSettingsStore((s) => s.setSftpRemoteTreeShowCheckboxes);
+  const browseUninitialized = useSettingsStore((s) => s.browseUninitialized);
+  const setBrowseUninitialized = useSettingsStore((s) => s.setBrowseUninitialized);
 
   // AI State
   const [provider, setProvider] = useState<string>("");
@@ -893,6 +895,38 @@ export function SettingsDialog({ open, onClose }: Props) {
                                   className={cn(
                                     "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
                                     sftpRemoteTreeShowCheckboxes ? "translate-x-5" : "translate-x-0"
+                                  )}
+                                />
+                              </button>
+                            </div>
+
+                            {/* Uninitialized Repository Mode */}
+                            <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border/80 bg-card/40">
+                              <div>
+                                <span className="text-xs font-semibold text-foreground block">
+                                  {t("init.settingTitle", "Browse Files in Uninitialized Folders")}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground block mt-0.5">
+                                  {t(
+                                    "init.settingHint",
+                                    "When enabled (default), list files in Changes & Diff panes for 1-click Initialize & Commit. Turn off to show a clean Initialize Repository screen without scanning files first."
+                                  )}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={browseUninitialized}
+                                onClick={() => setBrowseUninitialized(!browseUninitialized)}
+                                className={cn(
+                                  "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                                  browseUninitialized ? "bg-primary" : "bg-muted-foreground/30"
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "pointer-events-none inline-block size-5 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
+                                    browseUninitialized ? "translate-x-5" : "translate-x-0"
                                   )}
                                 />
                               </button>

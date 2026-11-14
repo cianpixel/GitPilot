@@ -78,6 +78,10 @@ interface SettingsState {
   sftpRemoteTreeShowCheckboxes: boolean;
   setSftpRemoteTreeShowCheckboxes: (show: boolean) => void;
 
+  // Uninitialized Repository Mode (true = Browse & Commit files [default], false = Classic Init screen)
+  browseUninitialized: boolean;
+  setBrowseUninitialized: (browse: boolean) => void;
+
   // Changes View Mode (List vs Tree)
   changesViewMode: ChangesViewMode;
   setChangesViewMode: (mode: ChangesViewMode) => void;
@@ -293,6 +297,11 @@ function readStoredSftpRemoteTreeShowCheckboxes(): boolean {
   return v !== null ? v === "true" : true;
 }
 
+function readStoredBrowseUninitialized(): boolean {
+  const v = localStorage.getItem(STORAGE_KEYS.BROWSE_UNINITIALIZED);
+  return v !== null ? v === "true" : true;
+}
+
 function applyCustomCursors(enabled: boolean) {
   if (typeof document !== "undefined") {
     document.documentElement.classList.toggle("custom-cursor-enabled", enabled);
@@ -386,6 +395,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (show === get().sftpRemoteTreeShowCheckboxes) return;
     localStorage.setItem(STORAGE_KEYS.SFTP_REMOTE_TREE_SHOW_CHECKBOXES, String(show));
     set({ sftpRemoteTreeShowCheckboxes: show });
+  },
+
+  // Uninitialized Repository Mode
+  browseUninitialized: readStoredBrowseUninitialized(),
+  setBrowseUninitialized: (browse) => {
+    if (browse === get().browseUninitialized) return;
+    localStorage.setItem(STORAGE_KEYS.BROWSE_UNINITIALIZED, String(browse));
+    set({ browseUninitialized: browse });
   },
 
   // Changes View Mode

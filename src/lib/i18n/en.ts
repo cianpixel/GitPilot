@@ -200,6 +200,12 @@ export default {
     blockUnstaged: "Unstaged code block",
     revertHunkTooltip: "Revert Block",
     hunkReverted: "Reverted code block",
+    fileTooLargeTitle: "File is large ({{size}})",
+    fileTooLargeDesc: "Diff rendering was skipped automatically to keep the interface fast and responsive.",
+    loadDiffAnyway: "Load Diff Anyway",
+    selectFileToPreview: "Select a file on the left to preview its content",
+    filesAvailableHint: "{{count}} files available — click any file in Changes to inspect or preview first file",
+    previewFirstFile: "Preview First File",
   },
   imageDiff: {
     zoomOut: "Zoom out",
@@ -219,6 +225,9 @@ export default {
     switchToClassic: "Classic Init View",
     switchToBrowse: "Browse Files",
     commitBtn: "Initialize & Commit ({{count}})",
+    settingTitle: "Browse Files in Uninitialized Folders",
+    settingHint: "When enabled (default), list files in Changes & Diff panes for 1-click Initialize & Commit. Turn off to show a clean Initialize Repository screen without scanning files first.",
+    classicDesc: "File scanning in Changes is paused until Git is initialized. You can initialize Git now, switch to Browse mode, or use Explorer to view files.",
   },
   header: {
     gitCliMissing: "Install Git CLI to boost performance and enable full features.",

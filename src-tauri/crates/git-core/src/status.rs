@@ -231,11 +231,52 @@ pub fn scan(repo: &RepoHandle) -> GitResult<WorkingTreeStatus> {
     })
 }
 
+struct StatusCollector {
+    entries: std::sync::Arc<std::sync::Mutex<Vec<StatusEntry>>>,
+    local: Vec<StatusEntry>,
+    root: std::path::PathBuf,
+}
+
+impl Drop for StatusCollector {
+    fn drop(&mut self) {
+        if !self.local.is_empty() {
+            if let Ok(mut lock) = self.entries.lock() {
+                lock.append(&mut self.local);
+            }
+        }
+    }
+}
+
+fn is_skipped_uninit_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".git"
+            | "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | ".next"
+            | ".nuxt"
+            | ".turbo"
+            | ".venv"
+            | "venv"
+            | "__pycache__"
+            | ".cache"
+            | "vendor"
+            | ".gradle"
+            | ".svelte-kit"
+            | ".angular"
+            | ".parcel-cache"
+            | "coverage"
+    )
+}
+
 /// Recursively scan a plain folder that is not yet a git repository, returning
 /// all files as `Untracked` status entries so users can browse and view files before `git init`.
 ///
-/// Uses parallel multi-threaded directory traversal (`ignore::WalkBuilder`), respects `.gitignore`
-/// if present, and avoids redundant `stat()` syscalls by inspecting `DirEntry::file_type()` directly.
+/// Uses parallel multi-threaded directory traversal (`ignore::WalkBuilder`), sets `require_git(false)`
+/// so `.gitignore` is respected even before `git init`, skips heavy dependency/build folders,
+/// and uses thread-local collection to avoid per-file mutex contention.
 pub fn scan_uninitialized_directory(
     root_path: impl AsRef<std::path::Path>,
 ) -> GitResult<WorkingTreeStatus> {
@@ -249,38 +290,57 @@ pub fn scan_uninitialized_directory(
         });
     }
 
-    let entries = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let entries = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(1024)));
     let root_path_buf = root.to_path_buf();
+
+    let num_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(8)
+        .min(16);
 
     let walker = ignore::WalkBuilder::new(root)
         .hidden(false)
+        .require_git(false)
         .ignore(true)
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
-        // .filter_entry(|entry| {
-        //     // Never traverse into .git directory internals
-        //     entry.file_name() != ".git"
-        // })
+        .threads(num_threads)
+        .filter_entry(|entry| {
+            if entry.depth() > 0 && entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+                if let Some(name) = entry.file_name().to_str() {
+                    if is_skipped_uninit_dir(name) {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
         .build_parallel();
 
     walker.run(|| {
-        let entries = std::sync::Arc::clone(&entries);
-        let root = root_path_buf.clone();
+        let mut collector = StatusCollector {
+            entries: std::sync::Arc::clone(&entries),
+            local: Vec::with_capacity(512),
+            root: root_path_buf.clone(),
+        };
         Box::new(move |result| {
             if let Ok(entry) = result {
                 if let Some(ft) = entry.file_type() {
                     if ft.is_file() {
-                        if let Ok(rel) = entry.path().strip_prefix(&root) {
-                            let rel_str = rel.to_string_lossy().replace('\\', "/");
+                        if let Ok(rel) = entry.path().strip_prefix(&collector.root) {
+                            let rel_str = rel.to_string_lossy();
                             if !rel_str.is_empty() {
-                                if let Ok(mut lock) = entries.lock() {
-                                    lock.push(StatusEntry {
-                                        path: rel_str,
-                                        status: FileStatus::Untracked,
-                                        change_type: Some("untracked".to_string()),
-                                    });
-                                }
+                                let path = if rel_str.contains('\\') {
+                                    rel_str.replace('\\', "/")
+                                } else {
+                                    rel_str.into_owned()
+                                };
+                                collector.local.push(StatusEntry {
+                                    path,
+                                    status: FileStatus::Untracked,
+                                    change_type: Some("untracked".to_string()),
+                                });
                             }
                         }
                     }
@@ -296,7 +356,7 @@ pub fn scan_uninitialized_directory(
     };
 
     // Sort entries alphabetically for deterministic order
-    final_entries.sort_by(|a, b| a.path.cmp(&b.path));
+    final_entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
 
     let untracked_count = final_entries.len();
     Ok(WorkingTreeStatus {
