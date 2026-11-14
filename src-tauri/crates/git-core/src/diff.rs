@@ -432,10 +432,17 @@ pub(crate) fn collect_deltas(diff: git2::Diff, include_hunks: bool) -> GitResult
     Ok(out.into_inner())
 }
 
+/// Maximum text file size (1 MB) loaded automatically for DiffPane to keep IPC and Monaco instant.
+pub const MAX_DIFF_TEXT_BYTES: usize = 1024 * 1024;
+/// Maximum text file size (10 MB) loaded when opening in Editor or forcing full diff load.
+pub const MAX_EDITOR_TEXT_BYTES: usize = 10 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileContent {
     pub content: String,
     pub is_binary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_too_large: bool,
     pub size: usize,
     pub exists: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -447,6 +454,7 @@ impl FileContent {
         Self {
             content: String::new(),
             is_binary: false,
+            is_too_large: false,
             size: 0,
             exists: false,
             data_url: None,
@@ -478,7 +486,11 @@ pub fn image_mime_type(path: &str) -> Option<&'static str> {
 }
 
 /// Read and probe file content directly from a physical path on disk.
-fn read_disk_file(full_path: &std::path::Path, clean_path: &str) -> FileContent {
+fn read_disk_file_with_limit(
+    full_path: &std::path::Path,
+    clean_path: &str,
+    max_text_bytes: usize,
+) -> FileContent {
     let metadata = match std::fs::metadata(full_path) {
         Ok(m) if m.is_file() => m,
         _ => return FileContent::empty(),
@@ -504,13 +516,26 @@ fn read_disk_file(full_path: &std::path::Path, clean_path: &str) -> FileContent 
         return FileContent {
             content: String::new(),
             is_binary: true,
+            is_too_large: false,
             size,
             exists: true,
             data_url: None,
         };
     }
 
-    // For images or text files, read the full content
+    // If it's a text file exceeding the size threshold, avoid reading & serializing multi-MB strings
+    if is_img.is_none() && size > max_text_bytes {
+        return FileContent {
+            content: String::new(),
+            is_binary: false,
+            is_too_large: true,
+            size,
+            exists: true,
+            data_url: None,
+        };
+    }
+
+    // For images or text files within threshold, read the full content
     match std::fs::read(full_path) {
         Ok(bytes) => {
             let data_url = is_img.map(|mime| {
@@ -529,6 +554,7 @@ fn read_disk_file(full_path: &std::path::Path, clean_path: &str) -> FileContent 
             FileContent {
                 content,
                 is_binary,
+                is_too_large: false,
                 size,
                 exists: true,
                 data_url,
@@ -571,6 +597,18 @@ fn parse_blob_content(
     let is_img = image_mime_type(clean_path);
     let is_binary =
         is_img.is_some() || blob.is_binary() || bytes.iter().take(8000).any(|&b| b == 0);
+
+    if !is_binary && is_img.is_none() && size > MAX_DIFF_TEXT_BYTES {
+        return FileContent {
+            content: String::new(),
+            is_binary: false,
+            is_too_large: true,
+            size,
+            exists: true,
+            data_url: None,
+        };
+    }
+
     let data_url = is_img.map(|mime| {
         use base64::Engine;
         format!(
@@ -592,6 +630,7 @@ fn parse_blob_content(
     FileContent {
         content,
         is_binary,
+        is_too_large: false,
         size,
         exists: true,
         data_url,
@@ -608,13 +647,31 @@ pub fn read_file_content(
 
     match revision {
         None | Some("working_tree") | Some("workdir") => {
-            // Read from working tree on disk
+            // Read from working tree on disk (up to editor limit)
             repo.with(|r| {
                 let Some(workdir) = r.workdir() else {
                     return Ok(FileContent::empty());
                 };
                 let full_path = workdir.join(clean_path);
-                Ok(read_disk_file(&full_path, clean_path))
+                Ok(read_disk_file_with_limit(
+                    &full_path,
+                    clean_path,
+                    MAX_EDITOR_TEXT_BYTES,
+                ))
+            })
+        }
+        Some("diff_workdir") => {
+            // Read from working tree on disk for DiffPane (fast 1 MB threshold)
+            repo.with(|r| {
+                let Some(workdir) = r.workdir() else {
+                    return Ok(FileContent::empty());
+                };
+                let full_path = workdir.join(clean_path);
+                Ok(read_disk_file_with_limit(
+                    &full_path,
+                    clean_path,
+                    MAX_DIFF_TEXT_BYTES,
+                ))
             })
         }
         Some("index") | Some("staged") => {
@@ -670,9 +727,21 @@ pub fn read_file_content_direct(
     let clean_path = clean_path.trim_start_matches('/');
 
     match revision {
+        Some("diff_workdir") => {
+            let full_path = dir_path.as_ref().join(clean_path);
+            Ok(read_disk_file_with_limit(
+                &full_path,
+                clean_path,
+                MAX_DIFF_TEXT_BYTES,
+            ))
+        }
         None | Some("working_tree") | Some("workdir") | Some("index") | Some("staged") => {
             let full_path = dir_path.as_ref().join(clean_path);
-            Ok(read_disk_file(&full_path, clean_path))
+            Ok(read_disk_file_with_limit(
+                &full_path,
+                clean_path,
+                MAX_EDITOR_TEXT_BYTES,
+            ))
         }
         _ => {
             // Revisions like "HEAD", commit SHA, etc. do not exist in uninitialized folders

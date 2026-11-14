@@ -185,6 +185,7 @@ export interface FileDiff {
 export interface FileContent {
   content: string;
   is_binary: boolean;
+  is_too_large?: boolean;
   size: number;
   exists: boolean;
   data_url?: string | null;

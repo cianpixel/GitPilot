@@ -223,6 +223,12 @@ export default {
     blockUnstaged: "Đã unstage khối mã",
     revertHunkTooltip: "Revert Block",
     hunkReverted: "Đã hoàn tác khối thay đổi",
+    fileTooLargeTitle: "Tập tin có dung lượng lớn ({{size}})",
+    fileTooLargeDesc: "Diff đã được tạm ngưng tải tự động để giữ giao diện luôn mượt mà, không bị đơ.",
+    loadDiffAnyway: "Vẫn tải Diff đầy đủ",
+    selectFileToPreview: "Chọn một tệp ở danh sách bên trái để xem nội dung",
+    filesAvailableHint: "Có {{count}} tệp — nhấn vào tệp bất kỳ ở bảng Changes để xem hoặc mở tệp đầu tiên",
+    previewFirstFile: "Xem tệp đầu tiên",
   },
   imageDiff: {
     zoomOut: "Thu nhỏ",
@@ -242,6 +248,9 @@ export default {
     switchToClassic: "Giao diện tập trung",
     switchToBrowse: "Duyệt danh sách file",
     commitBtn: "Khởi tạo & Commit ({{count}})",
+    settingTitle: "Duyệt file khi mở thư mục chưa git init",
+    settingHint: "Khi bật (mặc định), hiển thị danh sách file ở Changes & Diff để Initialize & Commit nhanh. Tắt để hiện màn hình Khởi tạo Git gọn nhẹ (không quét file trước khi bấm Init).",
+    classicDesc: "Tạm dừng quét file trong Changes cho đến khi khởi tạo Git. Bạn có thể bấm Khởi tạo ngay, chuyển sang chế độ Duyệt danh sách file, hoặc mở tab Explorer.",
   },
   header: {
     gitCliMissing: "Hãy cài đặt Git CLI để ứng dụng hoạt động nhanh và đầy đủ tính năng hơn.",

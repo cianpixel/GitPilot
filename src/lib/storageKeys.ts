@@ -37,6 +37,7 @@ export const STORAGE_KEYS = {
   DIFF_WORD_WRAP: "gitpilot.diff.wordWrap",
   EXPLORER_SHOW_CHECKBOXES: "gitpilot.explorer.showCheckboxes",
   SFTP_REMOTE_TREE_SHOW_CHECKBOXES: "gitpilot.sftp.remoteTreeShowCheckboxes",
+  BROWSE_UNINITIALIZED: "gitpilot.repos.browseUninitialized",
   TERMINAL_PREFERRED_SHELL: "gitpilot.terminal.preferredShell",
   BOTTOM_DOCK_ACTIVE_TAB: "gitpilot.bottomDock.activeTab",
   TERMINAL_OPEN_WHEN_RIGHT: "gitpilot.terminal.openWhenRight",

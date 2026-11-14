@@ -116,6 +116,7 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
         sftpPreserveMtime: s.sftpPreserveMtime,
         explorerShowCheckboxes: s.explorerShowCheckboxes,
         sftpRemoteTreeShowCheckboxes: s.sftpRemoteTreeShowCheckboxes,
+        browseUninitialized: s.browseUninitialized,
         cloneBaseDir: s.cloneBaseDir,
         layout: {
           sidebarWidth: s.sidebarWidth,
@@ -359,6 +360,10 @@ export function BackupSettingsSection({ onImportSuccess }: BackupSettingsSection
         }
         if (p.sftpRemoteTreeShowCheckboxes !== undefined) {
           useSettingsStore.getState().setSftpRemoteTreeShowCheckboxes(Boolean(p.sftpRemoteTreeShowCheckboxes));
+        }
+        if (p.browseUninitialized !== undefined) {
+          const val = p.browseUninitialized === "true" || p.browseUninitialized === true;
+          useSettingsStore.getState().setBrowseUninitialized(val);
         }
 
         // 4. Repos Order

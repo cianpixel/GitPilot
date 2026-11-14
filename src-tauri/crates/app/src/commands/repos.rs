@@ -281,7 +281,7 @@ pub async fn read_file_content(
     blocking(move || -> CommandResult<_> {
         let is_working_copy = matches!(
             revision.as_deref(),
-            None | Some("working_tree") | Some("workdir")
+            None | Some("working_tree") | Some("workdir") | Some("diff_workdir")
         );
 
         // When reading the working tree copy, read directly from disk using `repo_path`.

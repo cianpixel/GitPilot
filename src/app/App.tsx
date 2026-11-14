@@ -1367,6 +1367,7 @@ export default function App() {
                         commitContext={commitDiffContext}
                         onClearCommitContext={() => setCommitDiffContext(null)}
                         isRepoReady={isProbed}
+                        isGitRepo={isGitRepo}
                         onEditFile={(p) => {
                           openFile(p);
                           setViewMode("explorer");

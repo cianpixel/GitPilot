@@ -285,17 +285,22 @@ export function areContentsEqual(a?: string | null, b?: string | null): boolean 
 
 /**
  * Detects whether a string uses CRLF or LF line endings.
+ * Samples at most the first 8 KB so large files are checked in O(1) time.
  */
 export function detectLineEnding(text?: string | null): "CRLF" | "LF" | null {
   if (!text) return null;
-  return text.includes("\r\n") ? "CRLF" : text.includes("\n") ? "LF" : null;
+  const sample = text.length > 8192 ? text.slice(0, 8192) : text;
+  return sample.includes("\r\n") ? "CRLF" : sample.includes("\n") ? "LF" : null;
 }
 
 /**
  * Checks whether two non-empty text contents differ only in line endings (CRLF vs LF).
+ * Skips expensive full-string normalization when lengths are too far apart or files are huge (> 512 KB).
  */
 export function isLineEndingsDiffOnly(a?: string | null, b?: string | null): boolean {
-  return Boolean(a && b && a !== b && areContentsEqual(a, b));
+  if (!a || !b || a === b) return false;
+  if (a.length > 524_288 || b.length > 524_288) return false;
+  return areContentsEqual(a, b);
 }
 
 /**
