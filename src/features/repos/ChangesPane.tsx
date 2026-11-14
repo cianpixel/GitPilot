@@ -154,6 +154,14 @@ const STATUS_COLOR = {
   conflicted: "text-red-500",
 };
 
+interface CommitDraft {
+  subject: string;
+  body: string;
+  showBody: boolean;
+}
+
+const commitDraftsByRepo = new Map<string, CommitDraft>();
+
 export function ChangesPane({
   refreshKey,
   onCommitted,
@@ -200,13 +208,70 @@ export function ChangesPane({
   // preview pane can decide what to show. Not used internally anymore.
   const [target, _setTarget] = useState<DiffTarget>("working_tree_vs_index");
 
-  // Inline commit panel state (Cursor-style).
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
-  const [showBody, setShowBody] = useState(false);
+  // Inline commit panel state (Cursor-style), persisted per repo across switches.
+  const [subject, setSubjectState] = useState<string>(
+    () => (repo?.path ? commitDraftsByRepo.get(repo.path)?.subject : "") ?? "",
+  );
+  const [body, setBodyState] = useState<string>(
+    () => (repo?.path ? commitDraftsByRepo.get(repo.path)?.body : "") ?? "",
+  );
+  const [showBody, setShowBodyState] = useState<boolean>(
+    () => (repo?.path ? commitDraftsByRepo.get(repo.path)?.showBody : false) ?? false,
+  );
   const [committing, setCommitting] = useState(false);
   const subjectRef = useRef<HTMLTextAreaElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeRepoPathRef = useRef<string | undefined>(repo?.path);
+  activeRepoPathRef.current = repo?.path;
+
+  const setSubject = (nextSubject: string, targetRepoPath = activeRepoPathRef.current) => {
+    if (targetRepoPath) {
+      const prev = commitDraftsByRepo.get(targetRepoPath) ?? {
+        subject: "",
+        body: "",
+        showBody: false,
+      };
+      commitDraftsByRepo.set(targetRepoPath, { ...prev, subject: nextSubject });
+    }
+    if (!targetRepoPath || targetRepoPath === activeRepoPathRef.current) {
+      setSubjectState(nextSubject);
+    }
+  };
+
+  const setBody = (nextBody: string, targetRepoPath = activeRepoPathRef.current) => {
+    if (targetRepoPath) {
+      const prev = commitDraftsByRepo.get(targetRepoPath) ?? {
+        subject: "",
+        body: "",
+        showBody: false,
+      };
+      commitDraftsByRepo.set(targetRepoPath, { ...prev, body: nextBody });
+    }
+    if (!targetRepoPath || targetRepoPath === activeRepoPathRef.current) {
+      setBodyState(nextBody);
+    }
+  };
+
+  const setShowBody = (
+    updater: boolean | ((prev: boolean) => boolean),
+    targetRepoPath = activeRepoPathRef.current,
+  ) => {
+    const currentVal = targetRepoPath
+      ? (commitDraftsByRepo.get(targetRepoPath)?.showBody ?? showBody)
+      : showBody;
+    const nextVal = typeof updater === "function" ? updater(currentVal) : updater;
+    if (targetRepoPath) {
+      const prev = commitDraftsByRepo.get(targetRepoPath) ?? {
+        subject: "",
+        body: "",
+        showBody: false,
+      };
+      commitDraftsByRepo.set(targetRepoPath, { ...prev, showBody: nextVal });
+    }
+    if (!targetRepoPath || targetRepoPath === activeRepoPathRef.current) {
+      setShowBodyState(nextVal);
+    }
+  };
 
   // Identity picker state. `id === null` = "ad-hoc from repo/global config".
   const identities = useGitIdentityStore((s) => s.identities);
@@ -350,15 +415,20 @@ export function ChangesPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repo?.path, refreshKey]);
 
-  // Reset identity dirty flag & selection state when switching repos.
+  // Reset identity dirty flag & restore per-repo commit draft when switching repos.
   useEffect(() => {
     setIdentityDirty(false);
     setSelectedIdentityId(null);
     setChecked(new Set());
     setSelectedFile(null);
-    setSubject("");
-    setBody("");
-    setShowBody(false);
+    const draft = repo?.path ? commitDraftsByRepo.get(repo.path) : undefined;
+    setSubjectState(draft?.subject ?? "");
+    setBodyState(draft?.body ?? "");
+    setShowBodyState(draft?.showBody ?? false);
+    queueMicrotask(() => {
+      if (subjectRef.current) autoResize(subjectRef.current);
+      if (bodyRef.current) autoResize(bodyRef.current);
+    });
   }, [repo?.path]);
 
   /**
@@ -907,6 +977,7 @@ export function ChangesPane({
         finalizeAi();
       });
 
+    const targetRepoPath = repo.path;
     // Helper: re-render the buffered text into subject/body.
     function applyAiBuffer() {
       const txt = aiBufferRef.current;
@@ -919,9 +990,9 @@ export function ChangesPane({
       const rest = lines.slice(1);
       while (rest.length > 0 && rest[0].trim() === "") rest.shift();
       const bd = rest.join("\n").trim();
-      setSubject(subj);
-      setBody(bd);
-      if (bd) setShowBody(true);
+      setSubject(subj, targetRepoPath);
+      setBody(bd, targetRepoPath);
+      if (bd) setShowBody(true, targetRepoPath);
       // Auto-resize textareas after state flush.
       queueMicrotask(() => {
         if (subjectRef.current) autoResize(subjectRef.current);
@@ -1013,11 +1084,16 @@ export function ChangesPane({
       });
       const commitMs = Math.round(performance.now() - tStart);
 
-      // Reset form.
-      setSubject("");
-      setBody("");
-      setShowBody(false);
+      // Reset form & clear saved draft for this repo.
+      commitDraftsByRepo.delete(repo.path);
+      setSubjectState("");
+      setBodyState("");
+      setShowBodyState(false);
       setChecked(new Set());
+      queueMicrotask(() => {
+        if (subjectRef.current) autoResize(subjectRef.current);
+        if (bodyRef.current) autoResize(bodyRef.current);
+      });
 
       console.log(`[GitPilot FE] ✅ Commit created ${sha.slice(0, 7)} in ${commitMs}ms`);
       console.groupEnd();
