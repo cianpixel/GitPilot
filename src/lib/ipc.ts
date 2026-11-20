@@ -838,6 +838,9 @@ export interface AiSettingsView {
   diff_max_new_file_lines: number;
   /** Language for generated commit messages. `null` = auto. */
   commit_message_language: string | null;
+  user_agent_enabled: boolean;
+  user_agent: string | null;
+  api_type?: string | null;
   has_api_key: boolean;
 }
 
@@ -861,6 +864,7 @@ export interface AiSettingsDefaults {
   diff_context_lines_max: number;
   diff_max_new_file_lines: number;
   diff_max_new_file_lines_max: number;
+  default_user_agent: string;
 }
 
 /**
@@ -918,6 +922,9 @@ export const ai = {
      */
     diff_max_new_file_lines?: number;
     commit_message_language?: string | null;
+    user_agent_enabled?: boolean;
+    user_agent?: string | null;
+    api_type?: string | null;
     make_active?: boolean;
   }) => tauriInvoke<void>("ai_settings_set", { input }),
   /**

@@ -57,6 +57,17 @@ impl OllamaProvider {
         // Ollama does not require auth by default; ignore.
         self
     }
+
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        let clean = crate::clean_user_agent(&user_agent.into());
+        self.http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(5))
+            .user_agent(clean)
+            .build()
+            .expect("reqwest client should build");
+        self
+    }
 }
 
 impl Default for OllamaProvider {
@@ -189,7 +200,8 @@ impl LlmProvider for OllamaProvider {
                 "ollama: non-success response",
             );
             return Err(LlmError::Provider(format!(
-                "ollama returned {status}: {body}; is the server running on {}?",
+                "{}; is the server running on {}?",
+                crate::format_provider_error(self.name(), status, &body),
                 self.base_url
             )));
         }

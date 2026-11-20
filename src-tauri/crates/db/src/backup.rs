@@ -80,6 +80,12 @@ pub struct BackupAiSettingItem {
     /// Language the generated commit message should use. `None` = auto.
     #[serde(default)]
     pub commit_message_language: Option<String>,
+    #[serde(default)]
+    pub user_agent_enabled: Option<bool>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub api_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
 }
@@ -366,6 +372,9 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
                 a.diff_max_new_file_lines,
             )),
             commit_message_language: a.commit_message_language.clone(),
+            user_agent_enabled: Some(a.user_agent_enabled != 0),
+            user_agent: a.user_agent.clone(),
+            api_type: a.api_type.clone(),
             api_key: None,
         })
         .collect();
@@ -635,8 +644,8 @@ pub fn import_backup(
             }
 
             let mut insert_ai_stmt = tx.prepare(
-                "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, user_agent_enabled, user_agent, api_type, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(provider) DO UPDATE SET
                     model = excluded.model,
                     base_url = excluded.base_url,
@@ -647,6 +656,9 @@ pub fn import_backup(
                     style_include_bodies = excluded.style_include_bodies,
                     diff_context_lines = excluded.diff_context_lines,
                     diff_max_new_file_lines = excluded.diff_max_new_file_lines,
+                    user_agent_enabled = excluded.user_agent_enabled,
+                    user_agent = excluded.user_agent,
+                    api_type = excluded.api_type,
                     updated_at = excluded.updated_at",
             )?;
 
@@ -672,6 +684,9 @@ pub fn import_backup(
                         a.diff_max_new_file_lines
                             .unwrap_or(ai_settings::DEFAULT_DIFF_MAX_NEW_FILE_LINES),
                     ),
+                    if a.user_agent_enabled.unwrap_or(true) { 1 } else { 0 },
+                    a.user_agent,
+                    a.api_type,
                     now
                 ])?;
                 report.ai_settings_imported += 1;
@@ -880,6 +895,9 @@ mod tests {
             diff_context_lines: Some(3),
             diff_max_new_file_lines: Some(0),
             commit_message_language: Some("en".to_string()),
+            user_agent_enabled: Some(true),
+            user_agent: None,
+            api_type: None,
             api_key: Some("sk-secret-12345".to_string()),
         });
 

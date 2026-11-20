@@ -605,14 +605,9 @@ pub async fn sftp_copy_remote(
         let src = Path::new(&src_path);
         let dest = Path::new(&dest_path);
 
-        if let Ok(mut ch) = conn.session.channel_session() {
-            let cmd = format!("cp -r \"{}\" \"{}\"", src_path, dest_path);
-            if ch.exec(&cmd).is_ok() {
-                let _ = ch.wait_close();
-                if ch.exit_status().unwrap_or(-1) == 0 {
-                    return Ok(());
-                }
-            }
+        let cmd = format!("cp -r \"{}\" \"{}\"", src_path, dest_path);
+        if conn.exec_cmd(&cmd).is_ok() {
+            return Ok(());
         }
 
         let mut src_file = conn

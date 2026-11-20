@@ -26,6 +26,7 @@ use tokio::sync::RwLock;
 pub fn keyring_for(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::OpenAi => "gitpilot:ai:openai",
+        ProviderKind::OpenAiCompatible => "gitpilot:ai:openai_compatible",
         ProviderKind::Anthropic => "gitpilot:ai:anthropic",
         ProviderKind::Gemini => "gitpilot:ai:gemini",
         ProviderKind::Ollama => "gitpilot:ai:ollama",
@@ -77,6 +78,7 @@ pub struct AiConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
     OpenAi,
+    OpenAiCompatible,
     Anthropic,
     Ollama,
     Gemini,
@@ -94,6 +96,7 @@ impl ProviderKind {
     pub fn as_id(&self) -> &'static str {
         match self {
             ProviderKind::OpenAi => "openai",
+            ProviderKind::OpenAiCompatible => "openai_compatible",
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::Ollama => "ollama",
             ProviderKind::Gemini => "gemini",
@@ -111,6 +114,7 @@ impl ProviderKind {
     /// dialog can repair the row on next save.
     pub fn from_db(s: &str) -> Self {
         match s {
+            "openai_compatible" | "openai-compatible" => Self::OpenAiCompatible,
             "anthropic" => Self::Anthropic,
             "ollama" => Self::Ollama,
             "gemini" => Self::Gemini,
@@ -159,11 +163,21 @@ impl AppState {
                     Some(row) => {
                         let kind = ProviderKind::from_db(&row.provider);
                         let key = KeyringStore::new().get(keyring_for(kind)).ok();
+                        let effective_ua =
+                            if row.user_agent_enabled != 0 {
+                                Some(row.user_agent.clone().unwrap_or_else(|| {
+                                    db::ai_settings::DEFAULT_USER_AGENT.to_string()
+                                }))
+                            } else {
+                                None
+                            };
                         let client = match Self::try_build(
                             kind,
                             row.model.clone(),
                             row.base_url.clone(),
                             key.clone(),
+                            effective_ua,
+                            row.api_type.clone(),
                         ) {
                             Ok(c) => Some(c),
                             Err(e) => {
@@ -218,6 +232,8 @@ impl AppState {
         model: String,
         base_url: Option<String>,
         key: Option<SecretString>,
+        user_agent: Option<String>,
+        api_type: Option<String>,
     ) -> anyhow::Result<LlmClient> {
         let provider: Box<dyn LlmProvider> = match kind {
             ProviderKind::OpenAi => {
@@ -226,6 +242,27 @@ impl AppState {
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
                 }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
+                }
+                p = p.with_api_type(gitpilot_ai_engine::OpenAiApiType::from_str_opt(
+                    api_type.as_deref(),
+                ));
+                Box::new(p)
+            }
+            ProviderKind::OpenAiCompatible => {
+                let key =
+                    key.ok_or_else(|| anyhow::anyhow!("OpenAI Compatible requires an API key"))?;
+                let mut p = OpenAiProvider::with_model(key, model);
+                if let Some(url) = base_url {
+                    p = p.with_base_url(url);
+                }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
+                }
+                p = p.with_api_type(gitpilot_ai_engine::OpenAiApiType::from_str_opt(
+                    api_type.as_deref(),
+                ));
                 Box::new(p)
             }
             ProviderKind::Anthropic => {
@@ -234,12 +271,18 @@ impl AppState {
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
                 }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
+                }
                 Box::new(p)
             }
             ProviderKind::Ollama => {
                 let mut p = OllamaProvider::with_model(model);
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
+                }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
                 }
                 Box::new(p)
             }
@@ -248,6 +291,9 @@ impl AppState {
                 let mut p = GeminiProvider::with_model(key, model);
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
+                }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
                 }
                 Box::new(p)
             }
@@ -279,6 +325,12 @@ impl AppState {
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
                 }
+                if let Some(ua) = user_agent {
+                    p = p.with_user_agent(ua);
+                }
+                p = p.with_api_type(gitpilot_ai_engine::OpenAiApiType::from_str_opt(
+                    api_type.as_deref(),
+                ));
                 Box::new(p)
             }
         };
@@ -291,7 +343,9 @@ impl AppState {
         model: String,
         base_url: Option<String>,
         key: Option<SecretString>,
+        user_agent: Option<String>,
+        api_type: Option<String>,
     ) -> anyhow::Result<LlmClient> {
-        Self::try_build(kind, model, base_url, key)
+        Self::try_build(kind, model, base_url, key, user_agent, api_type)
     }
 }
