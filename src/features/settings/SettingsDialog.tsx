@@ -89,15 +89,6 @@ const PROVIDERS: readonly ProviderConfig[] = [
     freeNote: "aistudio.google.com — 15 RPM, 1M TPM, 1.5K RPD",
   },
   {
-    id: "groq",
-    label: "Groq (free tier)",
-    defaultModel: "llama-3.3-70b-versatile",
-    defaultBaseUrl: "https://api.groq.com/openai/v1",
-    keyPlaceholder: "gsk_…",
-    free: true,
-    freeNote: "console.groq.com — 30 RPM, no credit card",
-  },
-  {
     id: "openrouter",
     label: "OpenRouter (free models)",
     defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
