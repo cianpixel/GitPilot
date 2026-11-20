@@ -14,14 +14,10 @@ use tauri::State;
 
 const ALL_AI_PROVIDERS: &[&str] = &[
     "openai",
+    "openai_compatible",
     "gemini",
     "anthropic",
-    "groq",
     "openrouter",
-    "cerebras",
-    "mistral",
-    "nvidia",
-    "cloudflare",
     "ollama",
 ];
 

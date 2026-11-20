@@ -17,10 +17,9 @@ use tokio::sync::RwLock;
 /// provider's credential in the wrong slot, and avoids accidentally
 /// injecting an OpenAI key into a Gemini client.
 ///
-/// The OpenAI-compatible free providers (Groq, OpenRouter, Cerebras,
-/// Mistral, NVIDIA, Cloudflare) each get their own slot even though they
-/// all run through the `OpenAiProvider` engine — otherwise saving a
-/// Groq key with `api_key: Some(...)` while an OpenAI key was already
+/// The OpenAI-compatible providers (OpenAI Compatible, OpenRouter) each get
+/// their own slot even though they run through the `OpenAiProvider` engine —
+/// otherwise saving a key with `api_key: Some(...)` while an OpenAI key was already
 /// stored would overwrite the OpenAI key, and the `hasApiKey("openai")`
 /// probe in the UI would lie about it.
 pub fn keyring_for(kind: ProviderKind) -> &'static str {
@@ -30,12 +29,7 @@ pub fn keyring_for(kind: ProviderKind) -> &'static str {
         ProviderKind::Anthropic => "gitpilot:ai:anthropic",
         ProviderKind::Gemini => "gitpilot:ai:gemini",
         ProviderKind::Ollama => "gitpilot:ai:ollama",
-        ProviderKind::Groq => "gitpilot:ai:groq",
         ProviderKind::OpenRouter => "gitpilot:ai:openrouter",
-        ProviderKind::Cerebras => "gitpilot:ai:cerebras",
-        ProviderKind::Mistral => "gitpilot:ai:mistral",
-        ProviderKind::Nvidia => "gitpilot:ai:nvidia",
-        ProviderKind::Cloudflare => "gitpilot:ai:cloudflare",
     }
 }
 
@@ -82,12 +76,7 @@ pub enum ProviderKind {
     Anthropic,
     Ollama,
     Gemini,
-    Groq,
     OpenRouter,
-    Cerebras,
-    Mistral,
-    Nvidia,
-    Cloudflare,
 }
 
 impl ProviderKind {
@@ -100,12 +89,7 @@ impl ProviderKind {
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::Ollama => "ollama",
             ProviderKind::Gemini => "gemini",
-            ProviderKind::Groq => "groq",
             ProviderKind::OpenRouter => "openrouter",
-            ProviderKind::Cerebras => "cerebras",
-            ProviderKind::Mistral => "mistral",
-            ProviderKind::Nvidia => "nvidia",
-            ProviderKind::Cloudflare => "cloudflare",
         }
     }
 
@@ -118,12 +102,7 @@ impl ProviderKind {
             "anthropic" => Self::Anthropic,
             "ollama" => Self::Ollama,
             "gemini" => Self::Gemini,
-            "groq" => Self::Groq,
             "openrouter" => Self::OpenRouter,
-            "cerebras" => Self::Cerebras,
-            "mistral" => Self::Mistral,
-            "nvidia" => Self::Nvidia,
-            "cloudflare" => Self::Cloudflare,
             _ => Self::OpenAi,
         }
     }
@@ -301,26 +280,8 @@ impl AppState {
             // OpenAiProvider engine — only the base URL differs. We
             // treat the configured base_url as authoritative so the user
             // can override the default if a provider moves endpoints.
-            ProviderKind::Groq
-            | ProviderKind::OpenRouter
-            | ProviderKind::Cerebras
-            | ProviderKind::Mistral
-            | ProviderKind::Nvidia
-            | ProviderKind::Cloudflare => {
-                let key = key.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "{kind_label} requires an API key",
-                        kind_label = match kind {
-                            ProviderKind::Groq => "Groq",
-                            ProviderKind::OpenRouter => "OpenRouter",
-                            ProviderKind::Cerebras => "Cerebras",
-                            ProviderKind::Mistral => "Mistral",
-                            ProviderKind::Nvidia => "NVIDIA NIM",
-                            ProviderKind::Cloudflare => "Cloudflare",
-                            _ => unreachable!(),
-                        }
-                    )
-                })?;
+            ProviderKind::OpenRouter => {
+                let key = key.ok_or_else(|| anyhow::anyhow!("OpenRouter requires an API key"))?;
                 let mut p = OpenAiProvider::with_model(key, model);
                 if let Some(url) = base_url {
                     p = p.with_base_url(url);
