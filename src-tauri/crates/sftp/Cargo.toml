@@ -10,7 +10,8 @@ description = "SFTP connection management, directory comparison, and file transf
 unsafe_code = "forbid"
 
 [dependencies]
-ssh2 = { workspace = true }
+russh = { workspace = true }
+russh-sftp = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

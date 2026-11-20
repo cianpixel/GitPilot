@@ -37,6 +37,12 @@ pub struct AiSettingsView {
     /// Language the generated commit message should be written in.
     /// `None` = auto (follow the repository's recent commits).
     pub commit_message_language: Option<String>,
+    /// Whether the custom User-Agent header is enabled for AI requests.
+    pub user_agent_enabled: bool,
+    /// Custom User-Agent header value. `None` = use the default.
+    pub user_agent: Option<String>,
+    /// Protocol type for OpenAI-compatible providers: "chat_completions" or "responses".
+    pub api_type: Option<String>,
     /// Whether an API key is already stored in the OS keyring for this
     /// provider. We never return the key itself — only its existence —
     /// so the Settings UI can render a "saved" hint and avoid asking the
@@ -62,7 +68,7 @@ pub struct AiSettingsBundleView {
 /// Values the UI should use when a provider row predates a setting, or
 /// when the user resets a field. Every number here mirrors a constant in
 /// `gitpilot-db`; nothing here is user data.
-#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AiSettingsDefaultsView {
     pub style_history_count: usize,
     pub style_history_min: usize,
@@ -75,6 +81,8 @@ pub struct AiSettingsDefaultsView {
     /// `0` = no cap.
     pub diff_max_new_file_lines: usize,
     pub diff_max_new_file_lines_max: usize,
+    /// Default User-Agent header value for AI requests.
+    pub default_user_agent: String,
 }
 
 /// List every persisted provider row, plus the active provider id. The
@@ -104,6 +112,9 @@ pub async fn ai_settings_list(state: State<'_, AppState>) -> CommandResult<AiSet
                 row.diff_max_new_file_lines,
             ) as usize,
             commit_message_language: row.commit_message_language,
+            user_agent_enabled: row.user_agent_enabled != 0,
+            user_agent: row.user_agent,
+            api_type: row.api_type,
             has_api_key,
         });
     }
@@ -119,6 +130,7 @@ pub async fn ai_settings_list(state: State<'_, AppState>) -> CommandResult<AiSet
             diff_context_lines_max: db::ai_settings::DIFF_CONTEXT_LINES_MAX as usize,
             diff_max_new_file_lines: db::ai_settings::DEFAULT_DIFF_MAX_NEW_FILE_LINES as usize,
             diff_max_new_file_lines_max: db::ai_settings::DIFF_MAX_NEW_FILE_LINES_MAX as usize,
+            default_user_agent: db::ai_settings::DEFAULT_USER_AGENT.to_string(),
         },
     })
 }
@@ -167,6 +179,15 @@ pub struct AiSettingsInput {
     /// repository's recent commits, else English).
     #[serde(default)]
     pub commit_message_language: Option<String>,
+    /// Whether the custom User-Agent header is enabled. Defaults to `true`.
+    #[serde(default = "default_user_agent_enabled")]
+    pub user_agent_enabled: bool,
+    /// Custom User-Agent value. `None` = use the built-in default.
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    /// Protocol type for OpenAI-compatible providers: "chat_completions" or "responses".
+    #[serde(default)]
+    pub api_type: Option<String>,
     /// Optional. When true, also rebuild the runtime LLM client and
     /// mark this provider as the active one. The frontend sets this to
     /// true when the user hits "Save" on the AI section (vs. just
@@ -179,6 +200,10 @@ pub struct AiSettingsInput {
 /// that predate the setting get bodies included, which is how style
 /// learning behaved before the budget became configurable.
 fn default_style_include_bodies() -> bool {
+    true
+}
+
+fn default_user_agent_enabled() -> bool {
     true
 }
 
@@ -236,15 +261,39 @@ pub async fn ai_settings_set(
         ),
         commit_message_language: input
             .commit_message_language
+            .clone()
             .map(|l| l.trim().to_lowercase())
             .filter(|l| !l.is_empty()),
+        user_agent_enabled: if input.user_agent_enabled { 1 } else { 0 },
+        user_agent: input.user_agent.clone().filter(|s| !s.trim().is_empty()),
+        api_type: input.api_type.clone().filter(|s| !s.trim().is_empty()),
         updated_at: now,
     };
     db::ai_settings::upsert(&state.db, &row)?;
 
     if input.make_active {
         db::ai_settings::set_active(&state.db, &input.provider)?;
-        activate_ai_client(&state, kind, input.model.clone(), input.base_url.clone()).await?;
+        // Resolve the effective user-agent for the runtime client.
+        let effective_ua = if input.user_agent_enabled {
+            Some(
+                input
+                    .user_agent
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| db::ai_settings::DEFAULT_USER_AGENT.to_string()),
+            )
+        } else {
+            None
+        };
+        activate_ai_client(
+            &state,
+            kind,
+            input.model.clone(),
+            input.base_url.clone(),
+            effective_ua,
+            input.api_type.clone(),
+        )
+        .await?;
     }
 
     let _ = app.emit("ai://settings-changed", ());
@@ -256,9 +305,18 @@ async fn activate_ai_client(
     kind: ProviderKind,
     model: String,
     base_url: Option<String>,
+    user_agent: Option<String>,
+    api_type: Option<String>,
 ) -> CommandResult<()> {
     let key = KeyringStore::new().get(keyring_for(kind)).ok();
-    let client = state.build_client(kind, model.clone(), base_url.clone(), key)?;
+    let client = state.build_client(
+        kind,
+        model.clone(),
+        base_url.clone(),
+        key,
+        user_agent,
+        api_type,
+    )?;
     let mut ai = state.ai.write().await;
     ai.provider_kind = kind;
     ai.model = model;
@@ -286,7 +344,24 @@ pub async fn ai_settings_set_active(
         }
     };
     db::ai_settings::set_active(&state.db, &provider)?;
-    activate_ai_client(&state, kind, row.model, row.base_url).await?;
+    let effective_ua = if row.user_agent_enabled != 0 {
+        Some(
+            row.user_agent
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| db::ai_settings::DEFAULT_USER_AGENT.to_string()),
+        )
+    } else {
+        None
+    };
+    activate_ai_client(
+        &state,
+        kind,
+        row.model,
+        row.base_url,
+        effective_ua,
+        row.api_type,
+    )
+    .await?;
     let _ = app.emit("ai://settings-changed", ());
     Ok(())
 }

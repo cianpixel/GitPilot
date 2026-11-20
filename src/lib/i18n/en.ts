@@ -553,6 +553,13 @@ export default {
       maxDiffHint: "Limit diff length sent to the LLM to prevent context overflow. Whole files are dropped when the budget is exceeded.",
       charsUnit: "chars",
       freeBadge: "Free",
+      userAgent: "Custom User-Agent",
+      userAgentHint: "Custom User-Agent header sent to AI endpoints. Enabled by default for proxy / gateway compatibility.",
+      userAgentReset: "Reset default",
+      apiType: "API Protocol / Type",
+      apiTypeChatCompletions: "Chat Completions (/v1/chat/completions)",
+      apiTypeResponses: "Responses (/v1/responses)",
+      apiTypeHint: "Select Responses if your API proxy requires the /v1/responses endpoint (e.g. Codex CLI).",
       saved: "AI settings saved.",
     },
     identities: {

@@ -71,6 +71,17 @@ impl GeminiProvider {
         self.base_url = base_url.into();
         self
     }
+
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        let clean = crate::clean_user_agent(&user_agent.into());
+        self.http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(clean)
+            .build()
+            .expect("reqwest client should build");
+        self
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -243,8 +254,10 @@ impl LlmProvider for GeminiProvider {
                 body = %body.chars().take(2_000).collect::<String>(),
                 "gemini: non-success response",
             );
-            return Err(LlmError::Provider(format!(
-                "gemini returned {status}: {body}"
+            return Err(LlmError::Provider(crate::format_provider_error(
+                self.name(),
+                status,
+                &body,
             )));
         }
 
@@ -288,6 +301,18 @@ impl LlmProvider for GeminiProvider {
                     let parsed: StreamResponse = match serde_json::from_str(payload) {
                         Ok(v) => v,
                         Err(e) => {
+                            if let Ok(err_val) = serde_json::from_str::<serde_json::Value>(payload)
+                            {
+                                if let Some(err_msg) = err_val
+                                    .get("error")
+                                    .and_then(|e| e.get("message"))
+                                    .and_then(|m| m.as_str())
+                                {
+                                    return Err(LlmError::Provider(format!(
+                                        "gemini error: {err_msg}"
+                                    )));
+                                }
+                            }
                             tracing::warn!(target: "ai_engine", "skip malformed SSE: {e}");
                             continue;
                         }

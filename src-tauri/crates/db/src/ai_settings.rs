@@ -42,6 +42,10 @@ pub struct AiSettingsRow {
     /// Language the generated commit message should be written in.
     /// `None` = auto (match the repository's recent commits, else English).
     pub commit_message_language: Option<String>,
+    pub user_agent_enabled: i64,
+    pub user_agent: Option<String>,
+    /// Protocol type for OpenAI-compatible providers: "chat_completions" or "responses".
+    pub api_type: Option<String>,
     pub updated_at: i64,
 }
 
@@ -68,12 +72,19 @@ fn row_from_stmt(row: &rusqlite::Row<'_>) -> rusqlite::Result<AiSettingsRow> {
         style_include_bodies: row.get(9)?,
         diff_context_lines: row.get(10)?,
         diff_max_new_file_lines: row.get(11)?,
+        user_agent_enabled: row.get(12)?,
+        user_agent: row.get(13)?,
+        api_type: row.get(14)?,
     })
 }
 
 fn select_columns() -> &'static str {
-    "SELECT provider, model, base_url, style_learning_enabled, max_diff_chars, api_key_ref, updated_at, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines FROM ai_settings_v2"
+    "SELECT provider, model, base_url, style_learning_enabled, max_diff_chars, api_key_ref, updated_at, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, user_agent_enabled, user_agent, api_type FROM ai_settings_v2"
 }
+
+/// Default User-Agent header value sent to AI providers when enabled.
+pub const DEFAULT_USER_AGENT: &str =
+    "codex_cli_rs/0.100.0 (Windows 11.0.26100; x86_64) WindowsTerminal";
 
 /// Default number of recent commits sent for style learning. Five is the
 /// sweet spot: it gives the model enough consecutive samples to notice
@@ -158,8 +169,8 @@ fn get_for_provider_conn(c: &Connection, provider: &str) -> DbResult<Option<AiSe
 pub fn upsert(db: &Db, row: &AiSettingsRow) -> DbResult<()> {
     db.with_conn(|c| {
         c.execute(
-            "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, api_key_ref, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "INSERT INTO ai_settings_v2 (provider, model, base_url, style_learning_enabled, max_diff_chars, api_key_ref, commit_message_language, style_history_count, style_include_bodies, diff_context_lines, diff_max_new_file_lines, user_agent_enabled, user_agent, api_type, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(provider) DO UPDATE SET
                 model = excluded.model,
                 base_url = excluded.base_url,
@@ -171,6 +182,9 @@ pub fn upsert(db: &Db, row: &AiSettingsRow) -> DbResult<()> {
                 style_include_bodies = excluded.style_include_bodies,
                 diff_context_lines = excluded.diff_context_lines,
                 diff_max_new_file_lines = excluded.diff_max_new_file_lines,
+                user_agent_enabled = excluded.user_agent_enabled,
+                user_agent = excluded.user_agent,
+                api_type = excluded.api_type,
                 updated_at = excluded.updated_at",
             params![
                 row.provider,
@@ -184,6 +198,9 @@ pub fn upsert(db: &Db, row: &AiSettingsRow) -> DbResult<()> {
                 if row.style_include_bodies != 0 { 1 } else { 0 },
                 sanitise_diff_context_lines(row.diff_context_lines),
                 sanitise_diff_max_new_file_lines(row.diff_max_new_file_lines),
+                if row.user_agent_enabled != 0 { 1 } else { 0 },
+                row.user_agent,
+                row.api_type,
                 row.updated_at,
             ],
         )?;

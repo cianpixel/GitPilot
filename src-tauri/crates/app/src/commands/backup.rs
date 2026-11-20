@@ -121,6 +121,9 @@ pub async fn export_backup_data(
                         diff_context_lines: None,
                         diff_max_new_file_lines: None,
                         commit_message_language: None,
+                        user_agent_enabled: Some(true),
+                        user_agent: None,
+                        api_type: None,
                         api_key: Some(key),
                     });
                 }

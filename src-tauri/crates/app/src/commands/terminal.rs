@@ -5,12 +5,9 @@ use crate::commands::{blocking, CommandError, CommandResult};
 use crate::state::AppState;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
-use ssh2::{ExtendedData, Session};
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -77,7 +74,7 @@ pub enum TerminalSessionHandle {
         killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     },
     Ssh {
-        tx: Mutex<Sender<SshControlMsg>>,
+        tx: Mutex<tokio::sync::mpsc::UnboundedSender<SshControlMsg>>,
     },
 }
 
@@ -432,6 +429,19 @@ pub async fn terminal_create(
     .await
 }
 
+struct SshTerminalHandler;
+
+impl russh::client::Handler for SshTerminalHandler {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+}
+
 #[tauri::command]
 pub async fn terminal_create_ssh(
     app: AppHandle,
@@ -461,174 +471,155 @@ pub async fn terminal_create_ssh(
 
     let registry = state.terminals.clone();
 
-    blocking(move || -> CommandResult<_> {
-        let session_id = input
-            .session_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let session_id = input
+        .session_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
 
-        let cols = input.cols.unwrap_or(80).max(10) as u32;
-        let rows = input.rows.unwrap_or(24).max(4) as u32;
+    let cols = input.cols.unwrap_or(80).max(10) as u32;
+    let rows = input.rows.unwrap_or(24).max(4) as u32;
 
-        // 1. Resolve and connect TCP socket
-        let addr_str = format!("{}:{}", profile.host, profile.port);
-        let socket_addrs: Vec<_> = addr_str
-            .to_socket_addrs()
-            .map_err(|e| CommandError::Io(format!("Cannot resolve host {addr_str}: {e}")))?
-            .collect();
+    let config = Arc::new(russh::client::Config::default());
+    let addr = (profile.host.as_str(), profile.port);
 
-        if socket_addrs.is_empty() {
-            return Err(CommandError::Io(format!(
-                "Host resolution returned no IP addresses for {addr_str}"
-            )));
-        }
+    let mut ssh_sess = tokio::time::timeout(
+        Duration::from_secs(10),
+        russh::client::connect(config, addr, SshTerminalHandler),
+    )
+    .await
+    .map_err(|_| {
+        CommandError::Io(format!(
+            "Connection timeout to {}:{}",
+            profile.host, profile.port
+        ))
+    })?
+    .map_err(|e| CommandError::Io(format!("Failed to connect to {}: {e}", profile.host)))?;
 
-        let tcp = TcpStream::connect_timeout(&socket_addrs[0], Duration::from_secs(10))
-            .map_err(|e| CommandError::Io(format!("Failed to connect to {addr_str}: {e}")))?;
-        let _ = tcp.set_nodelay(true);
-
-        // 2. Establish SSH session & authenticate
-        let mut ssh_sess = Session::new()
-            .map_err(|e| CommandError::Auth(format!("Failed to initialize SSH session: {e}")))?;
-        ssh_sess.set_tcp_stream(tcp);
-        ssh_sess
-            .handshake()
-            .map_err(|e| CommandError::Auth(format!("SSH handshake failed: {e}")))?;
-
-        match profile.auth_type.as_str() {
-            "private_key" => {
-                let key_path = profile
-                    .key_path
-                    .as_ref()
-                    .ok_or_else(|| CommandError::Auth("Private key path not specified".into()))?;
-                let path = Path::new(key_path);
-                if !path.exists() {
-                    return Err(CommandError::Auth(format!(
-                        "Private key file not found: {key_path}"
-                    )));
-                }
-                ssh_sess
-                    .userauth_pubkey_file(
-                        &profile.username,
-                        None,
-                        path,
-                        profile.passphrase.as_deref(),
-                    )
-                    .map_err(|e| CommandError::Auth(format!("SSH key auth failed: {e}")))?;
+    match profile.auth_type.as_str() {
+        "private_key" => {
+            let key_path = profile
+                .key_path
+                .as_ref()
+                .ok_or_else(|| CommandError::Auth("Private key path not specified".into()))?;
+            let path = Path::new(key_path);
+            if !path.exists() {
+                return Err(CommandError::Auth(format!(
+                    "Private key file not found: {key_path}"
+                )));
             }
-            _ => {
-                let password = profile.password.as_deref().unwrap_or_default();
-                ssh_sess
-                    .userauth_password(&profile.username, password)
-                    .map_err(|e| CommandError::Auth(format!("SSH password auth failed: {e}")))?;
+            let key = russh::keys::load_secret_key(path, profile.passphrase.as_deref())
+                .map_err(|e| CommandError::Auth(format!("SSH key load failed: {e}")))?;
+            let rsa_hash = ssh_sess
+                .best_supported_rsa_hash()
+                .await
+                .ok()
+                .flatten()
+                .flatten();
+            let key_with_alg = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
+            let auth_res = ssh_sess
+                .authenticate_publickey(&profile.username, key_with_alg)
+                .await
+                .map_err(|e| CommandError::Auth(format!("SSH key auth failed: {e}")))?;
+            if !auth_res.success() {
+                return Err(CommandError::Auth(
+                    "SSH key authentication rejected by server".into(),
+                ));
             }
         }
-
-        if !ssh_sess.authenticated() {
-            return Err(CommandError::Auth(
-                "Authentication rejected by SSH server".into(),
-            ));
-        }
-
-        // 3. Open interactive PTY shell channel
-        let mut channel = ssh_sess
-            .channel_session()
-            .map_err(|e| CommandError::Internal(format!("Failed to open SSH channel: {e}")))?;
-
-        let _ = channel.handle_extended_data(ExtendedData::Merge);
-        channel
-            .request_pty("xterm-256color", None, Some((cols, rows, 0, 0)))
-            .map_err(|e| CommandError::Internal(format!("Failed to request SSH PTY: {e}")))?;
-        channel
-            .shell()
-            .map_err(|e| CommandError::Internal(format!("Failed to start SSH shell: {e}")))?;
-
-        // Automatically cd into the configured remote directory if provided
-        let remote_dir = profile.remote_path.trim().to_string();
-        if !remote_dir.is_empty() && remote_dir != "/" {
-            let escaped = remote_dir.replace('\'', "'\\''");
-            let cd_cmd = format!("cd '{escaped}'\n");
-            let _ = channel.write_all(cd_cmd.as_bytes());
-            let _ = channel.flush();
-        }
-
-        // Switch session to non-blocking mode for multiplexed read/write/resize loop
-        ssh_sess.set_blocking(false);
-
-        let (tx, rx) = mpsc::channel::<SshControlMsg>();
-        let handle = Arc::new(TerminalSessionHandle::Ssh { tx: Mutex::new(tx) });
-
-        if let Ok(mut map) = registry.lock() {
-            if let Some(old) = map.insert(session_id.clone(), handle) {
-                old.kill();
+        _ => {
+            let password = profile.password.as_deref().unwrap_or_default();
+            let auth_res = ssh_sess
+                .authenticate_password(&profile.username, password)
+                .await
+                .map_err(|e| CommandError::Auth(format!("SSH password auth failed: {e}")))?;
+            if !auth_res.success() {
+                return Err(CommandError::Auth(
+                    "SSH password authentication rejected by server".into(),
+                ));
             }
         }
+    }
 
-        // Emit initial connection banner to terminal
-        let banner = format!(
-            "\x1b[36m● Connected via SSH to {}@{}:{}{}\x1b[0m\r\n",
-            profile.username,
-            profile.host,
-            profile.port,
-            if !remote_dir.is_empty() {
-                format!(" ({remote_dir})")
-            } else {
-                String::new()
-            }
-        );
-        let _ = app.emit(
-            "terminal://output",
-            TerminalOutputEvent {
-                session_id: session_id.clone(),
-                data: banner,
-            },
-        );
+    let mut channel = ssh_sess
+        .channel_open_session()
+        .await
+        .map_err(|e| CommandError::Internal(format!("Failed to open SSH channel: {e}")))?;
 
-        let worker_session_id = session_id.clone();
-        let worker_app = app.clone();
-        let worker_registry = registry.clone();
+    channel
+        .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+        .await
+        .map_err(|e| CommandError::Internal(format!("Failed to request SSH PTY: {e}")))?;
 
-        std::thread::Builder::new()
-            .name(format!("gitpilot-ssh-pty-{worker_session_id}"))
-            .spawn(move || {
-                // Keep ssh_sess alive for the lifetime of the channel
-                let _sess_guard = ssh_sess;
-                let mut buf = [0u8; 8192];
-                let mut pending = Vec::with_capacity(16);
+    channel
+        .request_shell(false)
+        .await
+        .map_err(|e| CommandError::Internal(format!("Failed to start SSH shell: {e}")))?;
 
-                'outer: loop {
-                    // 1. Drain outgoing write/resize/kill commands
-                    while let Ok(msg) = rx.try_recv() {
-                        match msg {
-                            SshControlMsg::Kill => {
-                                let _ = channel.close();
-                                break 'outer;
-                            }
-                            SshControlMsg::Resize { cols, rows } => {
-                                let _ = channel.request_pty_size(cols, rows, None, None);
-                            }
-                            SshControlMsg::Write(bytes) => {
-                                let mut offset = 0;
-                                while offset < bytes.len() {
-                                    match channel.write(&bytes[offset..]) {
-                                        Ok(0) => break,
-                                        Ok(n) => offset += n,
-                                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                                            std::thread::sleep(Duration::from_millis(2));
-                                        }
-                                        Err(_) => break 'outer,
-                                    }
-                                }
-                                let _ = channel.flush();
-                            }
+    let remote_dir = profile.remote_path.trim().to_string();
+    if !remote_dir.is_empty() && remote_dir != "/" {
+        let escaped = remote_dir.replace('\'', "'\\''");
+        let cd_cmd = format!("cd '{escaped}'\n");
+        let _ = channel.data(cd_cmd.as_bytes()).await;
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<SshControlMsg>();
+    let handle = Arc::new(TerminalSessionHandle::Ssh { tx: Mutex::new(tx) });
+
+    if let Ok(mut map) = registry.lock() {
+        if let Some(old) = map.insert(session_id.clone(), handle) {
+            old.kill();
+        }
+    }
+
+    let banner = format!(
+        "\x1b[36m● Connected via SSH to {}@{}:{}{}\x1b[0m\r\n",
+        profile.username,
+        profile.host,
+        profile.port,
+        if !remote_dir.is_empty() {
+            format!(" ({remote_dir})")
+        } else {
+            String::new()
+        }
+    );
+    let _ = app.emit(
+        "terminal://output",
+        TerminalOutputEvent {
+            session_id: session_id.clone(),
+            data: banner,
+        },
+    );
+
+    let worker_session_id = session_id.clone();
+    let worker_app = app.clone();
+    let worker_registry = registry.clone();
+
+    tokio::spawn(async move {
+        let _sess_guard = ssh_sess;
+        let mut pending = Vec::with_capacity(16);
+        let mut exit_code = None;
+
+        loop {
+            tokio::select! {
+                Some(msg) = rx.recv() => {
+                    match msg {
+                        SshControlMsg::Kill => {
+                            let _ = channel.close().await;
+                            break;
+                        }
+                        SshControlMsg::Resize { cols, rows } => {
+                            let _ = channel.window_change(cols, rows, 0, 0).await;
+                        }
+                        SshControlMsg::Write(bytes) => {
+                            let _ = channel.data(&bytes[..]).await;
                         }
                     }
-
-                    // 2. Read incoming PTY output from remote server
-                    match channel.read(&mut buf) {
-                        Ok(0) => break 'outer,
-                        Ok(n) => {
-                            let emitted = decode_utf8_streaming(&mut pending, &buf[..n]);
+                }
+                msg = channel.wait() => {
+                    match msg {
+                        Some(russh::ChannelMsg::Data { ref data })
+                        | Some(russh::ChannelMsg::ExtendedData { ref data, .. }) => {
+                            let emitted = decode_utf8_streaming(&mut pending, data);
                             if !emitted.is_empty() {
                                 let _ = worker_app.emit(
                                     "terminal://output",
@@ -639,43 +630,41 @@ pub async fn terminal_create_ssh(
                                 );
                             }
                         }
-                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                            if channel.eof() {
-                                break 'outer;
-                            }
-                            std::thread::sleep(Duration::from_millis(8));
+                        Some(russh::ChannelMsg::ExitStatus { exit_status }) => {
+                            exit_code = Some(exit_status);
                         }
-                        Err(_) => break 'outer,
+                        Some(russh::ChannelMsg::Eof) | Some(russh::ChannelMsg::Close) | None => {
+                            break;
+                        }
+                        _ => {}
                     }
                 }
+            }
+        }
 
-                let exit_code = channel.exit_status().ok().map(|c| c as u32);
-                if let Ok(mut map) = worker_registry.lock() {
-                    map.remove(&worker_session_id);
-                }
-                let _ = worker_app.emit(
-                    "terminal://exit",
-                    TerminalExitEvent {
-                        session_id: worker_session_id,
-                        exit_code,
-                    },
-                );
-            })
-            .map_err(|e| CommandError::Internal(format!("Failed to spawn SSH PTY thread: {e}")))?;
-
-        let shell_name = format!("SSH: {}@{}", profile.username, profile.host);
-        Ok(TerminalSessionInfo {
-            session_id,
-            shell_id: "ssh".to_string(),
-            shell_name,
-            cwd: if remote_dir.is_empty() {
-                "/".to_string()
-            } else {
-                remote_dir
+        if let Ok(mut map) = worker_registry.lock() {
+            map.remove(&worker_session_id);
+        }
+        let _ = worker_app.emit(
+            "terminal://exit",
+            TerminalExitEvent {
+                session_id: worker_session_id,
+                exit_code,
             },
-        })
+        );
+    });
+
+    let shell_name = format!("SSH: {}@{}", profile.username, profile.host);
+    Ok(TerminalSessionInfo {
+        session_id,
+        shell_id: "ssh".to_string(),
+        shell_name,
+        cwd: if remote_dir.is_empty() {
+            "/".to_string()
+        } else {
+            remote_dir
+        },
     })
-    .await
 }
 
 #[tauri::command]

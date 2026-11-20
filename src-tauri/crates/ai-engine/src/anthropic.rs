@@ -61,6 +61,17 @@ impl AnthropicProvider {
         self.base_url = base_url.into();
         self
     }
+
+    pub fn with_user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        let clean = crate::clean_user_agent(&user_agent.into());
+        self.http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(clean)
+            .build()
+            .expect("reqwest client should build");
+        self
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -195,8 +206,10 @@ impl LlmProvider for AnthropicProvider {
                 body = %body.chars().take(2_000).collect::<String>(),
                 "anthropic: non-success response",
             );
-            return Err(LlmError::Provider(format!(
-                "anthropic returned {status}: {body}"
+            return Err(LlmError::Provider(crate::format_provider_error(
+                self.name(),
+                status,
+                &body,
             )));
         }
 

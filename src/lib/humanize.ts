@@ -43,6 +43,33 @@ export const humanizeNotRepo = (raw: string): string => {
 };
 
 /**
+ * Extract clean, informative error message from an AI provider error without guessing.
+ */
+export const humanizeAi = (raw: string): string => {
+  try {
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const msg =
+        (typeof parsed?.error?.message === "string" && parsed.error.message) ||
+        (typeof parsed?.error === "string" && parsed.error) ||
+        (typeof parsed?.message === "string" && parsed.message);
+      if (msg) {
+        const prefix = raw.slice(0, jsonMatch.index).trim().replace(/[:\s]+$/, "");
+        return prefix ? `${prefix}: ${msg}` : msg;
+      }
+    }
+  } catch {
+    // fallback to cleaned string
+  }
+
+  return raw
+    .replace(/^ai error:\s*/i, "")
+    .replace(/^provider error:\s*/i, "")
+    .trim() || raw;
+};
+
+/**
  * Recognise remote / network errors and explain next step in plain English.
  * Falls back to the raw string when the cause is unknown so we never
  * swallow information.
@@ -55,33 +82,19 @@ export const humanizeNotRepo = (raw: string): string => {
 export const humanizeRemote = (raw: string): string => {
   const lower = raw.toLowerCase();
 
-  // If this is an AI / LLM engine error, do not misclassify as a Git remote error.
+  // If this is an AI / LLM engine error, do not misclassify as a Git remote error
+  // and do not swallow the provider's actual message with generic assumptions.
   if (
     lower.includes("gemini") ||
     lower.includes("ollama") ||
     lower.includes("openai") ||
     lower.includes("anthropic") ||
     lower.includes("llm") ||
-    lower.includes("ai_engine")
+    lower.includes("ai_engine") ||
+    lower.startsWith("ai error:") ||
+    lower.includes("provider error:")
   ) {
-    if (lower.includes("404")) {
-      return t(
-        "err.ai404",
-        "AI model or endpoint not found (404). Please verify your model name and provider in Settings → AI.",
-      );
-    }
-    if (
-      lower.includes("401") ||
-      lower.includes("403") ||
-      lower.includes("unauthorized") ||
-      lower.includes("api key")
-    ) {
-      return t(
-        "err.aiAuth",
-        "AI API key invalid or unauthorized. Please check your API key in Settings → AI.",
-      );
-    }
-    return raw;
+    return humanizeAi(raw);
   }
 
   if (lower.includes("401") || lower.includes("unauthorized")) {

@@ -64,6 +64,14 @@ const PROVIDERS: readonly ProviderConfig[] = [
     free: false,
   },
   {
+    id: "openai_compatible",
+    label: "OpenAI Compatible",
+    defaultModel: "gpt-4o-mini",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    keyPlaceholder: "sk-…",
+    free: false,
+  },
+  {
     id: "anthropic",
     label: "Anthropic",
     defaultModel: "claude-3-5-sonnet-20241022",
@@ -99,43 +107,6 @@ const PROVIDERS: readonly ProviderConfig[] = [
     freeNote: "openrouter.ai — 50 free req/day",
   },
   {
-    id: "cerebras",
-    label: "Cerebras (free trial)",
-    defaultModel: "gpt-oss-120b",
-    defaultBaseUrl: "https://api.cerebras.ai/v1",
-    keyPlaceholder: "csk-…",
-    free: true,
-    freeNote: "cloud.cerebras.ai — $5 credit, 30 days",
-  },
-  {
-    id: "mistral",
-    label: "Mistral (experimental)",
-    defaultModel: "mistral-small-latest",
-    defaultBaseUrl: "https://api.mistral.ai/v1",
-    keyPlaceholder: "ms-…",
-    free: true,
-    freeNote: "console.mistral.ai — experimental tier, limits vary",
-  },
-  {
-    id: "nvidia",
-    label: "NVIDIA NIM (free tier)",
-    defaultModel: "meta/llama-3.1-70b-instruct",
-    defaultBaseUrl: "https://integrate.api.nvidia.com/v1",
-    keyPlaceholder: "nvapi-…",
-    free: true,
-    freeNote: "build.nvidia.com — 40 RPM",
-  },
-  {
-    id: "cloudflare",
-    label: "Cloudflare Workers AI (free)",
-    defaultModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    defaultBaseUrl:
-      "https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1",
-    keyPlaceholder: "cf-…",
-    free: true,
-    freeNote: "dash.cloudflare.com — 10K neurons/day",
-  },
-  {
     id: "ollama",
     label: "Ollama (local)",
     defaultModel: "qwen2.5-coder:7b",
@@ -146,11 +117,17 @@ const PROVIDERS: readonly ProviderConfig[] = [
   },
 ];
 
+export const DEFAULT_USER_AGENT =
+  "User-Agent: codex_cli_rs/0.100.0 (Windows 11.0.26100; x86_64) WindowsTerminal";
+
 interface ProviderFormState {
   model: string;
   baseUrl: string;
   apiKey: string;
   hasApiKey: boolean;
+  userAgentEnabled: boolean;
+  userAgent: string;
+  apiType: string;
   fromDb: boolean;
 }
 
@@ -160,6 +137,9 @@ function freshProviderState(p: ProviderConfig): ProviderFormState {
     baseUrl: p.defaultBaseUrl,
     apiKey: "",
     hasApiKey: false,
+    userAgentEnabled: true,
+    userAgent: DEFAULT_USER_AGENT,
+    apiType: "chat_completions",
     fromDb: false,
   };
 }
@@ -240,6 +220,7 @@ export function SettingsDialog({ open, onClose }: Props) {
       const initialProvider =
         bundle.active_provider ?? bundle.providers[0]?.provider ?? "";
       const next: Record<string, ProviderFormState> = {};
+      const defaultUa = bundle.defaults?.default_user_agent ?? DEFAULT_USER_AGENT;
       for (const row of bundle.providers) {
         const match = PROVIDERS.find((p) => p.id === row.provider);
         next[row.provider] = {
@@ -247,6 +228,9 @@ export function SettingsDialog({ open, onClose }: Props) {
           baseUrl: row.base_url ?? match?.defaultBaseUrl ?? "",
           apiKey: "",
           hasApiKey: row.has_api_key,
+          userAgentEnabled: row.user_agent_enabled ?? true,
+          userAgent: row.user_agent ?? defaultUa,
+          apiType: row.api_type || "chat_completions",
           fromDb: true,
         };
       }
@@ -408,6 +392,9 @@ export function SettingsDialog({ open, onClose }: Props) {
         diff_max_new_file_lines: diffMaxNewFileLines,
         commit_message_language:
           commitMessageLanguage === "auto" ? null : commitMessageLanguage,
+        user_agent_enabled: form.userAgentEnabled,
+        user_agent: form.userAgent.trim() || null,
+        api_type: form.apiType,
         make_active: true,
       });
       notify.success(t("settings.ai.saved", "AI settings saved"));
@@ -1178,6 +1165,81 @@ export function SettingsDialog({ open, onClose }: Props) {
                                 )}
                           </p>
                         </div>
+
+                        {/* Custom User-Agent */}
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between">
+                            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                className="rounded border-border accent-foreground cursor-pointer"
+                                checked={form?.userAgentEnabled ?? true}
+                                onChange={(e) =>
+                                  updateForm({ userAgentEnabled: e.target.checked })
+                                }
+                              />
+                              <span>{t("settings.ai.userAgent", "Custom User-Agent")}</span>
+                            </label>
+                            {(form?.userAgentEnabled ?? true) && (
+                              <button
+                                type="button"
+                                className="text-[11px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                                onClick={() =>
+                                  updateForm({ userAgent: DEFAULT_USER_AGENT })
+                                }
+                              >
+                                {t("settings.ai.userAgentReset", "Reset default")}
+                              </button>
+                            )}
+                          </div>
+                          {(form?.userAgentEnabled ?? true) && (
+                            <input
+                              className="w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none font-mono"
+                              value={form?.userAgent ?? DEFAULT_USER_AGENT}
+                              onChange={(e) => updateForm({ userAgent: e.target.value })}
+                              placeholder={DEFAULT_USER_AGENT}
+                            />
+                          )}
+                          <p className="text-[11px] text-muted-foreground">
+                            {t(
+                              "settings.ai.userAgentHint",
+                              "Custom User-Agent header sent to AI endpoints. Useful for proxy gateways or API compatibility.",
+                            )}
+                          </p>
+                        </div>
+
+                        {/* API Protocol Type (Chat Completions vs Responses) */}
+                        {(provider === "openai" || provider === "openai_compatible") && (
+                          <div className="space-y-1.5 pt-1">
+                            <label className="text-xs font-medium text-muted-foreground block">
+                              {t("settings.ai.apiType", "API Protocol / Type")}
+                            </label>
+                            <select
+                              className="w-full rounded-lg border border-input bg-background px-3 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:border-primary transition-all outline-none"
+                              value={form?.apiType ?? "chat_completions"}
+                              onChange={(e) => updateForm({ apiType: e.target.value })}
+                            >
+                              <option value="chat_completions">
+                                {t(
+                                  "settings.ai.apiTypeChatCompletions",
+                                  "Chat Completions (/v1/chat/completions)",
+                                )}
+                              </option>
+                              <option value="responses">
+                                {t(
+                                  "settings.ai.apiTypeResponses",
+                                  "Responses (/v1/responses)",
+                                )}
+                              </option>
+                            </select>
+                            <p className="text-[11px] text-muted-foreground">
+                              {t(
+                                "settings.ai.apiTypeHint",
+                                "Select Responses if your API proxy requires the /v1/responses endpoint (e.g. Codex CLI).",
+                              )}
+                            </p>
+                          </div>
+                        )}
 
                         {/* Advanced Toggles: Style learning & Max diff */}
                         <div className="pt-3 border-t border-border/70 space-y-3">

@@ -1,4 +1,4 @@
-use crate::client::SftpConnection;
+use crate::client::{RemoteStat, SftpConnection, SftpSessionWrapper};
 use crate::error::SftpError;
 use crate::types::{CompareMode, FileCompareResult, RemoteFileContent, RemoteItem, SyncStatus};
 use chrono::{DateTime, TimeZone, Utc};
@@ -33,13 +33,9 @@ pub fn is_path_ignored(rel_path: &str, file_name: &str, ignore_patterns: &[Strin
 
 pub fn test_connection(profile: &SftpProfileRecord) -> Result<String, SftpError> {
     let conn = SftpConnection::connect(profile)?;
-    let banner = conn
-        .session
-        .banner()
-        .unwrap_or("SSH server connected successfully");
     Ok(format!(
         "Connected to {}:{} ({})",
-        profile.host, profile.port, banner
+        profile.host, profile.port, conn.server_banner
     ))
 }
 
@@ -110,7 +106,7 @@ struct RemoteEntry {
 
 #[allow(clippy::too_many_arguments)]
 fn collect_remote_tree(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     base_path: &Path,
     current_rel: &str,
     ignore_set: &[String],
@@ -250,30 +246,24 @@ fn hash_local_file(path: &Path) -> Option<String> {
 }
 
 fn hash_remote_file(
-    session: &ssh2::Session,
-    sftp: &ssh2::Sftp,
+    conn: &SftpConnection,
     remote_path: &str,
     max_stream_bytes: u64,
 ) -> Option<String> {
-    if let Ok(mut channel) = session.channel_session() {
-        let escaped = remote_path.replace('\'', "'\\''");
-        let cmd = format!(
-            "sha256sum '{}' 2>/dev/null || shasum -a 256 '{}' 2>/dev/null",
-            escaped, escaped
-        );
-        if channel.exec(&cmd).is_ok() {
-            let mut output = String::new();
-            let _ = channel.read_to_string(&mut output);
-            let _ = channel.wait_close();
-            if let Some(hash) = output.split_whitespace().next() {
-                if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
-                    return Some(hash.to_lowercase());
-                }
+    let escaped = remote_path.replace('\'', "'\\''");
+    let cmd = format!(
+        "sha256sum '{}' 2>/dev/null || shasum -a 256 '{}' 2>/dev/null",
+        escaped, escaped
+    );
+    if let Ok(output) = conn.exec_cmd(&cmd) {
+        if let Some(hash) = output.split_whitespace().next() {
+            if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Some(hash.to_lowercase());
             }
         }
     }
 
-    if let Ok(mut remote_file) = sftp.open(Path::new(remote_path)) {
+    if let Ok(mut remote_file) = conn.sftp.open(Path::new(remote_path)) {
         let size = remote_file.stat().ok().and_then(|s| s.size).unwrap_or(0);
         if size <= max_stream_bytes {
             let mut hasher = Sha256::new();
@@ -307,7 +297,7 @@ fn normalize_remote_lookup_path(path: &str) -> String {
 }
 
 fn batch_hash_remote_files(
-    session: &ssh2::Session,
+    conn: &SftpConnection,
     remote_paths: &[String],
 ) -> HashMap<String, String> {
     let mut results = HashMap::new();
@@ -317,37 +307,31 @@ fn batch_hash_remote_files(
 
     // Process in chunks of 150 files to stay well within shell command length limits
     for chunk in remote_paths.chunks(150) {
-        if let Ok(mut channel) = session.channel_session() {
-            let mut args = String::new();
-            for path in chunk {
-                let escaped = path.replace('\'', "'\\''");
-                args.push(' ');
-                args.push('\'');
-                args.push_str(&escaped);
-                args.push('\'');
-            }
+        let mut args = String::new();
+        for path in chunk {
+            let escaped = path.replace('\'', "'\\''");
+            args.push(' ');
+            args.push('\'');
+            args.push_str(&escaped);
+            args.push('\'');
+        }
 
-            let cmd = format!(
-                "sha256sum{} 2>/dev/null || shasum -a 256{} 2>/dev/null",
-                args, args
-            );
+        let cmd = format!(
+            "sha256sum{} 2>/dev/null || shasum -a 256{} 2>/dev/null",
+            args, args
+        );
 
-            if channel.exec(&cmd).is_ok() {
-                let mut output = String::new();
-                let _ = channel.read_to_string(&mut output);
-                let _ = channel.wait_close();
-
-                for line in output.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.len() > 66 {
-                        let hash = &trimmed[0..64];
-                        if hash.chars().all(|c| c.is_ascii_hexdigit()) {
-                            let path = trimmed[64..].trim_start_matches([' ', '*']).trim();
-                            let lower_hash = hash.to_lowercase();
-                            let norm_path = normalize_remote_lookup_path(path);
-                            results.insert(path.to_string(), lower_hash.clone());
-                            results.insert(norm_path, lower_hash);
-                        }
+        if let Ok(output) = conn.exec_cmd(&cmd) {
+            for line in output.lines() {
+                let trimmed = line.trim();
+                if trimmed.len() > 66 {
+                    let hash = &trimmed[0..64];
+                    if hash.chars().all(|c| c.is_ascii_hexdigit()) {
+                        let path = trimmed[64..].trim_start_matches([' ', '*']).trim();
+                        let lower_hash = hash.to_lowercase();
+                        let norm_path = normalize_remote_lookup_path(path);
+                        results.insert(path.to_string(), lower_hash.clone());
+                        results.insert(norm_path, lower_hash);
                     }
                 }
             }
@@ -559,7 +543,7 @@ pub fn compare_workspace(
     };
 
     let remote_hashes = if !candidates_to_hash.is_empty() {
-        batch_hash_remote_files(&conn.session, &candidates_to_hash)
+        batch_hash_remote_files(&conn, &candidates_to_hash)
     } else {
         HashMap::new()
     };
@@ -758,8 +742,7 @@ pub fn compare_workspace(
                                             }
                                         );
                                         hash_remote_file(
-                                            &conn.session,
-                                            &conn.sftp,
+                                            &conn,
                                             &remote_file_path,
                                             max_hash_bytes.min(10 * 1024 * 1024),
                                         )
@@ -995,8 +978,7 @@ pub fn compare_single_file(
                         } else {
                             let local_hash = hash_local_file(&local_full_path);
                             let remote_hash = hash_remote_file(
-                                &conn.session,
-                                &conn.sftp,
+                                &conn,
                                 &remote_target,
                                 max_hash_bytes.min(10 * 1024 * 1024),
                             );
@@ -1042,7 +1024,7 @@ pub fn compare_single_file(
 }
 
 fn ensure_remote_parent_dirs_cached(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     remote_path: &Path,
     created_dirs: &mut std::collections::HashSet<String>,
 ) -> Result<(), SftpError> {
@@ -1078,7 +1060,7 @@ pub fn upload_file(
 }
 
 pub fn upload_file_with_progress_cancel(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     local_path: &Path,
     remote_path: &str,
     created_dirs: &mut std::collections::HashSet<String>,
@@ -1134,13 +1116,11 @@ pub fn upload_file_with_progress_cancel(
             if let Ok(mtime) = meta.modified() {
                 if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
                     let secs = dur.as_secs();
-                    let stat = ssh2::FileStat {
+                    let stat = RemoteStat {
                         size: None,
-                        uid: None,
-                        gid: None,
                         perm: None,
-                        atime: Some(secs),
                         mtime: Some(secs),
+                        is_dir: false,
                     };
                     if let Err(e) = sftp.setstat(remote_target, stat) {
                         tracing::debug!(
@@ -1158,7 +1138,7 @@ pub fn upload_file_with_progress_cancel(
 }
 
 pub fn upload_file_with_progress(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     local_path: &Path,
     remote_path: &str,
     created_dirs: &mut std::collections::HashSet<String>,
@@ -1176,7 +1156,7 @@ pub fn upload_file_with_progress(
 }
 
 pub fn upload_file_with_sftp(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     local_path: &Path,
     remote_path: &str,
     created_dirs: &mut std::collections::HashSet<String>,
@@ -1422,7 +1402,7 @@ pub fn download_file(
 }
 
 pub fn download_file_with_progress_cancel(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     remote_path: &str,
     local_path: &Path,
     preserve_mtime: bool,
@@ -1486,7 +1466,7 @@ pub fn download_file_with_progress_cancel(
 }
 
 pub fn download_file_with_progress(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     remote_path: &str,
     local_path: &Path,
     on_progress: impl FnMut(u64, u64),
@@ -1495,7 +1475,7 @@ pub fn download_file_with_progress(
 }
 
 pub fn download_file_with_sftp(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     remote_path: &str,
     local_path: &Path,
 ) -> Result<u64, SftpError> {
@@ -1503,7 +1483,7 @@ pub fn download_file_with_sftp(
 }
 
 fn collect_remote_file_paths(
-    sftp: &ssh2::Sftp,
+    sftp: &SftpSessionWrapper,
     remote_base: &Path,
     current_rel: &str,
     out: &mut Vec<String>,
@@ -1741,7 +1721,7 @@ pub fn read_remote_file(
     })
 }
 
-fn remove_remote_dir_recursive(sftp: &ssh2::Sftp, dir: &Path) -> Result<(), SftpError> {
+fn remove_remote_dir_recursive(sftp: &SftpSessionWrapper, dir: &Path) -> Result<(), SftpError> {
     if let Ok(entries) = sftp.readdir(dir) {
         for (child_path, stat) in entries {
             let file_name = match child_path.file_name().and_then(|n| n.to_str()) {
@@ -1806,7 +1786,7 @@ pub fn rename_remote_item(
     let conn = SftpConnection::connect(profile)?;
     let src = Path::new(old_path);
     let dst = Path::new(new_path);
-    conn.sftp.rename(src, dst, None).map_err(|e| {
+    conn.sftp.rename(src, dst).map_err(|e| {
         SftpError::Sftp(format!(
             "Failed to rename remote item from {} to {}: {}",
             old_path, new_path, e

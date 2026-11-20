@@ -556,6 +556,13 @@ export default {
       maxDiffHint: "Giới hạn độ dài diff gửi lên LLM để tránh tràn context. Khi vượt giới hạn, các file sẽ bị loại bỏ trọn vẹn.",
       charsUnit: "ký tự",
       freeBadge: "Miễn phí",
+      userAgent: "Tùy chỉnh User-Agent",
+      userAgentHint: "Header User-Agent gửi đến endpoint AI. Mặc định bật để tương thích tốt với proxy / gateway.",
+      userAgentReset: "Đặt lại mặc định",
+      apiType: "Loại giao thức API",
+      apiTypeChatCompletions: "Chat Completions (/v1/chat/completions)",
+      apiTypeResponses: "Responses (/v1/responses)",
+      apiTypeHint: "Chọn Responses nếu cổng API / proxy yêu cầu endpoint /v1/responses (như Codex CLI).",
       saved: "Đã lưu cài đặt AI.",
     },
     appearance: {
