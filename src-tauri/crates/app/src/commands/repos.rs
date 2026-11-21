@@ -1805,7 +1805,7 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
         let target_dir_path = if clean_target.is_empty() {
             repo_base.clone()
         } else {
-            repo_base.join(clean_target)
+            repo_base.join(&clean_target)
         };
 
         std::fs::create_dir_all(&target_dir_path)?;
@@ -1867,7 +1867,17 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
                 let rel = final_dest
                     .strip_prefix(&repo_base)
                     .map(|r| r.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| file_name.to_string_lossy().to_string());
+                    .unwrap_or_else(|_| {
+                        let name = final_dest
+                            .file_name()
+                            .unwrap_or(&file_name)
+                            .to_string_lossy();
+                        if clean_target.is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{}/{}", clean_target, name)
+                        }
+                    });
                 affected_paths.push(rel);
             } else {
                 let final_dest = get_non_conflicting_dest(&direct_dest);
@@ -1880,7 +1890,17 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
                 let rel = final_dest
                     .strip_prefix(&repo_base)
                     .map(|r| r.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_else(|_| file_name.to_string_lossy().to_string());
+                    .unwrap_or_else(|_| {
+                        let name = final_dest
+                            .file_name()
+                            .unwrap_or(&file_name)
+                            .to_string_lossy();
+                        if clean_target.is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{}/{}", clean_target, name)
+                        }
+                    });
                 affected_paths.push(rel);
             }
         }
