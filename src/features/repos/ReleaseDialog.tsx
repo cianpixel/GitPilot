@@ -264,27 +264,46 @@ export function ReleaseDialog({
       const log = await ipc.repos.commitLog(repoPath, 100, null);
       const prevTag = allTags.find((t) => t.name === latestTag);
       const prevOid = prevTag?.targetOid;
+      const latestTagLower = latestTag.toLowerCase();
+      const latestTagBare = latestTagLower.replace(/^v/, "");
 
-      // 2. Filter only commits created since the previous release tag
+      // Build a set of all known local tag commit OIDs so walking back from HEAD
+      // always stops at the nearest tagged commit on this branch (even if a higher
+      // tag exists on another branch or an orphaned/cancelled commit).
+      const knownTagOids = new Set(
+        allTags.map((t) => t.targetOid).filter((oid): oid is string => Boolean(oid)),
+      );
+
+      // 2. Filter only commits created since the previous release tag on this branch
       const commitsSinceLastTag: ipc.CommitInfo[] = [];
       for (const c of log.commits) {
-        // Stop if we reach the previous release tag's commit or its release commit
-        if (
-          (prevOid && (c.id === prevOid || c.short_id === prevOid)) ||
-          (latestTag && c.summary.toLowerCase().includes(`release ${latestTag.toLowerCase()}`))
-        ) {
+        const summaryLower = c.summary.toLowerCase();
+        const matchesPrevOid = Boolean(
+          prevOid && (c.id === prevOid || c.short_id === prevOid || c.id.startsWith(prevOid)),
+        );
+        const matchesAnyTagOid = knownTagOids.has(c.id);
+        const matchesReleaseCommit =
+          /^chore:\s*release\s+v?\d/i.test(c.summary) ||
+          Boolean(
+            latestTag &&
+              (summaryLower.includes(`release ${latestTagLower}`) ||
+                summaryLower.includes(`release ${latestTagBare}`)),
+          );
+
+        // Stop as soon as we reach any previous release tag's commit or release commit
+        if (matchesPrevOid || matchesAnyTagOid || matchesReleaseCommit) {
           break;
-        }
-        // Exclude internal release tag bump commits
-        if (/^chore:\s*release\s+v/i.test(c.summary)) {
-          continue;
         }
         commitsSinceLastTag.push(c);
       }
 
-      // If no new commits found, fallback to the latest commits
+      // Only fall back to recent commits when the repo has no tags yet
       const targetCommits =
-        commitsSinceLastTag.length > 0 ? commitsSinceLastTag : log.commits.slice(0, 10);
+        commitsSinceLastTag.length > 0
+          ? commitsSinceLastTag
+          : allTags.length === 0
+            ? log.commits.slice(0, 10)
+            : [];
 
       // 3. Categorize into structured Conventional Commits groups
       const categorized = new Map<string, string[]>();

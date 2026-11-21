@@ -2318,7 +2318,12 @@ pub fn list_tags(repo: &RepoHandle) -> GitResult<Vec<TagInfo>> {
             let Ok(obj) = r.revparse_single(&refname) else {
                 continue;
             };
-            let target_oid = obj.id().to_string();
+            // Peel annotated tags to the underlying commit OID so callers can match
+            // tag targets directly against commit history SHAs.
+            let target_oid = obj
+                .peel_to_commit()
+                .map(|c| c.id().to_string())
+                .unwrap_or_else(|_| obj.id().to_string());
             let mut message = None;
             let mut tagger_name = None;
             let mut tagger_email = None;
