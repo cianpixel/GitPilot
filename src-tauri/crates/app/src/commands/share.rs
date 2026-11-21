@@ -164,6 +164,7 @@ pub async fn share_repo(
         branch: branch_name,
         force: false,
         set_upstream: true,
+        extra_refspecs: Vec::new(),
     };
     let result: gc::PushResult =
         crate::commands::blocking(move || gc::ops::push(&handle, opts, &creds)).await?;

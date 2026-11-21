@@ -37,6 +37,10 @@ pub struct PushOpts {
     pub force: bool,
     #[serde(default)]
     pub set_upstream: bool,
+    /// Additional refspecs to push in the same network transaction
+    /// (e.g. `+refs/tags/v1.0.0:refs/tags/v1.0.0` alongside the branch).
+    #[serde(default)]
+    pub extra_refspecs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -626,6 +630,12 @@ where
             format!("refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
         };
         cmd.arg(&refspec);
+        for extra in &opts.extra_refspecs {
+            let trimmed = extra.trim();
+            if !trimmed.is_empty() {
+                cmd.arg(trimmed);
+            }
+        }
         cmd.arg("--progress");
 
         let has_upstream = repo
@@ -796,7 +806,13 @@ where
         };
         tracing::info!("Refspec: {}", refspec);
 
-        let refspecs = vec![refspec.as_str()];
+        let mut refspecs: Vec<&str> = vec![refspec.as_str()];
+        for extra in &opts.extra_refspecs {
+            let trimmed = extra.trim();
+            if !trimmed.is_empty() {
+                refspecs.push(trimmed);
+            }
+        }
 
         let ref_updates: Arc<Mutex<Vec<UpdatedRef>>> = Arc::new(Mutex::new(Vec::new()));
         let push_called: Arc<Mutex<bool>> = Arc::new(Mutex::new(false));

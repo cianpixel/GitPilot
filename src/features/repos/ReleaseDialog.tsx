@@ -129,6 +129,7 @@ export function ReleaseDialog({
   const [autoBumpFiles, setAutoBumpFiles] = useState<boolean>(true);
   const [pushRemote, setPushRemote] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
+  const [releaseStep, setReleaseStep] = useState<string>("");
   const [aiBusy, setAiBusy] = useState<boolean>(false);
 
   // Tag Manager State
@@ -363,60 +364,60 @@ export function ReleaseDialog({
   }
 
   async function handleRelease() {
-    if (!repoPath || !effectiveTag.trim() || busy) return;
+    const tag = effectiveTag.trim();
+    if (!repoPath || !tag || busy) return;
     setBusy(true);
+    setReleaseStep(t("release.stepPreparing", "Preparing…"));
     try {
-      const author = await resolveReleaseAuthor();
-      const cleanVer = effectiveTag.replace(/^v/i, "");
-      const filesToStage: string[] = [];
+      // Resolve author + remote + branch in parallel to avoid sequential IPC round-trips
+      const [author, remoteName, branchInfo] = await Promise.all([
+        resolveReleaseAuthor(),
+        pushRemote ? getPrimaryRemote() : Promise.resolve("origin"),
+        pushRemote ? ipc.repos.branchInfo(repoPath).catch(() => null) : Promise.resolve(null),
+      ]);
 
-      // Auto bump config files if enabled
+      const cleanVer = tag.replace(/^v/i, "");
+
+      // 1. Auto bump config files and create release commit if enabled
       if (autoBumpFiles) {
+        setReleaseStep(t("release.stepBumping", "Updating version…"));
+        let updated: string[] = [];
         try {
-          const updated = await ipc.tags.bumpVersion(repoPath, cleanVer);
-          filesToStage.push(...updated);
+          updated = await ipc.tags.bumpVersion(repoPath, cleanVer);
         } catch {
           /* ignore */
         }
-      }
 
-      // Deduplicate files to stage and create unified release commit
-      const uniqueToStage = Array.from(new Set(filesToStage));
-      if (uniqueToStage.length > 0) {
-        await ipc.repos.stage(repoPath, uniqueToStage);
-
-        await ipc.repos.commit({
-          repo_path: repoPath,
-          message: `chore: release ${effectiveTag.trim()}`,
-          author_name: author.name,
-          author_email: author.email,
-          amend: false,
-          stage_all: false,
-        });
-
-        notify.info(
-          t("release.updatedFiles", "Created release commit with version {{tag}}", {
-            tag: effectiveTag,
-          }),
-        );
+        const uniqueToStage = Array.from(new Set(updated));
+        if (uniqueToStage.length > 0) {
+          setReleaseStep(t("release.stepCommitting", "Creating release commit…"));
+          await ipc.repos.stage(repoPath, uniqueToStage);
+          await ipc.repos.commit({
+            repo_path: repoPath,
+            message: `chore: release ${tag}`,
+            author_name: author.name,
+            author_email: author.email,
+            amend: false,
+            stage_all: false,
+          });
+        }
       }
 
       // 2. Create annotated tag on the new commit
+      setReleaseStep(t("release.stepTagging", "Creating tag…"));
       await ipc.tags.create({
         repo_path: repoPath,
-        name: effectiveTag.trim(),
-        message: message.trim() || `Release ${effectiveTag}`,
+        name: tag,
+        message: message.trim() || `Release ${tag}`,
         author_name: author.name,
         author_email: author.email,
       });
 
-      // 3. Push branch and tag to remote if enabled
+      // 3. Push branch + tag together in a single git push network transaction
       if (pushRemote) {
+        setReleaseStep(t("release.stepPushing", "Pushing to {{remote}}…", { remote: remoteName }));
+        const tagRefspec = `+refs/tags/${tag}:refs/tags/${tag}`;
         try {
-          const remoteName = await getPrimaryRemote();
-
-          // Push branch commits first
-          const branchInfo = await ipc.repos.branchInfo(repoPath);
           if (branchInfo?.name) {
             try {
               await ipc.remote.push({
@@ -424,29 +425,51 @@ export function ReleaseDialog({
                 remote: remoteName,
                 branch: branchInfo.name,
                 force: false,
+                extra_refspecs: [tagRefspec],
                 account_id: accountId ?? null,
               });
             } catch {
-              /* branch might already be up to date */
+              // Fallback: if branch push fails (e.g. non-fast-forward), still push the tag
+              await ipc.remote.push({
+                repo_path: repoPath,
+                remote: remoteName,
+                branch: `refs/tags/${tag}`,
+                force: true,
+                account_id: accountId ?? null,
+              });
             }
+          } else {
+            await ipc.remote.push({
+              repo_path: repoPath,
+              remote: remoteName,
+              branch: `refs/tags/${tag}`,
+              force: true,
+              account_id: accountId ?? null,
+            });
           }
 
-          // Push tag
-          await pushTagRef(`refs/tags/${effectiveTag.trim()}`);
-          notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag: effectiveTag, remote: remoteName }));
+          // Close modal immediately before triggering background UI refresh
+          onClose();
+          notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag, remote: remoteName }));
+          onReleased?.();
+          return;
         } catch (e) {
           notify.error(t("release.pushTagFailed", "Created tag but failed to push to remote: {{err}}", { err: notify.fromError(e) }));
+          onClose();
+          onReleased?.();
+          return;
         }
       } else {
-        notify.success(t("release.createdTag", "Created tag {{tag}} locally", { tag: effectiveTag }));
+        onClose();
+        notify.success(t("release.createdTag", "Created tag {{tag}} locally", { tag }));
+        onReleased?.();
+        return;
       }
-
-      onReleased?.();
-      onClose();
     } catch (e) {
       notify.error(e);
     } finally {
       setBusy(false);
+      setReleaseStep("");
     }
   }
 
@@ -952,7 +975,9 @@ export function ReleaseDialog({
                   ) : (
                     <Tag className="size-3.5" />
                   )}
-                  {t("release.submitBtn", "Release {{tag}}", { tag: effectiveTag })}
+                  {busy && releaseStep
+                    ? releaseStep
+                    : t("release.submitBtn", "Release {{tag}}", { tag: effectiveTag })}
                 </button>
               )}
             </div>

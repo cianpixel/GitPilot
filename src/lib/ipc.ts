@@ -466,6 +466,8 @@ export const remote = {
     remote: string;
     branch: string;
     force?: boolean;
+    /** Additional refspecs pushed in the same transaction (e.g. tags alongside branch). */
+    extra_refspecs?: string[];
     /** Account id to use for HTTPS auth (e.g. GitHub PAT). */
     account_id?: string | null;
   }) => tauriInvoke<PushResult>("push", { input }),
