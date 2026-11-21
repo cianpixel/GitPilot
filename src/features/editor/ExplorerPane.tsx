@@ -99,6 +99,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
   // Selection state for multi-select (Ctrl+Click / Ctrl+RightClick)
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const targetTabToScrollRef = useRef<string | null>(null);
+  const [scrollTrigger, setScrollTrigger] = useState(0);
+  const lastPastedTargetDirRef = useRef<{ pathsKey: string; targetDir: string } | null>(null);
   const [dropTargetFolder, setDropTargetFolder] = useState<string | null>(null);
   const activeDropTarget = useDropRoutingStore((s) => s.activeTarget);
   const routedDropFolder =
@@ -225,6 +228,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       setSearchMatches(null);
       setSearchQuery("");
       setSelectedPaths(new Set());
+      lastPastedTargetDirRef.current = null;
       lastExpandedTabPathRef.current = null;
     }
 
@@ -436,6 +440,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   const handleFileClick = useCallback(
     async (node: TreeNode, e?: React.MouseEvent) => {
       isExplorerFocusedRef.current = true;
+      lastPastedTargetDirRef.current = null;
       scrollContainerRef.current?.focus();
 
       if (e?.ctrlKey || e?.metaKey) {
@@ -629,23 +634,69 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     [repoPath, selectedPaths, t],
   );
 
+  // Expand destination folder(s), refresh directory, select pasted/dropped items, and scroll into view
+  const revealAndSelectPaths = useCallback(
+    async (paths: string[], targetDir: string) => {
+      const normalized = paths.map((p) => cleanRelPath(p)).filter(Boolean);
+      const cleanTarget = cleanRelPath(targetDir);
+
+      if (cleanTarget) {
+        const segments = cleanTarget.split("/").filter(Boolean);
+        let cur = "";
+        for (const seg of segments) {
+          cur = cur ? `${cur}/${seg}` : seg;
+          setFolderExpanded(cur, true);
+        }
+      }
+
+      await loadDirectory(cleanTarget);
+
+      if (normalized.length > 0) {
+        setSelectedPaths(new Set(normalized));
+        lastPastedTargetDirRef.current = {
+          pathsKey: normalized.join("\0"),
+          targetDir: cleanTarget,
+        };
+        targetTabToScrollRef.current = normalized[0];
+        setScrollTrigger((n) => n + 1);
+      }
+    },
+    [loadDirectory, setFolderExpanded],
+  );
+
   // Paste handler
   const handlePaste = useCallback(
     async (targetDirParam?: string) => {
       if (!repoPath) return;
-      let targetDir = targetDirParam ?? "";
-      if (targetDirParam === undefined) {
-        if (selectedPaths.size === 1) {
-          const selected = Array.from(selectedPaths)[0];
+      let targetDir = targetDirParam !== undefined ? cleanRelPath(targetDirParam) : "";
+      if (targetDirParam === undefined && selectedPaths.size > 0) {
+        const selectedArr = Array.from(selectedPaths).map((p) => cleanRelPath(p));
+        const currentKey = selectedArr.join("\0");
+
+        // Consecutive Ctrl+V right after a previous paste: keep pasting into the same targetDir
+        // (avoids pushing multi-item pastes to root or nesting a pasted folder inside itself).
+        if (
+          lastPastedTargetDirRef.current &&
+          lastPastedTargetDirRef.current.pathsKey === currentKey
+        ) {
+          targetDir = lastPastedTargetDirRef.current.targetDir;
+        } else if (selectedArr.length === 1) {
+          const selected = selectedArr[0];
           const isDir =
             dirMap[selected] !== undefined ||
             Object.values(dirMap)
               .flat()
-              .some((n) => n.path === selected && n.isDir);
+              .some((n) => pathsEqual(n.path, selected) && n.isDir);
           if (isDir) {
             targetDir = selected;
           } else if (selected.includes("/")) {
             targetDir = selected.substring(0, selected.lastIndexOf("/"));
+          }
+        } else {
+          // Multiple items selected: paste into the parent directory of the selected items
+          const first = selectedArr[0];
+          if (first.includes("/")) {
+            targetDir = first.substring(0, first.lastIndexOf("/"));
           }
         }
       }
@@ -677,10 +728,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             if (isCut) {
               useFileClipboardStore.getState().clear();
             }
-            if (targetDir) {
-              setFolderExpanded(targetDir, true);
-            }
-            await loadDirectory(targetDir);
+            await revealAndSelectPaths(res.affected_paths, targetDir);
             onRefresh?.();
             return;
           }
@@ -696,10 +744,12 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         if (clip.sourceType === "sftp" && clip.profileId) {
           try {
             notify.info(t("sftp.downloading", "Downloading from SFTP..."));
+            const downloadedRelPaths: string[] = [];
             for (const remPath of clip.paths) {
               const fileName = getFileName(remPath) || "file";
               const dest = targetDir ? joinPath(repoPath, targetDir, fileName) : joinPath(repoPath, fileName);
               await ipc.sftp.downloadFile(clip.profileId, remPath, dest);
+              downloadedRelPaths.push(targetDir ? `${cleanPath(targetDir)}/${fileName}` : fileName);
               if (clip.isCut) {
                 await ipc.sftp.deleteRemote(clip.profileId, remPath, false);
               }
@@ -710,10 +760,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             notify.success(
               t("editor.downloadedItems", "Downloaded {{count}} item(s) from SFTP", { count: clip.paths.length }),
             );
-            if (targetDir) {
-              setFolderExpanded(targetDir, true);
-            }
-            await loadDirectory(targetDir);
+            await revealAndSelectPaths(downloadedRelPaths, targetDir);
             onRefresh?.();
             return;
           } catch (err) {
@@ -740,10 +787,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
                   }
                 }
               }
-              if (targetDir) {
-                setFolderExpanded(targetDir, true);
-              }
-              await loadDirectory(targetDir);
+              await revealAndSelectPaths(res.affected_paths, targetDir);
               onRefresh?.();
               return;
             }
@@ -757,7 +801,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       // 3. If nothing valid was found to paste
       notify.info(t("editor.clipboardEmpty", "Clipboard has no files or folders to paste"));
     },
-    [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, setFolderExpanded, t],
+    [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, revealAndSelectPaths, t],
   );
 
   const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -783,10 +827,8 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             folder: folderLabel,
           }),
         );
-        if (targetFolder) {
-          setFolderExpanded(targetFolder, true);
-        }
-        await loadDirectory(targetFolder);
+        await revealAndSelectPaths(res.affected_paths, targetFolder);
+        onRefresh?.();
       } catch (err) {
         notify.error(err);
       }
@@ -796,7 +838,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     return () => {
       useDropRoutingStore.getState().setExplorerDropHandler(null);
     };
-  }, [repoPath, loadDirectory, setFolderExpanded, t]);
+  }, [repoPath, onRefresh, revealAndSelectPaths, t]);
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, node: TreeNode) => {
@@ -910,13 +952,13 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             ? t("editor.pastedCount", "Pasted {{count}} item(s)", { count: res.affected_paths.length })
             : t("editor.movedItems", "Moved {{count}} item(s)", { count: res.affected_paths.length }),
         );
-        await loadDirectory(targetFolder);
         for (const p of activeDrag.paths) {
           const parent = p.includes("/") ? p.substring(0, p.lastIndexOf("/")) : "";
           if (parent !== targetFolder) {
             void loadDirectory(parent);
           }
         }
+        await revealAndSelectPaths(res.affected_paths, targetFolder);
         onRefresh?.();
       } catch (err) {
         notify.error(err);
@@ -924,15 +966,17 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     } else if (activeDrag.sourceType === "sftp" && activeDrag.profileId) {
       try {
         notify.info(t("sftp.downloading", "Downloading from SFTP..."));
+        const downloadedRelPaths: string[] = [];
         for (const remPath of activeDrag.paths) {
           const fileName = getFileName(remPath) || "file";
           const dest = targetFolder ? joinPath(repoPath, targetFolder, fileName) : joinPath(repoPath, fileName);
           await ipc.sftp.downloadFile(activeDrag.profileId, remPath, dest);
+          downloadedRelPaths.push(targetFolder ? `${cleanPath(targetFolder)}/${fileName}` : fileName);
         }
         notify.success(
           t("editor.downloadedItems", "Downloaded {{count}} item(s)", { count: activeDrag.paths.length }),
         );
-        await loadDirectory(targetFolder);
+        await revealAndSelectPaths(downloadedRelPaths, targetFolder);
         onRefresh?.();
       } catch (err) {
         notify.error(err);
@@ -1069,14 +1113,12 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     return rows;
   }, [dirMap, expandedFolders, searchMatches, folderLimits]);
 
-  const targetTabToScrollRef = useRef<string | null>(null);
-
   // Set target to scroll when activeTabPath changes
   useEffect(() => {
     targetTabToScrollRef.current = activeTabPath;
   }, [activeTabPath]);
 
-  // Auto-scroll active file into view ONLY when activeTabPath changed and target is pending
+  // Auto-scroll target file/folder into view when pending (tab switch, paste, or drop)
   useEffect(() => {
     const targetPath = targetTabToScrollRef.current;
     if (!targetPath) return;
@@ -1096,8 +1138,29 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
           behavior: "smooth",
         });
       }
+      return;
     }
-  }, [activeTabPath, flatVisibleRows]);
+
+    // If the item is inside a large folder (> 100 items) hidden behind chunked folderLimits,
+    // bump the folder limit so it becomes visible and can be scrolled into view.
+    if (searchMatches === null) {
+      const cleanTarget = cleanPath(targetPath);
+      const parentDir = cleanTarget.includes("/")
+        ? cleanTarget.substring(0, cleanTarget.lastIndexOf("/"))
+        : "";
+      const siblings = dirMap[parentDir];
+      if (siblings) {
+        const rawIdx = siblings.findIndex((n) => pathsEqual(n.path, cleanTarget));
+        const curLimit = folderLimits[parentDir] ?? 100;
+        if (rawIdx >= curLimit) {
+          setFolderLimits((prev) => ({
+            ...prev,
+            [parentDir]: Math.ceil((rawIdx + 1) / 100) * 100,
+          }));
+        }
+      }
+    }
+  }, [activeTabPath, flatVisibleRows, scrollTrigger, dirMap, folderLimits, searchMatches]);
 
   // Virtual windowing calculations (only renders ~30-40 DOM elements)
   const totalCount = flatVisibleRows.length;
