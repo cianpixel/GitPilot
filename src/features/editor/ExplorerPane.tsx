@@ -637,7 +637,11 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       if (targetDirParam === undefined) {
         if (selectedPaths.size === 1) {
           const selected = Array.from(selectedPaths)[0];
-          const isDir = Boolean(dirMap[selected] !== undefined);
+          const isDir =
+            dirMap[selected] !== undefined ||
+            Object.values(dirMap)
+              .flat()
+              .some((n) => n.path === selected && n.isDir);
           if (isDir) {
             targetDir = selected;
           } else if (selected.includes("/")) {
@@ -646,33 +650,50 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         }
       }
 
-      const clip = useFileClipboardStore.getState().clipboardItem;
+      // 1. Check OS system clipboard first (freshest data from Windows Explorer / desktop)
+      let osFiles: string[] = [];
+      try {
+        osFiles = await ipc.clipboard.getFiles();
+      } catch (err) {
+        console.warn("Failed to get OS clipboard files:", err);
+      }
 
-      // 1. In-app clipboard
-      if (clip) {
-        if (clip.sourceType === "local") {
-          try {
-            const res = await ipc.editor.copyPaths(repoPath, clip.paths, targetDir, clip.isCut);
+      if (osFiles && osFiles.length > 0) {
+        try {
+          const clip = useFileClipboardStore.getState().clipboardItem;
+          const isCut = Boolean(
+            clip?.isCut &&
+            clip.sourceType === "local" &&
+            clip.repoPath === repoPath
+          );
+
+          const res = await ipc.editor.copyPaths(repoPath, osFiles, targetDir, isCut);
+          if (res.affected_paths.length > 0) {
             notify.success(
-              t("editor.pastedCount", "Pasted {{count}} item(s)", { count: res.affected_paths.length }),
+              t("editor.pastedFromOS", "Pasted {{count}} item(s) from clipboard", {
+                count: res.affected_paths.length,
+              }),
             );
-            if (clip.isCut) {
+            if (isCut) {
               useFileClipboardStore.getState().clear();
-              for (const p of clip.paths) {
-                const parent = p.includes("/") ? p.substring(0, p.lastIndexOf("/")) : "";
-                if (parent !== targetDir) {
-                  void loadDirectory(parent);
-                }
-              }
+            }
+            if (targetDir) {
+              setFolderExpanded(targetDir, true);
             }
             await loadDirectory(targetDir);
             onRefresh?.();
             return;
-          } catch (err) {
-            notify.error(err);
-            return;
           }
-        } else if (clip.sourceType === "sftp" && clip.profileId) {
+        } catch (err) {
+          notify.error(err);
+          return;
+        }
+      }
+
+      // 2. In-app clipboard fallback (e.g. SFTP remote files or internal copy fallback)
+      const clip = useFileClipboardStore.getState().clipboardItem;
+      if (clip) {
+        if (clip.sourceType === "sftp" && clip.profileId) {
           try {
             notify.info(t("sftp.downloading", "Downloading from SFTP..."));
             for (const remPath of clip.paths) {
@@ -689,6 +710,9 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             notify.success(
               t("editor.downloadedItems", "Downloaded {{count}} item(s) from SFTP", { count: clip.paths.length }),
             );
+            if (targetDir) {
+              setFolderExpanded(targetDir, true);
+            }
             await loadDirectory(targetDir);
             onRefresh?.();
             return;
@@ -700,26 +724,40 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               useSftpStore.setState({ isTransferring: false, activeTransfer: null });
             }, 500);
           }
+        } else if (clip.sourceType === "local" && clip.paths.length > 0) {
+          try {
+            const res = await ipc.editor.copyPaths(repoPath, clip.paths, targetDir, clip.isCut);
+            if (res.affected_paths.length > 0) {
+              notify.success(
+                t("editor.pastedCount", "Pasted {{count}} item(s)", { count: res.affected_paths.length }),
+              );
+              if (clip.isCut) {
+                useFileClipboardStore.getState().clear();
+                for (const p of clip.paths) {
+                  const parent = p.includes("/") ? p.substring(0, p.lastIndexOf("/")) : "";
+                  if (parent !== targetDir) {
+                    void loadDirectory(parent);
+                  }
+                }
+              }
+              if (targetDir) {
+                setFolderExpanded(targetDir, true);
+              }
+              await loadDirectory(targetDir);
+              onRefresh?.();
+              return;
+            }
+          } catch (err) {
+            notify.error(err);
+            return;
+          }
         }
       }
 
-      // 2. OS system clipboard (e.g. copied from Windows Explorer outside app)
-      try {
-        const osFiles = await ipc.clipboard.getFiles();
-        if (osFiles && osFiles.length > 0) {
-          const res = await ipc.editor.copyPaths(repoPath, osFiles, targetDir, false);
-          notify.success(
-            t("editor.pastedFromOS", "Pasted {{count}} item(s) from clipboard", { count: res.affected_paths.length }),
-          );
-          await loadDirectory(targetDir);
-          onRefresh?.();
-          return;
-        }
-      } catch (err) {
-        console.warn("Failed to paste OS clipboard files:", err);
-      }
+      // 3. If nothing valid was found to paste
+      notify.info(t("editor.clipboardEmpty", "Clipboard has no files or folders to paste"));
     },
-    [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, t],
+    [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, setFolderExpanded, t],
   );
 
   const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);

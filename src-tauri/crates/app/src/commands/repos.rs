@@ -1813,15 +1813,23 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
         let mut affected_paths = Vec::new();
 
         for src_raw in input.sources {
-            let src_raw = src_raw.trim();
-            if src_raw.is_empty() {
+            let trimmed = src_raw.trim().trim_matches('"').trim_matches('\'');
+            if trimmed.is_empty() {
                 continue;
             }
 
-            let src_path = if Path::new(src_raw).is_absolute() {
-                PathBuf::from(src_raw)
+            let cleaned = if let Some(stripped) = trimmed.strip_prefix("file:///") {
+                stripped.replace('/', "\\")
+            } else if let Some(stripped) = trimmed.strip_prefix("file://") {
+                stripped.replace('/', "\\")
             } else {
-                resolve_repo_child_path(&repo_base, src_raw)
+                trimmed.to_string()
+            };
+
+            let src_path = if Path::new(&cleaned).is_absolute() {
+                PathBuf::from(&cleaned)
+            } else {
+                resolve_repo_child_path(&repo_base, &cleaned)
             };
 
             if !src_path.exists() {
@@ -1829,12 +1837,12 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
             }
 
             let file_name = match src_path.file_name() {
-                Some(n) => n,
+                Some(n) => n.to_os_string(),
                 None => continue,
             };
 
             let is_dir = src_path.is_dir();
-            let direct_dest = target_dir_path.join(file_name);
+            let direct_dest = target_dir_path.join(&file_name);
 
             if input.is_cut {
                 if src_path == direct_dest {
@@ -1856,9 +1864,11 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
                     }
                 }
 
-                if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
-                    affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
-                }
+                let rel = final_dest
+                    .strip_prefix(&repo_base)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| file_name.to_string_lossy().to_string());
+                affected_paths.push(rel);
             } else {
                 let final_dest = get_non_conflicting_dest(&direct_dest);
                 if is_dir {
@@ -1867,9 +1877,11 @@ pub async fn copy_project_paths(input: CopyPathsInput) -> CommandResult<CopyPath
                     std::fs::copy(&src_path, &final_dest)?;
                 }
 
-                if let Ok(rel) = final_dest.strip_prefix(&repo_base) {
-                    affected_paths.push(rel.to_string_lossy().replace('\\', "/"));
-                }
+                let rel = final_dest
+                    .strip_prefix(&repo_base)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| file_name.to_string_lossy().to_string());
+                affected_paths.push(rel);
             }
         }
 

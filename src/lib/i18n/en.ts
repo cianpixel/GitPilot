@@ -1282,6 +1282,7 @@ export default {
     cutCount: "Cut {{count}} item(s)",
     pastedCount: "Pasted {{count}} item(s)",
     pastedFromOS: "Pasted {{count}} item(s) from clipboard",
+    clipboardEmpty: "Clipboard has no files or folders to paste",
     movedItems: "Moved {{count}} item(s)",
     downloadedItems: "Downloaded {{count}} item(s)",
     uploadedItems: "Uploaded {{count}} item(s)",
