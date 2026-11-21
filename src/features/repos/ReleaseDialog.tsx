@@ -129,7 +129,9 @@ export function ReleaseDialog({
   const [autoBumpFiles, setAutoBumpFiles] = useState<boolean>(true);
   const [pushRemote, setPushRemote] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
+  const [pushingRelease, setPushingRelease] = useState<boolean>(false);
   const [releaseStep, setReleaseStep] = useState<string>("");
+  const pushCancelledRef = useRef<boolean>(false);
   const [aiBusy, setAiBusy] = useState<boolean>(false);
 
   // Tag Manager State
@@ -363,9 +365,21 @@ export function ReleaseDialog({
     throw new Error(t("release.identityRequired", "Configure a Git identity with a name and email before creating a release or annotated tag."));
   }
 
+  async function handleCancelPush() {
+    if (!pushingRelease) return;
+    pushCancelledRef.current = true;
+    setReleaseStep(t("release.stepCancelling", "Cancelling push…"));
+    try {
+      await ipc.remote.cancelPush();
+    } catch {
+      /* ignore */
+    }
+  }
+
   async function handleRelease() {
     const tag = effectiveTag.trim();
     if (!repoPath || !tag || busy) return;
+    pushCancelledRef.current = false;
     setBusy(true);
     setReleaseStep(t("release.stepPreparing", "Preparing…"));
     try {
@@ -415,6 +429,7 @@ export function ReleaseDialog({
 
       // 3. Push branch + tag together in a single git push network transaction
       if (pushRemote) {
+        setPushingRelease(true);
         setReleaseStep(t("release.stepPushing", "Pushing to {{remote}}…", { remote: remoteName }));
         const tagRefspec = `+refs/tags/${tag}:refs/tags/${tag}`;
         try {
@@ -428,7 +443,10 @@ export function ReleaseDialog({
                 extra_refspecs: [tagRefspec],
                 account_id: accountId ?? null,
               });
-            } catch {
+            } catch (pushErr) {
+              if (pushCancelledRef.current) {
+                throw pushErr;
+              }
               // Fallback: if branch push fails (e.g. non-fast-forward), still push the tag
               await ipc.remote.push({
                 repo_path: repoPath,
@@ -448,12 +466,37 @@ export function ReleaseDialog({
             });
           }
 
+          if (pushCancelledRef.current) {
+            notify.info(
+              t(
+                "release.pushCancelled",
+                "Cancelled pushing {{tag}} to remote. Local tag and commit were kept.",
+                { tag },
+              ),
+            );
+            void loadTags();
+            onReleased?.();
+            return;
+          }
+
           // Close modal immediately before triggering background UI refresh
           onClose();
           notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag, remote: remoteName }));
           onReleased?.();
           return;
         } catch (e) {
+          if (pushCancelledRef.current) {
+            notify.info(
+              t(
+                "release.pushCancelled",
+                "Cancelled pushing {{tag}} to remote. Local tag and commit were kept.",
+                { tag },
+              ),
+            );
+            void loadTags();
+            onReleased?.();
+            return;
+          }
           notify.error(t("release.pushTagFailed", "Created tag but failed to push to remote: {{err}}", { err: notify.fromError(e) }));
           onClose();
           onReleased?.();
@@ -468,6 +511,7 @@ export function ReleaseDialog({
     } catch (e) {
       notify.error(e);
     } finally {
+      setPushingRelease(false);
       setBusy(false);
       setReleaseStep("");
     }
@@ -955,14 +999,25 @@ export function ReleaseDialog({
               {t("repos.repo", "Repo")}: <span className="font-mono text-foreground">{getFileName(repoPath)}</span>
             </span>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={busy}
-                className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
-              >
-                {t("actions.close", "Close")}
-              </button>
+              {pushingRelease ? (
+                <button
+                  type="button"
+                  onClick={handleCancelPush}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/20 transition-colors cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                  {t("release.cancelPush", "Cancel Push")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={busy}
+                  className="rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50"
+                >
+                  {t("actions.close", "Close")}
+                </button>
+              )}
               {activeTab === "release" && (
                 <button
                   type="button"
