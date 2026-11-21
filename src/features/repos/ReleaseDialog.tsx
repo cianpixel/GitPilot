@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -133,23 +133,49 @@ export function ReleaseDialog({
 
   // Tag Manager State
   const [allTags, setAllTags] = useState<MergedTag[]>([]);
+  const [loadingLocalTags, setLoadingLocalTags] = useState<boolean>(false);
   const [loadingTags, setLoadingTags] = useState<boolean>(false);
+  const loadRequestIdRef = useRef<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showCreateForm, setShowCreateForm] = useState<boolean>(false);
   const [newTagName, setNewTagName] = useState<string>("");
   const [newTagMessage, setNewTagMessage] = useState<string>("");
   const [newTagPushRemote, setNewTagPushRemote] = useState<boolean>(true);
 
-  // Sync tags and auto-detect latest tag on open / refresh
+  const applyMergedTags = useCallback((tagMap: Map<string, MergedTag>) => {
+    const merged = Array.from(tagMap.values());
+    merged.sort((a, b) => compareSemver(b.name, a.name)); // highest semver first
+    setAllTags(merged);
+
+    // Pick maximum semver tag or fallback
+    const semverTags = merged.filter((t) => parseSemver(t.name) !== null);
+    if (semverTags.length > 0) {
+      setLatestTag(semverTags[0].name);
+    } else if (merged.length > 0) {
+      setLatestTag(merged[0].name);
+    } else {
+      setLatestTag("v0.1.0");
+    }
+  }, []);
+
+  // Sync tags in 2 phases:
+  // 1) Local tags immediately (<5ms) so target version is ready right when modal opens.
+  // 2) Remote tags in parallel in the background, merging when network responds.
   const loadTags = useCallback(async () => {
     if (!repoPath) return;
+    const reqId = ++loadRequestIdRef.current;
+    setLoadingLocalTags(true);
     setLoadingTags(true);
     try {
-      const localList = await ipc.tags.list(repoPath).catch(() => []);
-      const remoteList = await ipc.tags.listRemote(repoPath, "origin", accountId).catch(() => []);
+      // Kick off both local and remote queries in parallel
+      const localPromise = ipc.tags.list(repoPath).catch(() => []);
+      const remotePromise = ipc.tags.listRemote(repoPath, "origin", accountId).catch(() => []);
+
+      // Phase 1: Apply local tags immediately without waiting for network
+      const localList = await localPromise;
+      if (loadRequestIdRef.current !== reqId) return;
 
       const tagMap = new Map<string, MergedTag>();
-
       for (const lt of localList) {
         tagMap.set(lt.name, {
           name: lt.name,
@@ -160,6 +186,12 @@ export function ReleaseDialog({
           taggerName: lt.tagger_name,
         });
       }
+      applyMergedTags(tagMap);
+      setLoadingLocalTags(false);
+
+      // Phase 2: Merge remote tags once network request finishes
+      const remoteList = await remotePromise;
+      if (loadRequestIdRef.current !== reqId) return;
 
       for (const rt of remoteList) {
         const existing = tagMap.get(rt);
@@ -173,26 +205,16 @@ export function ReleaseDialog({
           });
         }
       }
-
-      const merged = Array.from(tagMap.values());
-      merged.sort((a, b) => compareSemver(b.name, a.name)); // highest semver first
-      setAllTags(merged);
-
-      // Pick maximum semver tag or fallback
-      const semverTags = merged.filter((t) => parseSemver(t.name) !== null);
-      if (semverTags.length > 0) {
-        setLatestTag(semverTags[0].name);
-      } else if (merged.length > 0) {
-        setLatestTag(merged[0].name);
-      } else {
-        setLatestTag("v0.1.0");
-      }
+      applyMergedTags(tagMap);
     } catch {
       /* ignore */
     } finally {
-      setLoadingTags(false);
+      if (loadRequestIdRef.current === reqId) {
+        setLoadingLocalTags(false);
+        setLoadingTags(false);
+      }
     }
-  }, [repoPath, accountId]);
+  }, [repoPath, accountId, applyMergedTags]);
 
   useEffect(() => {
     if (!open || !repoPath) return;
@@ -220,8 +242,19 @@ export function ReleaseDialog({
     [bumpKind, patchVersion, minorVersion, majorVersion, customTag]
   );
 
+  // Keep generated release notes header synced if effectiveTag updates
+  // (e.g. remote tags finish syncing or user switches Patch / Minor / Major)
+  useEffect(() => {
+    const tag = effectiveTag.trim();
+    if (!tag) return;
+    setMessage((prev) => {
+      if (!prev) return prev;
+      return prev.replace(/^## Release\s+\S+/m, `## Release ${tag}`);
+    });
+  }, [effectiveTag]);
+
   async function handleGenerateNotes() {
-    if (!repoPath || aiBusy) return;
+    if (!repoPath || aiBusy || loadingLocalTags) return;
     setAiBusy(true);
     try {
       // 1. Fetch recent commit history (up to 100 commits to cover the gap between releases)
@@ -607,8 +640,14 @@ export function ReleaseDialog({
                     <label className="font-medium text-foreground">
                       {t("release.targetVersion", "Target Release Version")}
                     </label>
-                    <span className="text-[11px] text-muted-foreground">
-                      {t("release.currentLatestTag", "Current latest tag:")} <strong className="font-mono text-foreground">{latestTag}</strong>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      {loadingTags && <Loader2 className="size-3 animate-spin" />}
+                      <span>
+                        {t("release.currentLatestTag", "Current latest tag:")}{" "}
+                        <strong className="font-mono text-foreground">
+                          {loadingLocalTags ? "…" : latestTag}
+                        </strong>
+                      </span>
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -686,7 +725,7 @@ export function ReleaseDialog({
                     <button
                       type="button"
                       onClick={handleGenerateNotes}
-                      disabled={aiBusy || busy}
+                      disabled={aiBusy || busy || loadingLocalTags}
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10 transition-colors disabled:opacity-50"
                     >
                       {aiBusy ? (
@@ -905,7 +944,7 @@ export function ReleaseDialog({
                 <button
                   type="button"
                   onClick={handleRelease}
-                  disabled={busy || !effectiveTag.trim()}
+                  disabled={busy || loadingLocalTags || !effectiveTag.trim()}
                   className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-opacity disabled:opacity-50 shadow-xs"
                 >
                   {busy ? (
