@@ -1298,6 +1298,7 @@ export default {
     cutCount: "Đã cắt {{count}} mục",
     pastedCount: "Đã dán {{count}} mục",
     pastedFromOS: "Đã dán {{count}} mục từ clipboard máy tính",
+    clipboardEmpty: "Clipboard không có tệp hoặc thư mục nào để dán",
     movedItems: "Đã di chuyển {{count}} mục",
     downloadedItems: "Đã tải xuống {{count}} mục",
     uploadedItems: "Đã tải lên {{count}} mục",
