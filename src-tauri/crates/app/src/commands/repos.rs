@@ -973,6 +973,8 @@ pub struct PushInput {
     pub branch: String,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub extra_refspecs: Vec<String>,
     /// Optional account id to authenticate with. When omitted, the call
     /// falls back to the system git credential helpers / SSH agent.
     #[serde(default)]
@@ -1002,6 +1004,7 @@ pub async fn push(
         branch: input.branch,
         force: input.force,
         set_upstream: false,
+        extra_refspecs: input.extra_refspecs,
     };
     let repo_path = input.repo_path.clone();
     blocking(move || {
@@ -1631,7 +1634,9 @@ pub async fn bump_project_version(
             if cl.exists() {
                 let mut updated = false;
 
-                // First apply direct in-memory patch for local workspace packages
+                // Apply direct in-memory patch for local workspace packages.
+                // Avoid running `cargo check` here since it recompiles workspace crates
+                // and adds 10-40s of latency to every release.
                 if let Ok(c) = std::fs::read_to_string(&cl) {
                     if let Some(new_c) =
                         update_cargo_lock_version(&c, &local_packages, &new_version)
@@ -1639,21 +1644,6 @@ pub async fn bump_project_version(
                         if std::fs::write(&cl, new_c).is_ok() {
                             updated = true;
                         }
-                    }
-                }
-
-                // Also run `cargo check --offline` if cargo is available in PATH to ensure full formatting consistency
-                if let Some(parent_dir) = cl.parent() {
-                    let cargo_toml = parent_dir.join("Cargo.toml");
-                    if cargo_toml.exists() {
-                        let _ = gc::silent_command("cargo")
-                            .arg("check")
-                            .arg("--manifest-path")
-                            .arg(&cargo_toml)
-                            .arg("--offline")
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .status();
                     }
                 }
 
