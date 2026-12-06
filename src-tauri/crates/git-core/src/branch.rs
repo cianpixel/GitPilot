@@ -43,6 +43,7 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
 
         let upstream = name.as_deref().and_then(|n| resolve_upstream(r, n));
 
+        let mut upstream_counts = None;
         let (ahead, behind) = match (head.target(), upstream.as_deref()) {
             (Some(local), Some(upstream_ref)) => {
                 let upstream_oid = r
@@ -51,10 +52,14 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
                     .and_then(|o| o.peel(git2::ObjectType::Commit).ok())
                     .map(|o| o.id());
                 match upstream_oid {
-                    Some(upstream_oid) => r
-                        .graph_ahead_behind(local, upstream_oid)
-                        .map(|(a, b)| (a as u32, b as u32))
-                        .unwrap_or((0, 0)),
+                    Some(upstream_oid) => {
+                        let counts = r
+                            .graph_ahead_behind(local, upstream_oid)
+                            .map(|(a, b)| (a as u32, b as u32))
+                            .unwrap_or((0, 0));
+                        upstream_counts = Some((upstream_oid, counts));
+                        counts
+                    }
                     None => (0, 0),
                 }
             }
@@ -74,10 +79,15 @@ pub fn current(repo: &RepoHandle) -> GitResult<BranchInfo> {
                             .ok()
                             .map(|o| o.id());
                         match remote_oid {
-                            Some(remote_oid) => r
-                                .graph_ahead_behind(local, remote_oid)
-                                .map(|(a, b)| (a as u32, b as u32))
-                                .unwrap_or((0, 0)),
+                            Some(remote_oid) => match upstream_counts {
+                                Some((upstream_oid, counts)) if upstream_oid == remote_oid => {
+                                    counts
+                                }
+                                _ => r
+                                    .graph_ahead_behind(local, remote_oid)
+                                    .map(|(a, b)| (a as u32, b as u32))
+                                    .unwrap_or((0, 0)),
+                            },
                             None => (0, 0),
                         }
                     }
@@ -146,8 +156,6 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
         }
 
         let iter = r.branches(Some(BranchType::Remote))?;
-        let _seen_local: std::collections::HashSet<_> =
-            out.iter().map(|b| b.name.clone()).collect();
         for item in iter {
             let (branch, _flag) = item?;
             let full = branch.name()?.unwrap_or_default();
@@ -159,17 +167,15 @@ pub fn list(repo: &RepoHandle) -> GitResult<Vec<BranchSummary>> {
                 .or_else(|| full.strip_prefix("remotes/"))
                 .unwrap_or(full)
                 .to_string();
-            if false && _seen_local.contains(&name) {
-                continue;
-            }
             let oid = branch.get().target().map(|o| o.to_string());
-            let upstream = resolve_upstream(r, &name);
+            // Upstream is a local-branch setting. Looking it up for every remote
+            // ref repeatedly opens Git config in repositories with thousands of refs.
             out.push(BranchSummary {
                 name,
                 is_local: false,
                 is_current: false,
                 oid,
-                upstream,
+                upstream: None,
             });
         }
 
@@ -478,4 +484,118 @@ pub fn switch_branch(repo: &RepoHandle, input: SwitchBranchInput) -> GitResult<(
 
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(repo: &git2::Repository) -> git2::Oid {
+        let mut index = repo.index().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents: Vec<_> = parent.iter().collect();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "test",
+            &tree,
+            &parents,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn current_preserves_counts_for_shared_and_different_upstream_tips() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        let first = commit(&repo);
+        let second = commit(&repo);
+        let third = commit(&repo);
+        repo.reference("refs/heads/main", second, true, "test")
+            .unwrap();
+        repo.remote("origin", "https://example.com/repo.git")
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", first, true, "test")
+            .unwrap();
+        repo.find_branch("main", BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("origin/main"))
+            .unwrap();
+        let handle = RepoHandle::open(dir.path()).unwrap();
+
+        let info = current(&handle).unwrap();
+        assert_eq!((info.ahead, info.behind), (1, 0));
+        assert_eq!((info.unpushed, info.unpulled), (1, 0));
+
+        repo.remote("upstream", "https://example.com/other.git")
+            .unwrap();
+        repo.reference("refs/remotes/upstream/main", third, true, "test")
+            .unwrap();
+        repo.find_branch("main", BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("upstream/main"))
+            .unwrap();
+        let info = current(&handle).unwrap();
+        assert_eq!((info.ahead, info.behind), (0, 1));
+        assert_eq!((info.unpushed, info.unpulled), (1, 0));
+    }
+
+    #[test]
+    fn current_without_remote_keeps_unpushed_count() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        commit(&repo);
+        commit(&repo);
+        let info = current(&RepoHandle::open(dir.path()).unwrap()).unwrap();
+        assert_eq!((info.ahead, info.unpushed), (2, 2));
+        assert_eq!((info.behind, info.unpulled), (0, 0));
+    }
+
+    #[test]
+    fn list_preserves_local_upstream_with_many_remote_branches() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        let oid = commit(&repo);
+        repo.remote("origin", "https://example.com/repo.git")
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", oid, true, "test")
+            .unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+            true,
+            "test",
+        )
+        .unwrap();
+        repo.find_branch("main", BranchType::Local)
+            .unwrap()
+            .set_upstream(Some("origin/main"))
+            .unwrap();
+        for i in 0..1000 {
+            repo.reference(
+                &format!("refs/remotes/origin/feature-{i}"),
+                oid,
+                true,
+                "test",
+            )
+            .unwrap();
+        }
+
+        let branches = list(&RepoHandle::open(dir.path()).unwrap()).unwrap();
+        assert_eq!(branches.len(), 1002);
+        let local = branches.iter().find(|b| b.is_local).unwrap();
+        assert!(local.is_current);
+        assert_eq!(local.upstream.as_deref(), Some("refs/remotes/origin/main"));
+        assert!(branches
+            .iter()
+            .filter(|b| !b.is_local)
+            .all(|b| b.upstream.is_none()));
+        assert!(!branches.iter().any(|b| b.name.ends_with("/HEAD")));
+    }
 }

@@ -11,6 +11,7 @@ pub mod diff;
 pub mod history_ops;
 pub mod log;
 pub mod ops;
+pub mod remote_progress;
 pub mod search;
 pub mod show;
 pub mod status;

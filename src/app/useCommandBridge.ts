@@ -1,3 +1,4 @@
+import { notifyRemoteOperation } from "@/lib/remoteProgress";
 import { useEffect } from "react";
 import { usePaletteStore } from "@/app/palette";
 import { useSettingsStore } from "@/app/settings";
@@ -12,7 +13,6 @@ import { useWorktreeStore } from "@/features/worktrees/store";
 import * as ipc from "@/lib/ipc";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
-import { formatPushProgressDetail } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -218,18 +218,18 @@ export function useCommandBridge(onRefresh?: () => void) {
                 notify.error(tr("toolbar.notRepo", "This folder is not a Git repository"));
                 return;
               }
-              const fetchPromise = ipc.remote
+              const run = (operationId: string) => ipc.remote
                 .fetch({
+                  operation_id: operationId,
                   repo_path: activeRepo.path,
                   remote: "origin",
                   prune: true,
                   account_id: current?.id ?? null,
                 })
-                .then((res) => {
+                .finally(() => {
                   onRefresh?.();
-                  return res;
                 });
-              await notify.promise(fetchPromise, {
+              await notifyRemoteOperation("fetch", activeRepo.path, run, {
                 loading: tr("cmd.fetching", "Fetching…"),
                 success: tr("toolbar.fetched", "Fetched remote changes"),
                 error: tr("cmd.fetchFailed", "Fetch failed"),
@@ -255,19 +255,20 @@ export function useCommandBridge(onRefresh?: () => void) {
                 notify.error(tr("cmd.noBranch", "No branch to pull"));
                 return;
               }
-              const pullPromise = ipc.remote
+              const branchName = branch.name;
+              const run = (operationId: string) => ipc.remote
                 .pull({
+                  operation_id: operationId,
                   repo_path: activeRepo.path,
                   remote: "origin",
-                  branch: branch.name,
+                  branch: branchName,
                   fast_forward: false,
                   account_id: current?.id ?? null,
                 })
-                .then((res) => {
+                .finally(() => {
                   onRefresh?.();
-                  return res;
                 });
-              await notify.promise(pullPromise, {
+              await notifyRemoteOperation("pull", activeRepo.path, run, {
                 loading: tr("cmd.pulling", "Pulling…"),
                 success: tr("cmd.pulled", "Pulled"),
                 error: tr("cmd.pullFailed", "Pull failed"),
@@ -304,33 +305,26 @@ export function useCommandBridge(onRefresh?: () => void) {
                 );
                 return;
               }
-              const pushPromise = ipc.remote
+              const branchName = branch.name;
+              const run = (operationId: string) => ipc.remote
                 .push({
+                  operation_id: operationId,
                   repo_path: activeRepo.path,
                   remote: "origin",
-                  branch: branch.name,
+                  branch: branchName,
                   force: false,
                   account_id: current?.id ?? null,
                 })
-                .then((res) => {
+                .finally(() => {
                   onRefresh?.();
-                  return res;
                 });
-              await notify.promise(
-                pushPromise,
+              await notifyRemoteOperation(
+                "push", activeRepo.path, run,
                 {
                   loading: tr("cmd.pushing", "Pushing…"),
                   success: tr("cmd.pushed", "Pushed"),
                   error: tr("cmd.pushFailed", "Push failed"),
                 },
-                (updateLoading) =>
-                  ipc.onPushProgress((evt) => {
-                    if (evt.repo_path !== activeRepo.path) return;
-                    updateLoading(
-                      `${tr("cmd.pushing", "Pushing…")} ${evt.percentage}%`,
-                      formatPushProgressDetail(evt),
-                    );
-                  }),
               );
             } catch (_e) {
               // already toasted

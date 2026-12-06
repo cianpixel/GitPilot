@@ -389,9 +389,13 @@ export function ReleaseDialog({
     pushCancelledRef.current = true;
     setReleaseStep(t("release.stepCancelling", "Cancelling push…"));
     try {
-      await ipc.remote.cancelPush();
+      if (!await ipc.remote.cancelPush(repoPath)) {
+        pushCancelledRef.current = false;
+        setReleaseStep(t("release.stepPushing", "Pushing…"));
+      }
     } catch {
-      /* ignore */
+      pushCancelledRef.current = false;
+      notify.error(t("remoteProgress.cancelFailed", "Could not cancel the operation. Try again."));
     }
   }
 
@@ -463,7 +467,7 @@ export function ReleaseDialog({
                 account_id: accountId ?? null,
               });
             } catch (pushErr) {
-              if (pushCancelledRef.current) {
+              if (pushCancelledRef.current || (typeof pushErr === "object" && pushErr !== null && "kind" in pushErr && pushErr.kind === "Cancelled")) {
                 throw pushErr;
               }
               // Fallback: if branch push fails (e.g. non-fast-forward), still push the tag
@@ -485,26 +489,13 @@ export function ReleaseDialog({
             });
           }
 
-          if (pushCancelledRef.current) {
-            notify.info(
-              t(
-                "release.pushCancelled",
-                "Cancelled pushing {{tag}} to remote. Local tag and commit were kept.",
-                { tag },
-              ),
-            );
-            void loadTags();
-            onReleased?.();
-            return;
-          }
-
           // Close modal immediately before triggering background UI refresh
           onClose();
           notify.success(t("release.pushedTag", "Pushed tag {{tag}} to {{remote}}", { tag, remote: remoteName }));
           onReleased?.();
           return;
         } catch (e) {
-          if (pushCancelledRef.current) {
+          if (typeof e === "object" && e !== null && "kind" in e && e.kind === "Cancelled") {
             notify.info(
               t(
                 "release.pushCancelled",

@@ -65,6 +65,7 @@ import { useCommandBridge } from "@/app/useCommandBridge";
 import i18n from "@/lib/i18n";
 import type { DiffTarget } from "@/lib/ipc";
 import * as ipc from "@/lib/ipc";
+import { createRepoRefreshQueue } from "@/lib/repoActivity";
 import { cn, normalizePath } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 
@@ -644,29 +645,27 @@ export default function App() {
 
   // Listen for native file system changes (debounced & suppressing internal action echoes)
   useEffect(() => {
+    if (!activeRepo?.path) return;
     let unlisten: (() => void) | null = null;
-    let timer: number | null = null;
+    let disposed = false;
+    const refreshQueue = createRepoRefreshQueue({
+      repoPath: activeRepo.path,
+      isActionEcho: () => Date.now() - lastActionRefreshTimeRef.current < 800,
+      refresh: () => setRefreshKey((k) => k + 1),
+    });
 
     ipc.onRepoFsChange((event) => {
-      if (activeRepo?.path && event.repo_path === activeRepo.path) {
-        // If an explicit GitPilot action (discard, commit, stage) refreshed within the last 800ms,
-        // this incoming FS change is just the OS echo of that action — ignore it.
-        if (Date.now() - lastActionRefreshTimeRef.current < 800) {
-          return;
-        }
-
-        if (timer !== null) window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          setRefreshKey((k) => k + 1);
-          timer = null;
-        }, 200);
+      if (!disposed && normalizePath(event.repo_path) === normalizePath(activeRepo.path)) {
+        refreshQueue.request();
       }
     }).then((u) => {
-      unlisten = u;
+      if (disposed) u();
+      else unlisten = u;
     });
 
     return () => {
-      if (timer !== null) window.clearTimeout(timer);
+      disposed = true;
+      refreshQueue.dispose();
       unlisten?.();
     };
   }, [activeRepo?.path]);

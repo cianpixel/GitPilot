@@ -46,38 +46,52 @@ export const notify = {
    *   what went wrong.
    */
   promise: <T,>(
-    p: Promise<T>,
+    p: Promise<T> | (() => Promise<T>),
     msgs: {
       loading: string;
       success: string | ((value: T) => string);
       error: string | ((error: unknown) => string);
+      cancelled?: string;
     },
     onProgressSetup?: (
       updateLoading: (text: string, description?: string) => void,
     ) => Promise<(() => void) | void> | (() => void) | void,
+    loadingOptions?: { action: { label: string; onClick: (event: { preventDefault: () => void }) => void } },
   ) => {
-    const id = toast.loading(msgs.loading);
+    const id = toast.loading(msgs.loading, loadingOptions);
     let unlisten: (() => void) | void | undefined;
-    if (onProgressSetup) {
-      const updateLoading = (text: string, description?: string) => {
-        toast.loading(text, { id, description });
-      };
-      Promise.resolve(onProgressSetup(updateLoading)).then((cleanup) => {
-        if (typeof cleanup === "function") {
-          unlisten = cleanup;
-        }
+    let settled = false;
+    const setup = Promise.resolve().then(async () => {
+      if (!onProgressSetup) return;
+      const cleanup = await onProgressSetup((text, description) => {
+        if (settled) return;
+        toast.loading(text, { id, description, ...loadingOptions });
       });
-    }
-    return p
+      if (typeof cleanup === "function") {
+        if (settled) cleanup();
+        else unlisten = cleanup;
+      }
+    }).catch(() => {
+      // Progress is best-effort; a listener failure must not block the operation.
+    });
+    // Factories subscribe before invoking Git, so short operations lose no events.
+    const operation = typeof p === "function" ? setup.then(p) : p;
+    return operation
       .then((value) => {
+        settled = true;
         if (typeof unlisten === "function") unlisten();
         const title =
           typeof msgs.success === "function" ? msgs.success(value) : msgs.success;
-        toast.success(title, { id, description: undefined });
+        toast.success(title, { id, description: undefined, action: undefined });
         return value;
       })
       .catch((err) => {
+        settled = true;
         if (typeof unlisten === "function") unlisten();
+        if (msgs.cancelled && typeof err === "object" && err !== null && "kind" in err && err.kind === "Cancelled") {
+          toast.info(msgs.cancelled, { id, description: undefined, action: undefined });
+          throw err;
+        }
         const reason = notify.getErrorMessage(err);
         const errVal =
           typeof msgs.error === "function" ? msgs.error(err) : msgs.error;
@@ -85,6 +99,7 @@ export const notify = {
         toast.error(title, {
           id,
           description: reason,
+          action: undefined,
         });
         throw err;
       });

@@ -9,7 +9,7 @@ use gitpilot_git_core as gc;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 /// Resolve HTTPS credentials for a remote operation by loading the user's
@@ -855,8 +855,11 @@ fn kill_process_tree(pid: u32) {
 
 #[tauri::command]
 pub async fn branch_info(repo_path: String) -> CommandResult<gc::BranchInfo> {
-    let handle = gc::RepoHandle::open(&repo_path)?;
-    Ok(gc::branch::current(&handle)?)
+    blocking(move || -> CommandResult<_> {
+        let handle = gc::RepoHandle::open(&repo_path)?;
+        Ok(gc::branch::current(&handle)?)
+    })
+    .await
 }
 
 // ----- Per-repo git config (user.name / user.email) + remotes -----
@@ -969,6 +972,7 @@ pub struct RemoteBranchInput {
 #[derive(Debug, Deserialize)]
 pub struct PushInput {
     pub repo_path: String,
+    pub operation_id: Option<String>,
     pub remote: String,
     pub branch: String,
     #[serde(default)]
@@ -992,53 +996,86 @@ pub struct PushProgressPayload {
 }
 
 #[tauri::command]
-pub async fn push(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    input: PushInput,
-) -> CommandResult<gc::PushResult> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
-    let opts = gc::PushOpts {
-        remote: input.remote,
-        branch: input.branch,
-        force: input.force,
-        set_upstream: false,
-        extra_refspecs: input.extra_refspecs,
-    };
-    let repo_path = input.repo_path.clone();
-    blocking(move || {
-        gc::ops::push_with_progress(
+pub async fn push(app: AppHandle, input: PushInput) -> CommandResult<gc::PushResult> {
+    let registration = gc::remote_progress::RemoteOperation::register(
+        input.repo_path.clone(),
+        input
+            .operation_id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string()),
+    )?;
+    blocking(move || -> CommandResult<_> {
+        let operation = registration;
+        let cancellation = operation.cancellation.clone();
+        cancellation.check()?;
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        let creds =
+            resolve_credentials(app.state::<AppState>().inner(), input.account_id.as_deref());
+        let opts = gc::PushOpts {
+            remote: input.remote,
+            branch: input.branch,
+            force: input.force,
+            set_upstream: false,
+            extra_refspecs: input.extra_refspecs,
+        };
+        let repo_path = input.repo_path;
+        let operation_id = input.operation_id;
+        Ok(gc::ops::push_with_control(
             &handle,
             opts,
             &creds,
-            move |current, total, bytes, stage| {
-                let percentage = (current * 100).checked_div(total).unwrap_or(0);
+            cancellation,
+            move |progress| {
                 let _ = app.emit(
                     "repo://push-progress",
                     PushProgressPayload {
                         repo_path: repo_path.clone(),
-                        current,
-                        total,
-                        bytes,
-                        percentage,
-                        stage: stage.to_string(),
+                        current: progress.current,
+                        total: progress.total,
+                        bytes: progress.bytes,
+                        percentage: progress.percentage.unwrap_or(0),
+                        stage: format!("{:?}", progress.stage),
+                    },
+                );
+                let _ = app.emit(
+                    "repo://remote-progress",
+                    RemoteProgressPayload {
+                        repo_path: repo_path.clone(),
+                        operation_id: operation_id.clone(),
+                        operation: "push",
+                        progress,
                     },
                 );
             },
-        )
+        )?)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn cancel_push() -> CommandResult<bool> {
-    Ok(gc::ops::cancel_active_push())
+pub async fn cancel_remote_operation(
+    repo_path: String,
+    operation_id: String,
+) -> CommandResult<bool> {
+    Ok(gc::remote_progress::cancel_operation(
+        &repo_path,
+        &operation_id,
+    ))
+}
+
+#[derive(Debug, Serialize, Clone)]
+struct RemoteProgressPayload {
+    repo_path: String,
+    operation_id: Option<String>,
+    operation: &'static str,
+    #[serde(flatten)]
+    progress: gc::remote_progress::RemoteProgress,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct FetchInput {
     pub repo_path: String,
+    pub operation_id: Option<String>,
     pub remote: String,
     pub refspec: Option<String>,
     #[serde(default = "default_true")]
@@ -1058,24 +1095,54 @@ fn default_tag_mode() -> String {
 }
 
 #[tauri::command]
-pub async fn fetch(
-    state: State<'_, AppState>,
-    input: FetchInput,
-) -> CommandResult<gc::FetchResult> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
-    let opts = gc::FetchOpts {
-        remote: input.remote,
-        refspec: input.refspec,
-        prune: input.prune,
-        tags: input.tags,
-    };
-    blocking(move || gc::ops::fetch(&handle, opts, &creds)).await
+pub async fn fetch(app: AppHandle, input: FetchInput) -> CommandResult<gc::FetchResult> {
+    let registration = gc::remote_progress::RemoteOperation::register(
+        input.repo_path.clone(),
+        input
+            .operation_id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string()),
+    )?;
+    blocking(move || -> CommandResult<_> {
+        let operation = registration;
+        let cancellation = operation.cancellation.clone();
+        cancellation.check()?;
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        let creds =
+            resolve_credentials(app.state::<AppState>().inner(), input.account_id.as_deref());
+        let opts = gc::FetchOpts {
+            remote: input.remote,
+            refspec: input.refspec,
+            prune: input.prune,
+            tags: input.tags,
+        };
+        let repo_path = input.repo_path;
+        let operation_id = input.operation_id;
+        Ok(gc::ops::fetch_with_control(
+            &handle,
+            opts,
+            &creds,
+            cancellation,
+            move |progress| {
+                let _ = app.emit(
+                    "repo://remote-progress",
+                    RemoteProgressPayload {
+                        repo_path: repo_path.clone(),
+                        operation_id: operation_id.clone(),
+                        operation: "fetch",
+                        progress,
+                    },
+                );
+            },
+        )?)
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize)]
 pub struct PullInput {
     pub repo_path: String,
+    pub operation_id: Option<String>,
     pub remote: String,
     pub branch: String,
     #[serde(default = "default_true")]
@@ -1086,15 +1153,47 @@ pub struct PullInput {
 }
 
 #[tauri::command]
-pub async fn pull(state: State<'_, AppState>, input: PullInput) -> CommandResult<gc::PullResult> {
-    let handle = gc::RepoHandle::open(&input.repo_path)?;
-    let creds = resolve_credentials(state.inner(), input.account_id.as_deref());
-    let opts = gc::PullOptions {
-        remote: input.remote,
-        branch: input.branch,
-        fast_forward: input.fast_forward,
-    };
-    blocking(move || gc::ops::pull(&handle, opts, &creds)).await
+pub async fn pull(app: AppHandle, input: PullInput) -> CommandResult<gc::PullResult> {
+    let registration = gc::remote_progress::RemoteOperation::register(
+        input.repo_path.clone(),
+        input
+            .operation_id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string()),
+    )?;
+    blocking(move || -> CommandResult<_> {
+        let operation = registration;
+        let cancellation = operation.cancellation.clone();
+        cancellation.check()?;
+        let handle = gc::RepoHandle::open(&input.repo_path)?;
+        let creds =
+            resolve_credentials(app.state::<AppState>().inner(), input.account_id.as_deref());
+        let opts = gc::PullOptions {
+            remote: input.remote,
+            branch: input.branch,
+            fast_forward: input.fast_forward,
+        };
+        let repo_path = input.repo_path;
+        let operation_id = input.operation_id;
+        Ok(gc::ops::pull_with_control(
+            &handle,
+            opts,
+            &creds,
+            cancellation,
+            move |progress| {
+                let _ = app.emit(
+                    "repo://remote-progress",
+                    RemoteProgressPayload {
+                        repo_path: repo_path.clone(),
+                        operation_id: operation_id.clone(),
+                        operation: "pull",
+                        progress,
+                    },
+                );
+            },
+        )?)
+    })
+    .await
 }
 
 // ----- Reset / Clean -----

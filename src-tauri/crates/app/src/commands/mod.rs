@@ -49,6 +49,9 @@ pub enum CommandError {
 
     #[error("push failed: {0}")]
     Push(String),
+
+    #[error("operation cancelled")]
+    Cancelled,
 }
 
 impl From<std::io::Error> for CommandError {
@@ -60,6 +63,7 @@ impl From<std::io::Error> for CommandError {
 impl From<gitpilot_git_core::GitError> for CommandError {
     fn from(e: gitpilot_git_core::GitError) -> Self {
         match e {
+            gitpilot_git_core::GitError::Cancelled => Self::Cancelled,
             gitpilot_git_core::GitError::NotARepository(_) => Self::Git("not a git repo".into()),
             other => Self::Git(other.to_string()),
         }
