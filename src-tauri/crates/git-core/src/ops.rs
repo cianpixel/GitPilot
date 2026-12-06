@@ -1,6 +1,9 @@
 //! Higher-level mutating operations: stage/unstage, commit, push, fetch,
 //! pull, reset, clean, stash.
 
+use crate::remote_progress::{
+    run_git_with_progress, ProgressReporter, RemoteCancellation, RemoteProgress, RemoteStage,
+};
 use crate::{GitError, GitResult, RepoHandle};
 use git2::{
     build::{CheckoutBuilder, RepoBuilder},
@@ -557,32 +560,6 @@ pub fn push(repo: &RepoHandle, opts: PushOpts, creds: &Credentials) -> GitResult
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-static ACTIVE_PUSH_PID: AtomicU32 = AtomicU32::new(0);
-
-pub fn cancel_active_push() -> bool {
-    let pid = ACTIVE_PUSH_PID.swap(0, Ordering::SeqCst);
-    if pid != 0 {
-        tracing::info!(
-            "[GitPilot BE] 🛑 Cancelling active push process PID: {}",
-            pid
-        );
-        #[cfg(target_os = "windows")]
-        {
-            let _ = crate::silent_command("taskkill")
-                .args(["/F", "/T", "/PID", &pid.to_string()])
-                .output();
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = crate::silent_command("kill")
-                .args(["-9", &pid.to_string()])
-                .output();
-        }
-        return true;
-    }
-    false
-}
-
 pub fn push_with_progress<F>(
     repo: &RepoHandle,
     opts: PushOpts,
@@ -592,6 +569,37 @@ pub fn push_with_progress<F>(
 where
     F: FnMut(usize, usize, usize, &str) + Send + 'static,
 {
+    push_with_control(
+        repo,
+        opts,
+        creds,
+        Arc::new(RemoteCancellation::default()),
+        move |progress| {
+            let stage = match progress.stage {
+                RemoteStage::CountingObjects => "Counting objects",
+                RemoteStage::CompressingObjects => "Compressing objects",
+                RemoteStage::WritingObjects => "Writing objects",
+                RemoteStage::ProcessingRemote => "Processing remote",
+                _ => "Pushing",
+            };
+            on_progress(progress.current, progress.total, progress.bytes, stage);
+        },
+    )
+}
+
+pub fn push_with_control(
+    repo: &RepoHandle,
+    opts: PushOpts,
+    creds: &Credentials,
+    cancellation: Arc<RemoteCancellation>,
+    on_progress: impl FnMut(RemoteProgress) + Send + 'static,
+) -> GitResult<PushResult> {
+    cancellation.check()?;
+    let reporter = Arc::new(Mutex::new(ProgressReporter::new(on_progress)));
+    reporter
+        .lock()
+        .unwrap()
+        .emit(RemoteStage::Connecting, 0, 0, 0);
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
@@ -622,8 +630,15 @@ where
 
         cmd.arg("push").arg(&opts.remote);
 
-        let refspec = if opts.branch.starts_with("refs/") {
-            opts.branch.clone()
+        let refspec = if opts.branch.starts_with("refs/")
+            || opts.branch.starts_with(':')
+            || opts.branch.starts_with('+')
+        {
+            if opts.force && !opts.branch.starts_with('+') && !opts.branch.starts_with(':') {
+                format!("+{}", opts.branch)
+            } else {
+                opts.branch.clone()
+            }
         } else if opts.force {
             format!("+refs/heads/{}:refs/heads/{}", opts.branch, opts.branch)
         } else {
@@ -646,97 +661,54 @@ where
                     .is_some())
             })
             .unwrap_or(false);
-        if opts.set_upstream || !has_upstream {
+        if !opts.branch.starts_with("refs/tags/")
+            && !opts.branch.starts_with(':')
+            && (opts.set_upstream || !has_upstream)
+        {
             cmd.arg("-u");
         }
         cmd.current_dir(&workdir);
-        cmd.stderr(std::process::Stdio::piped());
-
-        if let Ok(mut child) = cmd.spawn() {
-            let pid = child.id();
-            ACTIVE_PUSH_PID.store(pid, Ordering::SeqCst);
-
-            if let Some(stderr) = child.stderr.take() {
-                use std::io::BufRead;
-                let mut reader = std::io::BufReader::new(stderr);
-                let mut buf = Vec::new();
-                while let Ok(n) = reader.read_until(b'\r', &mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let line = String::from_utf8_lossy(&buf);
-                    let stage = if line.contains("Writing objects:") {
-                        "Writing objects"
-                    } else if line.contains("Counting objects:") {
-                        "Counting objects"
-                    } else if line.contains("Compressing objects:") {
-                        "Compressing objects"
-                    } else if line.contains("Total ") {
-                        "Processing"
+        let native = run_git_with_progress(&mut cmd, reporter.clone(), cancellation.clone());
+        if matches!(native, Err(GitError::Cancelled)) {
+            return Err(GitError::Cancelled);
+        }
+        if let Ok(out) = native {
+            if !out.status.success() {
+                return Err(GitError::Push(
+                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                ));
+            }
+            let local_oid = repo
+                .with(|r| {
+                    let refname = if opts.branch.starts_with("refs/") {
+                        opts.branch.clone()
                     } else {
-                        "Pushing"
+                        format!("refs/heads/{}", opts.branch)
                     };
-                    if let Some(open) = line.find('(') {
-                        if let Some(slash) = line[open..].find('/') {
-                            if let Some(close) = line[open + slash..].find(')') {
-                                let curr_str = line[open + 1..open + slash].trim();
-                                let tot_str = line[open + slash + 1..open + slash + close].trim();
-                                if let (Ok(c), Ok(t)) =
-                                    (curr_str.parse::<usize>(), tot_str.parse::<usize>())
-                                {
-                                    if t > 0 {
-                                        on_progress(c, t, 0, stage);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    buf.clear();
-                }
-            }
-
-            let out = child.wait_with_output();
-            ACTIVE_PUSH_PID.store(0, Ordering::SeqCst);
-
-            if let Ok(out) = out {
-                if out.status.success() {
-                    let local_oid = repo
-                        .with(|r| {
-                            Ok(r.refname_to_id(&format!("refs/heads/{}", opts.branch))
-                                .ok()
-                                .map(|o| o.to_string()))
-                        })
-                        .unwrap_or(None);
-                    tracing::info!(
-                        "[GitPilot BE] ✅ Push completed via Native Git CLI (git push {} {}) in {:?}",
-                        opts.remote,
-                        refspec,
-                        start_time.elapsed()
-                    );
-                    return Ok(PushResult {
-                        updated_refs: vec![UpdatedRef {
-                            ref_name: format!("refs/heads/{}", opts.branch),
-                            local_oid,
-                            remote_oid: None,
-                            rejection: None,
-                        }],
-                    });
-                } else {
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    if stderr.contains("killed")
-                        || stderr.contains("terminated")
-                        || !out.status.success()
-                    {
-                        tracing::warn!(
-                            "[GitPilot BE] 🛑 Push process was cancelled or failed: {stderr}"
-                        );
-                    }
-                }
-            }
+                    Ok(r.refname_to_id(&refname).ok().map(|oid| oid.to_string()))
+                })
+                .unwrap_or(None);
+            tracing::info!(
+                "Push completed via Native Git CLI in {:?}",
+                start_time.elapsed()
+            );
+            return Ok(PushResult {
+                updated_refs: vec![UpdatedRef {
+                    ref_name: if opts.branch.starts_with("refs/") {
+                        opts.branch
+                    } else {
+                        format!("refs/heads/{}", opts.branch)
+                    },
+                    local_oid,
+                    remote_oid: None,
+                    rejection: None,
+                }],
+            });
         }
     }
 
-    repo.with(|r| {
+    cancellation.check()?;
+    let result = repo.with(|r| {
         tracing::info!(
             "Starting push: remote={}, branch={}, force={}, set_upstream={}",
             opts.remote,
@@ -749,10 +721,13 @@ where
         let shallow_path = r.path().join("shallow");
         if shallow_path.exists() {
             tracing::info!("Repository is shallow, attempting to unshallow...");
-            let status = crate::silent_command("git")
-                .args(["fetch", "--unshallow"])
-                .current_dir(r.path())
-                .output();
+            let status = run_git_with_progress(
+                crate::silent_command("git")
+                    .args(["fetch", "--unshallow", "--progress"])
+                    .current_dir(r.path()),
+                reporter.clone(),
+                cancellation.clone(),
+            );
 
             match status {
                 Ok(output) if output.status.success() => {
@@ -775,6 +750,7 @@ where
             tracing::info!("Repository is not shallow");
         }
 
+        cancellation.check()?;
         let mut remote = r.find_remote(&opts.remote).map_err(|e| {
             tracing::error!("Failed to find remote {}: {}", opts.remote, e);
             GitError::Invalid(format!("remote '{}' not found", opts.remote))
@@ -847,13 +823,29 @@ where
             },
         );
 
-        let progress_cb = Arc::new(Mutex::new(on_progress));
+        let transfer_reporter = reporter.clone();
         remote_cb.push_transfer_progress(move |current, total, bytes| {
-            if let Ok(mut cb) = progress_cb.lock() {
-                cb(current, total, bytes, "Writing objects");
+            let mut reporter = transfer_reporter.lock().unwrap();
+            reporter.emit(RemoteStage::WritingObjects, current, total, bytes);
+            if current == total {
+                reporter.emit(RemoteStage::ProcessingRemote, 0, 0, bytes);
             }
         });
-
+        let negotiation_cancellation = cancellation.clone();
+        remote_cb.push_negotiation(move |_| {
+            if negotiation_cancellation.is_requested() {
+                Err(git2::Error::from_str("operation cancelled"))
+            } else {
+                Ok(())
+            }
+        });
+        let sideband_reporter = reporter.clone();
+        let sideband_cancellation = cancellation.clone();
+        remote_cb.sideband_progress(move |message| {
+            sideband_reporter.lock().unwrap().record(message);
+            !sideband_cancellation.is_requested()
+        });
+        cancellation.check()?;
         let mut push_opts = GitPushOpts::default();
         push_opts.remote_callbacks(remote_cb);
 
@@ -979,7 +971,9 @@ where
         Ok(PushResult {
             updated_refs: ref_updates_collected,
         })
-    })
+    });
+    cancellation.check()?;
+    result
 }
 
 // ----- Fetch -----
@@ -1008,6 +1002,37 @@ pub struct RefUpdate {
 }
 
 pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResult<FetchResult> {
+    fetch_with_progress(repo, opts, creds, |_| {})
+}
+
+pub fn fetch_with_progress(
+    repo: &RepoHandle,
+    opts: FetchOpts,
+    creds: &Credentials,
+    on_progress: impl FnMut(RemoteProgress) + Send + 'static,
+) -> GitResult<FetchResult> {
+    fetch_with_control(
+        repo,
+        opts,
+        creds,
+        Arc::new(RemoteCancellation::default()),
+        on_progress,
+    )
+}
+
+pub fn fetch_with_control(
+    repo: &RepoHandle,
+    opts: FetchOpts,
+    creds: &Credentials,
+    cancellation: Arc<RemoteCancellation>,
+    on_progress: impl FnMut(RemoteProgress) + Send + 'static,
+) -> GitResult<FetchResult> {
+    cancellation.check()?;
+    let reporter = Arc::new(Mutex::new(ProgressReporter::new(on_progress)));
+    reporter
+        .lock()
+        .unwrap()
+        .emit(RemoteStage::Connecting, 0, 0, 0);
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
@@ -1036,7 +1061,7 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
             }
         }
 
-        cmd.arg("fetch").arg(&opts.remote);
+        cmd.arg("fetch").arg("--progress").arg(&opts.remote);
         if opts.prune {
             cmd.arg("--prune");
         }
@@ -1045,7 +1070,20 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
         }
         cmd.current_dir(&workdir);
 
-        if let Ok(out) = cmd.output() {
+        match opts.tags.as_str() {
+            "all" => {
+                cmd.arg("--tags");
+            }
+            "none" => {
+                cmd.arg("--no-tags");
+            }
+            _ => {}
+        }
+        let native = run_git_with_progress(&mut cmd, reporter.clone(), cancellation.clone());
+        if matches!(native, Err(GitError::Cancelled)) {
+            return Err(GitError::Cancelled);
+        }
+        if let Ok(out) = native {
             if out.status.success() {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let messages: Vec<String> = stderr
@@ -1071,10 +1109,14 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
                     },
                 });
             }
+            return Err(GitError::Invalid(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
         }
     }
 
-    repo.with(|r| {
+    cancellation.check()?;
+    let result = repo.with(|r| {
         let mut remote = r
             .find_remote(&opts.remote)
             .map_err(|_| GitError::Invalid(format!("remote '{}' not found", opts.remote)))?;
@@ -1099,7 +1141,10 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
             remote_cb = cb;
         }
         let progress_cb = Arc::clone(&progress);
+        let sideband_reporter = reporter.clone();
+        let sideband_cancellation = cancellation.clone();
         remote_cb.sideband_progress(move |msg| {
+            sideband_reporter.lock().unwrap().record(msg);
             if let Ok(s) = std::str::from_utf8(msg) {
                 let trimmed = s.trim();
                 if !trimmed.is_empty() {
@@ -1110,26 +1155,35 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
                         .push(trimmed.to_string());
                 }
             }
-            true
+            !sideband_cancellation.is_requested()
         });
         let progress_tp = Arc::clone(&progress);
+        let transfer_reporter = reporter.clone();
+        let transfer_cancellation = cancellation.clone();
         remote_cb.transfer_progress(move |p| {
+            transfer_reporter.lock().unwrap().transfer(&p);
             let mut g = progress_tp.lock().unwrap();
             g.total_objects = Some(p.total_objects());
             g.indexed_objects = p.indexed_objects();
             g.received_objects = p.received_objects();
             g.total_deltas = Some(p.total_deltas());
-            true
+            !transfer_cancellation.is_requested()
         });
         let ref_updates_cb = Arc::clone(&ref_updates);
+        let refs_reporter = reporter.clone();
+        let refs_cancellation = cancellation.clone();
         remote_cb.update_tips(move |refname, old, new| {
+            refs_reporter
+                .lock()
+                .unwrap()
+                .emit(RemoteStage::UpdatingRefs, 0, 0, 0);
             ref_updates_cb.lock().unwrap().push(RefUpdate {
                 name: refname.to_string(),
                 old_oid: Some(old.to_string()),
                 new_oid: Some(new.to_string()),
                 read_only: refname.starts_with("refs/tags/"),
             });
-            true
+            !refs_cancellation.is_requested()
         });
 
         let mut fetch_opts = FetchOptions::default();
@@ -1172,7 +1226,9 @@ pub fn fetch(repo: &RepoHandle, opts: FetchOpts, creds: &Credentials) -> GitResu
             ref_updates: collected_updates,
             progress: collected_progress,
         })
-    })
+    });
+    cancellation.check()?;
+    result
 }
 
 // ----- Pull -----
@@ -1184,6 +1240,37 @@ pub struct PullResult {
 }
 
 pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitResult<PullResult> {
+    pull_with_progress(repo, opts, creds, |_| {})
+}
+
+pub fn pull_with_progress(
+    repo: &RepoHandle,
+    opts: PullOptions,
+    creds: &Credentials,
+    on_progress: impl FnMut(RemoteProgress) + Send + 'static,
+) -> GitResult<PullResult> {
+    pull_with_control(
+        repo,
+        opts,
+        creds,
+        Arc::new(RemoteCancellation::default()),
+        on_progress,
+    )
+}
+
+pub fn pull_with_control(
+    repo: &RepoHandle,
+    opts: PullOptions,
+    creds: &Credentials,
+    cancellation: Arc<RemoteCancellation>,
+    on_progress: impl FnMut(RemoteProgress) + Send + 'static,
+) -> GitResult<PullResult> {
+    cancellation.check()?;
+    let reporter = Arc::new(Mutex::new(ProgressReporter::new(on_progress)));
+    reporter
+        .lock()
+        .unwrap()
+        .emit(RemoteStage::Connecting, 0, 0, 0);
     let start_time = std::time::Instant::now();
 
     if let Ok(Some(workdir)) = repo.with(|r| Ok(r.workdir().map(|p| p.to_path_buf()))) {
@@ -1212,13 +1299,23 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
             }
         }
 
-        cmd.args(["pull", &opts.remote, &opts.branch]);
+        cmd.args([
+            "pull",
+            "--progress",
+            "--no-stat",
+            &opts.remote,
+            &opts.branch,
+        ]);
         if opts.fast_forward {
             cmd.arg("--ff-only");
         }
         cmd.current_dir(&workdir);
 
-        if let Ok(out) = cmd.output() {
+        let native = run_git_with_progress(&mut cmd, reporter.clone(), cancellation.clone());
+        if matches!(native, Err(GitError::Cancelled)) {
+            return Err(GitError::Cancelled);
+        }
+        if let Ok(out) = native {
             if out.status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 let summary = stdout
@@ -1235,14 +1332,18 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
                 );
 
                 return Ok(PullResult {
-                    ff: summary.contains("Fast-forward"),
+                    ff: stdout.lines().any(|line| line.trim() == "Fast-forward"),
                     summary,
                 });
             }
+            return Err(GitError::Invalid(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
         }
     }
 
-    repo.with(|r| {
+    cancellation.check()?;
+    let result = repo.with(|r| {
         let mut remote = r.find_remote(&opts.remote)?;
 
         let refspec_owned: String;
@@ -1260,6 +1361,19 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
             remote_cb = cb;
         }
 
+        let transfer_reporter = reporter.clone();
+        let transfer_cancellation = cancellation.clone();
+        remote_cb.transfer_progress(move |p| {
+            transfer_reporter.lock().unwrap().transfer(&p);
+            !transfer_cancellation.is_requested()
+        });
+        let sideband_reporter = reporter.clone();
+        let sideband_cancellation = cancellation.clone();
+        remote_cb.sideband_progress(move |msg| {
+            sideband_reporter.lock().unwrap().record(msg);
+            !sideband_cancellation.is_requested()
+        });
+
         let mut fetch_opts = FetchOptions::default();
         fetch_opts.remote_callbacks(remote_cb);
         fetch_opts.update_fetchhead(true);
@@ -1270,6 +1384,8 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
             .fetch(&specs, Some(&mut fetch_opts), None)
             .map_err(GitError::Git2)?;
 
+        cancellation.check()?;
+        reporter.lock().unwrap().emit(RemoteStage::Merging, 0, 0, 0);
         let tracking_ref = format!("refs/remotes/{}/{}", opts.remote, opts.branch);
         let fetch_head = r.revparse_single(&tracking_ref)?.peel_to_commit()?;
         let head = r.head()?.peel_to_commit()?;
@@ -1341,7 +1457,9 @@ pub fn pull(repo: &RepoHandle, opts: PullOptions, creds: &Credentials) -> GitRes
         }
 
         Err(GitError::Invalid("Cannot pull: nothing to merge.".into()))
-    })
+    });
+    cancellation.check()?;
+    result
 }
 
 // ----- Reset -----
@@ -2436,6 +2554,321 @@ mod tests {
     use super::*;
     use crate::diff::{diff, DiffStatus, DiffTarget};
     use tempfile::TempDir;
+
+    fn progress_test_commit(repo: &git2::Repository, content: &str) -> git2::Oid {
+        std::fs::write(repo.workdir().unwrap().join("file.txt"), content).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("file.txt")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        let parent = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
+        let parents: Vec<_> = parent.iter().collect();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            content,
+            &tree,
+            &parents,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn cancel_stalled_native_remote_operations_preserves_working_edits() {
+        use std::net::TcpListener;
+        use std::time::{Duration, Instant};
+        for operation in ["fetch", "pull", "push"] {
+            let dir = TempDir::new().unwrap();
+            let repo = git2::Repository::init(dir.path()).unwrap();
+            repo.set_head("refs/heads/main").unwrap();
+            let original = progress_test_commit(&repo, "committed");
+            std::fs::write(dir.path().join("file.txt"), "unsaved local edit").unwrap();
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            server.set_nonblocking(true).unwrap();
+            let remote_url = format!("http://{}/repo.git", server.local_addr().unwrap());
+            repo.remote("origin", &remote_url).unwrap();
+            repo.config().unwrap().set_str("http.proxy", "").unwrap();
+            let cancellation = Arc::new(RemoteCancellation::default());
+            let token = cancellation.clone();
+            let (done, wait_done) = std::sync::mpsc::channel();
+            // Accept the actual Git HTTP child, but never send a response/progress.
+            let server_thread = std::thread::spawn(move || {
+                let start = Instant::now();
+                loop {
+                    if let Ok((connection, _)) = server.accept() {
+                        std::thread::sleep(Duration::from_millis(50));
+                        token.request();
+                        let _ = wait_done.recv_timeout(Duration::from_secs(5));
+                        drop(connection);
+                        return true;
+                    }
+                    if start.elapsed() > Duration::from_secs(5) {
+                        token.request();
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+            let handle = RepoHandle::open(dir.path()).unwrap();
+            let start = Instant::now();
+            let cancelled = if operation == "pull" {
+                matches!(
+                    pull_with_control(
+                        &handle,
+                        PullOptions {
+                            remote: "origin".into(),
+                            branch: "main".into(),
+                            fast_forward: true,
+                        },
+                        &Credentials::default(),
+                        cancellation,
+                        |_| {}
+                    ),
+                    Err(GitError::Cancelled)
+                )
+            } else if operation == "push" {
+                matches!(
+                    push_with_control(
+                        &handle,
+                        PushOpts {
+                            remote: "origin".into(),
+                            branch: "main".into(),
+                            force: false,
+                            set_upstream: false,
+                            extra_refspecs: vec![],
+                        },
+                        &Credentials::default(),
+                        cancellation,
+                        |_| {}
+                    ),
+                    Err(GitError::Cancelled)
+                )
+            } else {
+                matches!(
+                    fetch_with_control(
+                        &handle,
+                        FetchOpts {
+                            remote: "origin".into(),
+                            refspec: None,
+                            prune: true,
+                            tags: "auto".into(),
+                        },
+                        &Credentials::default(),
+                        cancellation,
+                        |_| {}
+                    ),
+                    Err(GitError::Cancelled)
+                )
+            };
+            let _ = done.send(());
+            assert!(
+                server_thread.join().unwrap(),
+                "Git must reach the test remote"
+            );
+            assert!(
+                cancelled,
+                "cancellation must not fall back and retry the operation"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "cancel must interrupt an idle connection"
+            );
+            assert_eq!(repo.head().unwrap().target(), Some(original));
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("file.txt")).unwrap(),
+                "unsaved local edit"
+            );
+        }
+    }
+
+    #[test]
+    fn native_fetch_and_pull_report_progress_and_preserve_git_results() {
+        let dir = TempDir::new().unwrap();
+        let source_path = dir.path().join("source");
+        let source = git2::Repository::init(&source_path).unwrap();
+        source.set_head("refs/heads/main").unwrap();
+        progress_test_commit(&source, "initial");
+        let remote_url = url::Url::from_directory_path(&source_path)
+            .unwrap()
+            .to_string();
+        let clone_path = dir.path().join("clone");
+        let cloned = git2::Repository::clone(&remote_url, &clone_path).unwrap();
+        let handle = RepoHandle::open(&clone_path).unwrap();
+        let second = progress_test_commit(&source, "second");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        fetch_with_progress(
+            &handle,
+            FetchOpts {
+                remote: "origin".into(),
+                refspec: None,
+                prune: true,
+                tags: "auto".into(),
+            },
+            &Credentials::default(),
+            move |p| sink.lock().unwrap().push(p),
+        )
+        .unwrap();
+        assert_eq!(
+            cloned.refname_to_id("refs/remotes/origin/main").unwrap(),
+            second
+        );
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.percentage == Some(100)));
+
+        let third = progress_test_commit(&source, "third");
+        events.lock().unwrap().clear();
+        let sink = events.clone();
+        let result = pull_with_progress(
+            &handle,
+            PullOptions {
+                remote: "origin".into(),
+                branch: "main".into(),
+                fast_forward: true,
+            },
+            &Credentials::default(),
+            move |p| sink.lock().unwrap().push(p),
+        )
+        .unwrap();
+        assert!(result.ff);
+        assert_eq!(cloned.head().unwrap().target(), Some(third));
+        assert_eq!(
+            std::fs::read_to_string(clone_path.join("file.txt")).unwrap(),
+            "third"
+        );
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.percentage == Some(100)));
+        assert!(pull_with_progress(
+            &handle,
+            PullOptions {
+                remote: "origin".into(),
+                branch: "main".into(),
+                fast_forward: true,
+            },
+            &Credentials::default(),
+            |_| {}
+        )
+        .is_ok());
+
+        // A refused fast-forward must return the Git error without retrying a merge.
+        let local = progress_test_commit(&cloned, "local change");
+        progress_test_commit(&source, "remote change");
+        let error = pull_with_progress(
+            &handle,
+            PullOptions {
+                remote: "origin".into(),
+                branch: "main".into(),
+                fast_forward: true,
+            },
+            &Credentials::default(),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("fast-forward"));
+        assert_eq!(cloned.head().unwrap().target(), Some(local));
+        assert_eq!(
+            std::fs::read_to_string(clone_path.join("file.txt")).unwrap(),
+            "local change"
+        );
+    }
+
+    #[test]
+    fn native_push_reports_progress_pushes_tags_and_preserves_rejections() {
+        let dir = TempDir::new().unwrap();
+        let local_path = dir.path().join("local");
+        let remote_path = dir.path().join("remote.git");
+        let local = git2::Repository::init(&local_path).unwrap();
+        local.set_head("refs/heads/main").unwrap();
+        let first = progress_test_commit(&local, "first");
+        let remote = git2::Repository::init_bare(&remote_path).unwrap();
+        let remote_url = url::Url::from_directory_path(&remote_path)
+            .unwrap()
+            .to_string();
+        local.remote("origin", &remote_url).unwrap();
+        local
+            .reference("refs/tags/v1", first, true, "test")
+            .unwrap();
+        let handle = RepoHandle::open(&local_path).unwrap();
+        let options = |force| PushOpts {
+            remote: "origin".into(),
+            branch: "main".into(),
+            force,
+            set_upstream: true,
+            extra_refspecs: vec!["refs/tags/v1:refs/tags/v1".into()],
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let result = push_with_control(
+            &handle,
+            options(false),
+            &Credentials::default(),
+            Arc::new(RemoteCancellation::default()),
+            move |p| sink.lock().unwrap().push(p),
+        )
+        .unwrap();
+        assert_eq!(
+            result.updated_refs[0].local_oid.as_deref(),
+            Some(first.to_string().as_str())
+        );
+        assert_eq!(remote.refname_to_id("refs/heads/main").unwrap(), first);
+        assert_eq!(remote.refname_to_id("refs/tags/v1").unwrap(), first);
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.stage == RemoteStage::WritingObjects && p.percentage == Some(100)));
+        let second = progress_test_commit(&local, "second");
+        push(&handle, options(false), &Credentials::default()).unwrap();
+        local
+            .reference("refs/heads/main", first, true, "diverge")
+            .unwrap();
+        let divergent = progress_test_commit(&local, "divergent");
+        assert!(matches!(
+            push(&handle, options(false), &Credentials::default()),
+            Err(GitError::Push(_))
+        ));
+        assert_eq!(remote.refname_to_id("refs/heads/main").unwrap(), second);
+        push(&handle, options(true), &Credentials::default()).unwrap();
+        assert_eq!(remote.refname_to_id("refs/heads/main").unwrap(), divergent);
+        // Release pushes also use explicit tag refs, force updates and deletions.
+        local
+            .reference("refs/tags/v1", divergent, true, "move tag")
+            .unwrap();
+        push(
+            &handle,
+            PushOpts {
+                remote: "origin".into(),
+                branch: "refs/tags/v1".into(),
+                force: true,
+                set_upstream: false,
+                extra_refspecs: vec![],
+            },
+            &Credentials::default(),
+        )
+        .unwrap();
+        assert_eq!(remote.refname_to_id("refs/tags/v1").unwrap(), divergent);
+        push(
+            &handle,
+            PushOpts {
+                remote: "origin".into(),
+                branch: ":refs/tags/v1".into(),
+                force: true,
+                set_upstream: false,
+                extra_refspecs: vec![],
+            },
+            &Credentials::default(),
+        )
+        .unwrap();
+        assert!(remote.find_reference("refs/tags/v1").is_err());
+    }
 
     #[test]
     fn annotated_tag_uses_real_identity() {

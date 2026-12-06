@@ -53,6 +53,8 @@ import { buildCompactTree, collectFolderPaths, type CompactTreeNode } from "./tr
 import { CreateBranchDialog } from "./CreateBranchDialog";
 import { TreePaginationFooter } from "./TreePaginationFooter";
 
+import { HistoryBranchPicker } from "./HistoryBranchPicker";
+
 interface Props {
   activeRepoId: string | null;
   refreshKey?: number;
@@ -116,9 +118,6 @@ export function HistoryPane({
     isLocal: boolean;
   } | null>(null);
   const [branches, setBranches] = useState<ipc.BranchSummary[]>([]);
-  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
-  const [branchSearch, setBranchSearch] = useState("");
-  const branchMenuRef = useRef<HTMLDivElement | null>(null);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const scopeMenuRef = useRef<HTMLDivElement | null>(null);
   const detailWidth = useSettingsStore((s) => s.historyDetailWidth);
@@ -156,18 +155,15 @@ export function HistoryPane({
   }, [scope, selectedBranch]);
 
   useEffect(() => {
-    if (!branchMenuOpen && !scopeMenuOpen) return;
+    if (!scopeMenuOpen) return;
     function handleOutside(e: MouseEvent) {
-      if (branchMenuRef.current && !branchMenuRef.current.contains(e.target as Node)) {
-        setBranchMenuOpen(false);
-      }
       if (scopeMenuRef.current && !scopeMenuRef.current.contains(e.target as Node)) {
         setScopeMenuOpen(false);
       }
     }
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [branchMenuOpen, scopeMenuOpen]);
+  }, [scopeMenuOpen]);
 
   // Virtual scrolling state & refs for Bottom mode
   const bottomScrollRef = useRef<HTMLDivElement>(null);
@@ -762,163 +758,12 @@ export function HistoryPane({
             )}
           </div>
 
-          {/* Specific Branch Picker Popover (Local & Remote branches) */}
-          <div ref={branchMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setBranchMenuOpen((v) => !v)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-mono transition-colors cursor-pointer",
-                selectedBranch
-                  ? selectedBranch.isLocal
-                    ? "border-sky-500/40 bg-sky-500/15 text-sky-600 dark:text-sky-300 font-semibold"
-                    : "border-purple-500/40 bg-purple-500/15 text-purple-600 dark:text-purple-300 font-semibold"
-                  : "border-border/60 bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-              title={t(
-                "history.pickBranchHint",
-                "Filter history by a specific local or remote branch",
-              )}
-            >
-              {selectedBranch && !selectedBranch.isLocal ? (
-                <Globe className="size-3 shrink-0" />
-              ) : (
-                <GitBranch className="size-3 shrink-0" />
-              )}
-              <span className="max-w-[110px] truncate">
-                {selectedBranch
-                  ? selectedBranch.name
-                  : t("history.branchFilterBtn", "Branch…")}
-              </span>
-              <ChevronDown className="size-2.5 opacity-70" />
-            </button>
-
-            {branchMenuOpen && (
-              <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-popover p-1.5 shadow-xl text-xs">
-                <div className="relative mb-1.5 flex items-center">
-                  <Search className="absolute left-2 size-3 text-muted-foreground" />
-                  <input
-                    value={branchSearch}
-                    onChange={(e) => setBranchSearch(e.target.value)}
-                    placeholder={t(
-                      "history.searchBranchesPlaceholder",
-                      "Search local / origin/... branch",
-                    )}
-                    className="w-full rounded border border-border/60 bg-background pl-6 pr-6 py-1 text-[11px] outline-none ring-primary/40 focus:ring-1"
-                    autoFocus
-                  />
-                  {branchSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setBranchSearch("")}
-                      className="absolute right-1.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  )}
-                </div>
-
-                {selectedBranch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedBranch(null);
-                      setBranchMenuOpen(false);
-                    }}
-                    className="mb-1 flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] text-amber-600 dark:text-amber-400 hover:bg-accent cursor-pointer"
-                  >
-                    <X className="size-3 shrink-0" />
-                    <span>
-                      {t("history.clearBranchFilter", "Clear branch filter")}
-                    </span>
-                  </button>
-                )}
-
-                <div className="max-h-60 overflow-y-auto scrollbar-thin space-y-1">
-                  {/* Remote Branches Section */}
-                  <div>
-                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400 flex items-center gap-1">
-                      <Globe className="size-2.5" />
-                      <span>Remote Branches</span>
-                    </div>
-                    {branches
-                      .filter(
-                        (b) =>
-                          !b.is_local &&
-                          b.name
-                            .toLowerCase()
-                            .includes(branchSearch.trim().toLowerCase()),
-                      )
-                      .map((b) => {
-                        const isSelected =
-                          selectedBranch?.name === b.name &&
-                          !selectedBranch.isLocal;
-                        return (
-                          <button
-                            key={`remote-${b.name}`}
-                            type="button"
-                            onClick={() => {
-                              setSelectedBranch({ name: b.name, isLocal: false });
-                              setBranchMenuOpen(false);
-                            }}
-                            className={cn(
-                              "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors hover:bg-accent cursor-pointer",
-                              isSelected &&
-                                "bg-purple-500/15 font-semibold text-purple-600 dark:text-purple-300",
-                            )}
-                          >
-                            <span className="truncate">{b.name}</span>
-                            {isSelected && <Check className="size-3 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                  </div>
-
-                  {/* Local Branches Section */}
-                  <div className="border-t border-border/50 pt-1">
-                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400 flex items-center gap-1">
-                      <GitBranch className="size-2.5" />
-                      <span>Local Branches</span>
-                    </div>
-                    {branches
-                      .filter(
-                        (b) =>
-                          b.is_local &&
-                          b.name
-                            .toLowerCase()
-                            .includes(branchSearch.trim().toLowerCase()),
-                      )
-                      .map((b) => {
-                        const isSelected =
-                          selectedBranch?.name === b.name &&
-                          selectedBranch.isLocal;
-                        return (
-                          <button
-                            key={`local-${b.name}`}
-                            type="button"
-                            onClick={() => {
-                              setSelectedBranch({ name: b.name, isLocal: true });
-                              setBranchMenuOpen(false);
-                            }}
-                            className={cn(
-                              "flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] transition-colors hover:bg-accent cursor-pointer",
-                              isSelected &&
-                                "bg-sky-500/15 font-semibold text-sky-600 dark:text-sky-300",
-                            )}
-                          >
-                            <span className="truncate">
-                              {b.name}
-                              {b.is_current ? " (HEAD)" : ""}
-                            </span>
-                            {isSelected && <Check className="size-3 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
+          <HistoryBranchPicker
+            key={activeRepoId}
+            branches={branches}
+            selectedBranch={selectedBranch}
+            setSelectedBranch={setSelectedBranch}
+          />
 
           {/* Refresh button */}
           <button

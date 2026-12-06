@@ -1,3 +1,4 @@
+import { notifyRemoteOperation } from "@/lib/remoteProgress";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Globe, Lock, LockOpen, Search, X, GitBranch, AlertCircle, Loader2, CheckCircle } from "lucide-react";
@@ -6,7 +7,7 @@ import * as ipc from "@/lib/ipc";
 import { useAccountStore, useAccountForRepo } from "@/features/accounts/store";
 import { useRepoStore } from "@/features/repos/store";
 import { notify } from "@/lib/toast";
-import { cn, formatPushProgressDetail, getFileName } from "@/lib/utils";
+import { cn, getFileName } from "@/lib/utils";
 
 interface Props {
   open: boolean;
@@ -147,8 +148,9 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         branch = branchInfo?.name || "main";
       }
 
-      await notify.promise(
-        ipc.remote.push({
+      await notifyRemoteOperation("push", effectiveRepoPath,
+        (operationId) => ipc.remote.push({
+          operation_id: operationId,
           repo_path: effectiveRepoPath,
           remote: "origin",
           branch,
@@ -158,17 +160,8 @@ export function ShareDialog({ open, onClose, repoPath, initialRepoPath, onPushed
         {
           loading: t("toolbar.pushing", { defaultValue: "Pushing…" }),
           success: successMessage ?? t("toolbar.pushed", { remote: "origin", defaultValue: "Pushed to origin" }),
-          error: (err) =>
-            `${t("toolbar.pushFailed", { defaultValue: "Push failed" })}: ${notify.getErrorMessage(err)}`,
+          error: t("toolbar.pushFailed", { defaultValue: "Push failed" }),
         },
-        (updateLoading) =>
-          ipc.onPushProgress((evt) => {
-            if (evt.repo_path !== effectiveRepoPath) return;
-            updateLoading(
-              `${t("toolbar.pushing", { defaultValue: "Pushing…" })} ${evt.percentage}%`,
-              formatPushProgressDetail(evt),
-            );
-          }),
       );
       onPushed?.();
     } catch {

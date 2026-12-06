@@ -9,6 +9,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { startDrag as tauriStartDrag } from "@crabnebula/tauri-plugin-drag";
+import { getSingleActivePush, withPushOperation, withRepoOperation } from "./repoActivity";
 
 // ----- Health -----
 
@@ -461,8 +462,11 @@ export interface PullResult {
 }
 
 export const remote = {
+  cancel: (repoPath: string, operationId: string) =>
+    tauriInvoke<boolean>("cancel_remote_operation", { repoPath, operationId }),
   push: (input: {
     repo_path: string;
+    operation_id?: string;
     remote: string;
     branch: string;
     force?: boolean;
@@ -470,25 +474,34 @@ export const remote = {
     extra_refspecs?: string[];
     /** Account id to use for HTTPS auth (e.g. GitHub PAT). */
     account_id?: string | null;
-  }) => tauriInvoke<PushResult>("push", { input }),
-  cancelPush: () => tauriInvoke<boolean>("cancel_push"),
+  }) => {
+    const operationId = input.operation_id ?? crypto.randomUUID();
+    return withPushOperation(input.repo_path, operationId, () =>
+      tauriInvoke<PushResult>("push", { input: { ...input, operation_id: operationId } }));
+  },
+  cancelPush: (repoPath: string) => {
+    const operationId = getSingleActivePush(repoPath);
+    return operationId ? remote.cancel(repoPath, operationId) : Promise.resolve(false);
+  },
   fetch: (input: {
     repo_path: string;
+    operation_id?: string;
     remote: string;
     refspec?: string | null;
     prune?: boolean;
     tags?: "auto" | "all" | "none";
     /** Account id to use for HTTPS auth. */
     account_id?: string | null;
-  }) => tauriInvoke<FetchResult>("fetch", { input }),
+  }) => withRepoOperation(input.repo_path, () => tauriInvoke<FetchResult>("fetch", { input })),
   pull: (input: {
     repo_path: string;
+    operation_id?: string;
     remote: string;
     branch: string;
     fast_forward?: boolean;
     /** Account id to use for HTTPS auth. */
     account_id?: string | null;
-  }) => tauriInvoke<PullResult>("pull", { input }),
+  }) => withRepoOperation(input.repo_path, () => tauriInvoke<PullResult>("pull", { input })),
 };
 
 // ----- Reset / Clean -----
@@ -996,6 +1009,22 @@ export async function onPushProgress(
   handler: (event: PushProgressEvent) => void,
 ): Promise<UnlistenFn> {
   return listen<PushProgressEvent>("repo://push-progress", (e) => handler(e.payload));
+}
+
+export interface RemoteProgressEvent {
+  repo_path: string;
+  operation_id: string | null;
+  operation: "fetch" | "pull" | "push";
+  stage: "connecting" | "counting_objects" | "compressing_objects" | "writing_objects" | "processing_remote" | "receiving_objects"
+    | "unpacking_objects" | "indexing_objects" | "resolving_deltas" | "updating_refs" | "updating_files" | "merging";
+  percentage: number | null;
+  current: number;
+  total: number;
+  bytes: number;
+}
+
+export function onRemoteProgress(handler: (event: RemoteProgressEvent) => void): Promise<UnlistenFn> {
+  return listen<RemoteProgressEvent>("repo://remote-progress", (event) => handler(event.payload));
 }
 
 // ----- Share (push to remote) -----
