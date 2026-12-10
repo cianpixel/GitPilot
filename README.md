@@ -1,100 +1,65 @@
 # GitPilot
 
-> Git with a co-pilot.
+English | [Tiếng Việt](README.vi.md)
 
-A cross-platform Git GUI built with **Tauri v2** and **Rust**, designed for developers who manage multiple repositories and multiple git identities.
+A desktop Git client for working across repositories, branches, and accounts. GitPilot brings everyday Git operations, commit history, and developer tools into one workspace.
 
-![screenshot placeholder](docs/screenshot.png)
+![GitPilot showing a repository, commit history, diff, and terminal](docs/images/gitpilot-branches.png)
 
-## ✨ Features
+*GitPilot showing a repository, commit history, diff, and integrated terminal.*
 
-- 🗂️ **Multi-repo workspace** — scan, stage, commit, push, pull, and diff from a single calm UI
-- 👥 **Multi-account** — save many GitHub / GitLab identities (username + email) and switch with a single keystroke (`⌘⇧A` / `Ctrl+Shift+A`)
-- 🤖 **AI commit messages** — generate Conventional-Commits-style messages from your staged diff. Supports OpenAI, Anthropic, and local Ollama
-- 🔐 **Secure by default** — tokens stored in the OS keyring (Windows Credential Manager / macOS Keychain / Linux Secret Service). Never written to disk in plaintext
-- ⌨️ **Keyboard-first** — every action has a shortcut. Built for speed
-- 🌍 **Bilingual UI** — English + Vietnamese out of the box
+## Features
 
-## 🧱 Architecture
+- **Repository workflow:** Open repositories, review changes and diffs, stage files, create commits, and fetch, pull, or push to remotes.
+- **Branches and history:** Search local and remote branches, explore commit history, and manage worktrees and stashes.
+- **Multiple accounts:** Manage Git identities and connect GitHub or GitLab accounts.
+- **GitHub Actions:** View workflow runs, jobs, and logs, and manage runs from the repository toolbar. See the [setup guide](docs/github-actions.md) for permissions and configuration.
+- **AI commit messages:** Generate commit messages from staged changes using a configured AI provider, including OpenAI, Anthropic, or a local Ollama instance.
+- **Built-in tools:** Work with files, use the integrated terminal, and connect to remote files over SFTP.
+- **Language support:** Use the interface in English or Vietnamese.
 
-```
-┌─────────────────────────────────────────────────────────────�
-│                Frontend (React + TS)                        │
-│  shadcn/ui · Tailwind · Zustand · framer-motion · i18next   │
-├─────────────────────────────────────────────────────────────┤
-│            IPC (Tauri commands + events)                    │
-├─────────────────────────────────────────────────────────────┤
-│                     Backend (Rust)                          │
-│  ┌──────────┬──────────────┬──────────┬──────────┬───────┐  │
-│  │git-core  │git-providers │ai-engine │accounts  │  db   │  │
-│  │ (libgit2)│ (GitHub/GitLab)│ (multi-LLM)│(keyring)│(sqlite)│ │
-│  └──────────┴──────────────┴──────────┴──────────┴───────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
+## Getting started
 
-| Crate | Responsibility |
-|---|---|
-| `gitpilot-git-core` | Pure git operations via libgit2 (status, log, diff, commit) |
-| `gitpilot-git-providers` | GitHub OAuth Device Flow + GitLab PAT |
-| `gitpilot-ai-engine` | LLM abstraction; OpenAI / Anthropic / Ollama providers |
-| `gitpilot-accounts` | Multi-account model + OS keyring secrets |
-| `gitpilot-db` | SQLite persistence (accounts, repos, AI settings) |
-| `gitpilot-app` | Tauri wiring: commands, state, plugins |
-
-## 🚀 Quickstart
+Download an available installer from [GitHub Releases](https://github.com/cianpixel/GitPilot/releases), or build the application locally using the instructions below.
 
 ### Prerequisites
 
-- Rust ≥ 1.77 (`rustup default stable`)
-- Node.js ≥ 20
-- Platform deps:
-  - **Windows**: WebView2 runtime (preinstalled on Windows 11)
-  - **macOS**: Xcode command-line tools
-  - **Linux**: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libssl-dev`, `libdbus-1-dev`
+- [Node.js](https://nodejs.org/) 20 or later and npm
+- A stable [Rust toolchain](https://rustup.rs/)
+- Git
+- The platform-specific dependencies required by Tauri. On Windows, these include the Microsoft C++ build tools and WebView2; see the [development setup](docs/dev-setup.md) for platform notes.
 
-### Install
+### Run from source
 
 ```bash
+git clone https://github.com/cianpixel/GitPilot.git
+cd GitPilot
 npm install
-```
-
-### Develop
-
-```bash
 npm run tauri:dev
 ```
+
+Frontend changes reload automatically. Restart the development command after changing Rust code, since the Rust watcher is disabled by the current script.
 
 ### Build
 
 ```bash
+# Build a release bundle
 npm run tauri:build
+
+# Build a local debug executable without an installer
+npm run tauri:build:fast
 ```
 
-## 🤖 AI Providers
+See [development setup](docs/dev-setup.md) for platform dependencies, build options, and additional commands.
 
-GitPilot can generate commit messages with three providers. Pick one in Settings → AI commit messages.
+## Technology
 
-| Provider | Cost | Privacy | Notes |
-|---|---|---|---|
-| OpenAI (`gpt-4o-mini`) | Pay-as-you-go | Cloud | Default. Fast, cheap, accurate |
-| Anthropic (`claude-3-5-sonnet`) | Pay-as-you-go | Cloud | Best writing quality |
-| Ollama (`qwen2.5-coder:7b`) | Free | 100% local | Requires Ollama running on `localhost:11434` |
+GitPilot uses React and TypeScript for its interface, Tauri 2 for its desktop shell, and Rust for backend services and Git operations. See the [architecture notes](docs/architecture.md) for more details.
 
-## 🗺️ Roadmap
+## Contributing
 
-- [ ] v0.1 — MVP: open repo, stage/commit/push, multi-account, AI commit
-- [ ] v0.2 — Interactive rebase UI, stashes, conflict resolution helper
-- [ ] v0.3 — Workspace tabs, file watcher, jump-to-file via fuzzy search
-- [ ] v0.4 — Plugin API: let users script their own commit-message templates
-- [ ] v1.0 — Self-update, telemetry opt-in, macOS notarized builds
+See the [contributing guide](docs/contributing.md) for development and contribution guidance.
 
-See `docs/roadmap.md` for the full plan.
+## License
 
-Use the repository toolbar's **Actions** button to view GitHub workflow runs,
-jobs and logs, dispatch workflows, re-run jobs, and cancel runs. See
-[GitHub Actions setup and permissions](docs/github-actions.md).
-
-## 📦 License
-
-Licensed under the MIT License. See `LICENSE`. Third-party dependencies are
-subject to their respective licenses.
+GitPilot is licensed under the [MIT License](LICENSE). Third-party dependencies are subject to their respective licenses.
