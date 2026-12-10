@@ -165,7 +165,7 @@ function buildSearchTree(files: SearchFileResult[]): TreeNode[] {
 export function SearchPane({ repoPath }: Props) {
   const { t } = useTranslation();
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     query,

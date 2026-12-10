@@ -627,7 +627,7 @@ export function AddRepoDialog({
       // or error). The Rust side removes its cancel flag for us.
       await args.onSuccess(args.dest);
       notify.success(
-        t(args.successToastKey, args.successToastFallback, args.successToastParams),
+        t(args.successToastKey, args.successToastFallback, args.successToastParams ?? {}),
       );
       onAdded?.();
       onClose();

@@ -804,7 +804,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     [repoPath, selectedPaths, dirMap, loadDirectory, onRefresh, revealAndSelectPaths, t],
   );
 
-  const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hoverExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHoverNodePathRef = useRef<string | null>(null);
 
   const clearHoverTimer = () => {

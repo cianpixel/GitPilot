@@ -264,10 +264,10 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
   const gutterDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const headContentCacheRef = useRef<Map<string, string | null>>(new Map());
-  const gutterDebounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const gutterDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const promptingPathsRef = useRef<Set<string>>(new Set());
   const isSettingModelRef = useRef(false);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const openTabsRef = useRef(openTabs);

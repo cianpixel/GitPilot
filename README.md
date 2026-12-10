@@ -24,7 +24,7 @@ Download an available installer from [GitHub Releases](https://github.com/cianpi
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 20 or later and npm
+- [Node.js](https://nodejs.org/) 22.13+ (22.x) or 24+ and npm
 - A stable [Rust toolchain](https://rustup.rs/)
 - Git
 - The platform-specific dependencies required by Tauri. On Windows, these include the Microsoft C++ build tools and WebView2; see the [development setup](docs/dev-setup.md) for platform notes.

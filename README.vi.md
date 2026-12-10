@@ -24,7 +24,7 @@ Tải bộ cài có sẵn từ [GitHub Releases](https://github.com/cianpixel/Gi
 
 ### Yêu cầu
 
-- [Node.js](https://nodejs.org/) 20 trở lên và npm
+- [Node.js](https://nodejs.org/) 22.13 trở lên trong nhánh 22.x, hoặc 24 trở lên, và npm
 - Bộ công cụ [Rust](https://rustup.rs/) bản ổn định
 - Git
 - Các thư viện theo hệ điều hành mà Tauri yêu cầu. Trên Windows, bạn cần Microsoft C++ build tools và WebView2; xem [hướng dẫn thiết lập môi trường](docs/dev-setup.md) để biết thêm chi tiết.

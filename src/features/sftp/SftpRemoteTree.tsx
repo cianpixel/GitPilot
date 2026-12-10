@@ -757,7 +757,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     }
   };
 
-  const hoverExpandTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hoverExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHoverPathRef = useRef<string | null>(null);
 
   const clearHoverTimer = () => {
