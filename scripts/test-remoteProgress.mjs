@@ -190,7 +190,11 @@ try {
     },
     messages,
   );
-  calls.at(-1).args[1].action.onClick({ preventDefault() {} });
+  calls.at(-1).args[1].action.onClick({
+    preventDefault() {
+      /* Test event has no browser default. */
+    },
+  });
   await assert.rejects(early, (error) => error.kind === "Cancelled");
   assert.equal(invoked, false);
   assert.equal(calls.at(-1).args[0], "remoteProgress.fetchCancelled");
@@ -227,7 +231,11 @@ try {
     current: 75,
   });
   assert.match(calls.at(-1).args[1].description, /writing_objects 75%/);
-  calls.at(-1).args[1].action.onClick({ preventDefault() {} });
+  calls.at(-1).args[1].action.onClick({
+    preventDefault() {
+      /* Test event has no browser default. */
+    },
+  });
   await pushCancelled;
   assert.equal(calls.at(-1).args[0], "remoteProgress.pushCancelled");
 

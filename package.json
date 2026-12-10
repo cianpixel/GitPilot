@@ -15,13 +15,13 @@
     "tauri": "tauri",
     "tauri:dev": "cd src-tauri/crates/app && tauri dev --no-watch",
     "tauri:build": "cd src-tauri/crates/app && tauri build",
-    "tauri:build:debug": "cd src-tauri/crates/app && tauri build --debug",
+    "tauri:build:debug": "npm run tauri:build:fast",
     "tauri:build:nsis": "cd src-tauri/crates/app && tauri build --bundles nsis",
     "tauri:build:msi": "cd src-tauri/crates/app && tauri build --bundles msi",
     "rust:fix": "cd src-tauri && cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings && cargo fmt --all",
     "rust:check": "cd src-tauri && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
-    "rust:fast-check": "cd src-tauri && cargo check --workspace --all-targets --profile dev-fast",
-    "rust:warm-cache": "cd src-tauri && cargo check --workspace --all-targets",
+    "rust:fast-check": "cd src-tauri && cargo check --workspace --all-targets",
+    "rust:warm-cache": "cd src-tauri && cargo build -p gitpilot-app",
     "sccache:stats": "sccache --show-stats",
     "sccache:zero": "sccache --zero-stats",
     "clean": "node scripts/clean.mjs",
@@ -29,7 +29,9 @@
     "icon:gen": "node scripts/gen-icon.mjs",
     "ci": "npm run typecheck && npm run lint && npm run rust:check",
     "update:deps": "npx npm-check-updates --target minor -u && npm install && cargo update --manifest-path src-tauri/Cargo.toml",
-    "release": "bumpp package.json src-tauri/crates/app/tauri.conf.json src-tauri/Cargo.toml"
+    "release": "bumpp package.json src-tauri/crates/app/tauri.conf.json src-tauri/Cargo.toml",
+    "build:fast": "tsc -b && vite build --mode fast",
+    "tauri:build:fast": "cd src-tauri/crates/app && tauri build --debug --no-bundle --config tauri.fast.conf.json"
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",

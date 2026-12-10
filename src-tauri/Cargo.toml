@@ -123,28 +123,11 @@ lto = "thin"
 opt-level = 3
 strip = true
 
-# A profile used by `tauri:build:debug` and ad-hoc benchmarks. Fast link,
-# almost-release codegen, but still has debug info and no stripping.
-[profile.release-with-debug]
-inherits = "release"
-debug = true
-strip = false
-incremental = true
-codegen-units = 256
-lto = false
-
 [profile.dev]
 opt-level = 0
 # debug = 0 → no dwarf info; full debug line tables only when explicitly
 # asked for. Keeps link size + time low for `tauri dev` rebuilds.
 debug = 0
 incremental = true
-# Many small codegen units give the linker less to do per crate and let
-# sccache reuse more aggressively across edits.
+# Split local codegen into small units for incremental development builds.
 codegen-units = 256
-
-# Faster-than-debug profile used by `cargo check` driven lint workflows.
-[profile.dev-fast]
-inherits = "dev"
-debug = false
-opt-level = 1
