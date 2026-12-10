@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
@@ -300,8 +301,8 @@ export function HistoryPane({
   const [hoveredCommit, setHoveredCommit] = useState<ipc.CommitInfo | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ top: number; left: number } | null>(null);
   const [hoverDetail, setHoverDetail] = useState<ipc.CommitDetail | null>(null);
-  const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const leaveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const leaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitDetailCacheRef = useRef<Record<string, ipc.CommitDetail>>({});
 
   // Repo remote URL for GitHub links
@@ -2032,7 +2033,7 @@ function FileHoverActions({
   busy: string | null;
   onCopyPath: (p: string) => void;
   onCheckout: (p: string) => void;
-  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+  t: TFunction;
 }) {
   return (
     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
@@ -2075,7 +2076,7 @@ interface FileGroupListProps {
   onSelectFile?: (file: ipc.FileDiff) => void;
   selectedPath?: string | null;
   busy: string | null;
-  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+  t: TFunction;
 }
 
 type CompactFileTreeNode = CompactTreeNode<ipc.FileDiff>;
@@ -2104,7 +2105,7 @@ function HistoryTreeRow({
   copiedPath: string | null;
   onCopyPath: (p: string) => void;
   busy: string | null;
-  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+  t: TFunction;
 }) {
   const [childLimit, setChildLimit] = useState<number>(50);
 

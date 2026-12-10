@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 export function TreePaginationFooter({
   totalCount,
   displayedCount,
@@ -17,7 +18,7 @@ export function TreePaginationFooter({
   onLoadMore: () => void;
   onLoadAll: () => void;
   onCollapse: () => void;
-  t: (key: string, fallback: string, opts?: Record<string, unknown>) => string;
+  t: TFunction;
 }) {
   if (totalCount <= defaultLimit) return null;
 

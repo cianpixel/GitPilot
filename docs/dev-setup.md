@@ -5,7 +5,7 @@
 | Tool | Version | Notes |
 |---|---|---|
 | Rust | ≥ 1.77 | Install via [rustup](https://rustup.rs) |
-| Node.js | ≥ 20 | Install via [fnm](https://github.com/Schniz/fnm) or nvm |
+| Node.js | 22.13+ (22.x) or 24+ | Install via [fnm](https://github.com/Schniz/fnm) or nvm |
 | Tauri CLI | 2.x | Installed as dev dep (`npm i`) |
 | OS deps | varies | See below |
 

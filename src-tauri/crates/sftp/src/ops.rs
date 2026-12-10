@@ -1450,17 +1450,18 @@ pub fn download_file_with_progress_cancel(
 
     local_file.flush().map_err(SftpError::Io)?;
     drop(remote_file);
-    drop(local_file);
-
     // Preserve remote modified timestamp on local file if enabled
     if preserve_mtime {
         if let Some(stat) = remote_stat {
             if let Some(mtime_sec) = stat.mtime {
-                let ft = filetime::FileTime::from_unix_time(mtime_sec as i64, 0);
-                let _ = filetime::set_file_mtime(local_path, ft);
+                let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(mtime_sec);
+                let _ = local_file
+                    .get_ref()
+                    .set_times(std::fs::FileTimes::new().set_modified(modified));
             }
         }
     }
+    drop(local_file);
 
     Ok(downloaded_bytes)
 }
