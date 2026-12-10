@@ -63,7 +63,9 @@ try {
     "never guess which concurrent push to cancel",
   );
   await assert.rejects(
-    withPushOperation("C:/repos/a", "push-a", async () => {}),
+    withPushOperation("C:/repos/a", "push-a", async () => {
+      /* Duplicate requests must not run. */
+    }),
     /already running/,
   );
   pushC.resolve();
