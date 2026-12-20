@@ -1,5 +1,5 @@
 import React from "react";
-import { GraphRowData } from "./gitGraph";
+import type { GraphRowData } from "./gitGraph";
 
 interface GitGraphCellProps {
   data: GraphRowData | undefined;
@@ -14,6 +14,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
   laneWidth = 14,
   totalMaxLanes = 0,
 }: GitGraphCellProps) {
+  const maskId = React.useId();
   if (!data) {
     return <div style={{ width: laneWidth }} className="shrink-0" />;
   }
@@ -25,6 +26,9 @@ export const GitGraphCell = React.memo(function GitGraphCell({
 
   const dotColor = data.color;
   const dotX = getX(data.lane);
+  const isDoubleRing = data.isHead || (data.isUnpushed && !data.isMerge);
+  const isHollow = !isDoubleRing && (data.isMerge || data.isUnpulled);
+  const ringRadius = data.isMerge ? 4.5 : 4;
 
   return (
     <svg
@@ -33,99 +37,124 @@ export const GitGraphCell = React.memo(function GitGraphCell({
       className="shrink-0 overflow-visible select-none"
       style={{ display: "block" }}
     >
-      {/* 1. Passing straight lines through this row */}
-      {data.passingLanes.map((passing) => {
-        const x = getX(passing.lane);
-        return (
-          <line
-            key={`pass-${passing.lane}`}
-            x1={x}
-            y1={0}
-            x2={x}
-            y2={rowHeight}
-            stroke={passing.color}
-            strokeWidth={2}
-            strokeDasharray={passing.dashed ? "3 2.5" : undefined}
-            strokeLinecap="round"
-          />
-        );
-      })}
-
-      {/* 2. Upper lines (from y=0 to dot at cy) */}
-      {data.upperLines.map((line, idx) => {
-        const x1 = getX(line.fromLane);
-        const x2 = getX(line.toLane);
-
-        if (line.fromLane === line.toLane) {
+      {isHollow && (
+        <defs>
+          <mask
+            id={maskId}
+            maskUnits="userSpaceOnUse"
+            x={-1}
+            y={-1}
+            width={width + 2}
+            height={rowHeight + 2}
+            style={{ maskType: "luminance" }}
+          >
+            <rect
+              x={-1}
+              y={-1}
+              width={width + 2}
+              height={rowHeight + 2}
+              fill="white"
+            />
+            <circle cx={dotX} cy={cy} r={ringRadius} fill="black" />
+          </mask>
+        </defs>
+      )}
+      <g mask={isHollow ? `url(#${maskId})` : undefined}>
+        {/* 1. Passing straight lines through this row */}
+        {data.passingLanes.map((passing) => {
+          const x = getX(passing.lane);
           return (
             <line
-              key={`up-${idx}`}
-              x1={x1}
+              key={`pass-${passing.lane}`}
+              x1={x}
               y1={0}
-              x2={x2}
-              y2={cy}
-              stroke={line.color}
-              strokeWidth={2}
-              strokeDasharray={line.dashed ? "3 2.5" : undefined}
-              strokeLinecap="round"
-            />
-          );
-        }
-
-        const yMid = cy / 2;
-        return (
-          <path
-            key={`up-curve-${idx}`}
-            d={`M ${x1} 0 C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${cy}`}
-            stroke={line.color}
-            strokeWidth={2}
-            strokeDasharray={line.dashed ? "3 2.5" : undefined}
-            fill="none"
-            strokeLinecap="round"
-          />
-        );
-      })}
-
-      {/* 3. Lower lines (from dot at cy to y=rowHeight) */}
-      {data.lowerLines.map((line, idx) => {
-        const x1 = getX(line.fromLane);
-        const x2 = getX(line.toLane);
-
-        if (line.fromLane === line.toLane) {
-          return (
-            <line
-              key={`down-${idx}`}
-              x1={x1}
-              y1={cy}
-              x2={x2}
+              x2={x}
               y2={rowHeight}
-              stroke={line.color}
+              stroke={passing.color}
               strokeWidth={2}
-              strokeDasharray={line.dashed ? "3 2.5" : undefined}
+              strokeDasharray={passing.dashed ? "3 2.5" : undefined}
               strokeLinecap="round"
             />
           );
-        }
+        })}
 
-        const yMid = (cy + rowHeight) / 2;
-        return (
-          <path
-            key={`down-curve-${idx}`}
-            d={`M ${x1} ${cy} C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${rowHeight}`}
-            stroke={line.color}
-            strokeWidth={2}
-            strokeDasharray={line.dashed ? "3 2.5" : undefined}
-            fill="none"
-            strokeLinecap="round"
-          />
-        );
-      })}
+        {/* 2. Upper lines (from y=0 to dot at cy) */}
+        {data.upperLines.map((line, idx) => {
+          const x1 = getX(line.fromLane);
+          const x2 = getX(line.toLane);
+
+          if (line.fromLane === line.toLane) {
+            return (
+              <line
+                key={`up-${idx}`}
+                x1={x1}
+                y1={0}
+                x2={x2}
+                y2={cy}
+                stroke={line.color}
+                strokeWidth={2}
+                strokeDasharray={line.dashed ? "3 2.5" : undefined}
+                strokeLinecap="round"
+              />
+            );
+          }
+
+          const yMid = cy / 2;
+          return (
+            <path
+              key={`up-curve-${idx}`}
+              d={`M ${x1} 0 C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${cy}`}
+              stroke={line.color}
+              strokeWidth={2}
+              strokeDasharray={line.dashed ? "3 2.5" : undefined}
+              fill="none"
+              strokeLinecap="round"
+            />
+          );
+        })}
+
+        {/* 3. Lower lines (from dot at cy to y=rowHeight) */}
+        {data.lowerLines.map((line, idx) => {
+          const x1 = getX(line.fromLane);
+          const x2 = getX(line.toLane);
+
+          if (line.fromLane === line.toLane) {
+            return (
+              <line
+                key={`down-${idx}`}
+                x1={x1}
+                y1={cy}
+                x2={x2}
+                y2={rowHeight}
+                stroke={line.color}
+                strokeWidth={2}
+                strokeDasharray={line.dashed ? "3 2.5" : undefined}
+                strokeLinecap="round"
+              />
+            );
+          }
+
+          const yMid = (cy + rowHeight) / 2;
+          return (
+            <path
+              key={`down-curve-${idx}`}
+              d={`M ${x1} ${cy} C ${x1} ${yMid}, ${x2} ${yMid}, ${x2} ${rowHeight}`}
+              stroke={line.color}
+              strokeWidth={2}
+              strokeDasharray={line.dashed ? "3 2.5" : undefined}
+              fill="none"
+              strokeLinecap="round"
+            />
+          );
+        })}
+      </g>
 
       {/* 4. Commit node dot:
-            - HEAD / Unpushed local: Double Ring (◎)
+            - HEAD / Unpushed non-merge: Double Ring (◎)
+            - Merge commit: Hollow Ring (○)
             - Unpulled remote: Hollow Ring (○)
             - Synced commit: Solid Circle (●) */}
-      {data.isHead || data.isUnpushed ? (
+      {isDoubleRing ? (
         <g key="head-node">
           <circle
             cx={dotX}
@@ -140,16 +169,14 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             cy={cy}
             r={3.2}
             fill={dotColor}
-            stroke="var(--background)"
-            strokeWidth={1}
           />
         </g>
-      ) : data.isUnpulled ? (
+      ) : data.isMerge || data.isUnpulled ? (
         <circle
           cx={dotX}
           cy={cy}
-          r={4}
-          fill="var(--background)"
+          r={ringRadius}
+          fill="none"
           stroke={dotColor}
           strokeWidth={2}
         />
@@ -159,8 +186,6 @@ export const GitGraphCell = React.memo(function GitGraphCell({
           cy={cy}
           r={4}
           fill={dotColor}
-          stroke="var(--background)"
-          strokeWidth={1.75}
         />
       )}
     </svg>

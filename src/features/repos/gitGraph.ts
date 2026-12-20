@@ -1,4 +1,4 @@
-import * as ipc from "@/lib/ipc";
+import type * as ipc from "@/lib/ipc";
 
 export const UNPUSHED_COLOR = "#14b8a6"; // IntelliJ Teal for unpushed local changes
 export const UNPULLED_COLOR = "#f59e0b"; // Amber for incoming remote changes not yet pulled
@@ -34,6 +34,7 @@ export interface GraphRowData {
   lane: number;
   color: string;
   isHead: boolean;
+  isMerge: boolean;
   isUnpushed: boolean;
   isUnpulled: boolean;
   upperLines: GraphConnection[];
@@ -89,151 +90,75 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
     }
   }
 
-  let activeLanes: (string | null)[] = [];
-  const laneOutgoingColor = new Map<number, string>();
-  const laneOutgoingDashed = new Map<number, boolean>();
+  // Each edge keeps a separate lane until it reaches its parent commit.
+  // Multiple lanes may wait for the same parent; they meet only at its node.
+  interface PendingLane {
+    commitId: string;
+    color: string;
+    dashed: boolean;
+  }
+  let activeLanes: (PendingLane | null)[] = [];
   let globalMaxLane = 0;
 
   for (let i = 0; i < commits.length; i++) {
     const c = commits[i];
     const isUnpulled = Boolean(c.is_unpulled);
-    const isUnpushed =
-      c.is_unpushed !== undefined
-        ? Boolean(c.is_unpushed)
-        : !isUnpulled && remoteCommitIds.size > 0 && !pushedSet.has(c.id);
-    const isHead =
-      c.is_head !== undefined ? Boolean(c.is_head) : i === 0 && !isUnpulled;
-
+    const isUnpushed = c.is_unpushed !== undefined
+      ? Boolean(c.is_unpushed)
+      : !isUnpulled && remoteCommitIds.size > 0 && !pushedSet.has(c.id);
+    const isHead = c.is_head !== undefined ? Boolean(c.is_head) : i === 0 && !isUnpulled;
     const incomingLanes = [...activeLanes];
 
-    // 1. Find lane for current commit
-    let laneIdx = incomingLanes.findIndex((id) => id === c.id);
-    const wasInIncoming = laneIdx !== -1;
-
+    let laneIdx = incomingLanes.findIndex((lane) => lane?.commitId === c.id);
     if (laneIdx === -1) {
-      laneIdx = incomingLanes.findIndex((id) => id === null);
-      if (laneIdx === -1) {
-        laneIdx = incomingLanes.length;
-      }
-      incomingLanes[laneIdx] = c.id;
+      laneIdx = incomingLanes.findIndex((lane) => lane === null);
+      if (laneIdx === -1) laneIdx = incomingLanes.length;
     }
 
     const branchColor = GRAPH_COLORS[laneIdx % GRAPH_COLORS.length];
-    const dotColor = isUnpulled
-      ? UNPULLED_COLOR
-      : isUnpushed
-        ? UNPUSHED_COLOR
-        : branchColor;
-
-    // 2. Compute upper lines (connections from top edge of row to center dot)
+    const dotColor = isUnpulled ? UNPULLED_COLOR : isUnpushed ? UNPUSHED_COLOR : branchColor;
     const upperLines: GraphConnection[] = [];
-    if (wasInIncoming) {
-      const incomingColor = laneOutgoingColor.get(laneIdx) ?? dotColor;
-      const incomingDashed = laneOutgoingDashed.get(laneIdx) ?? isUnpulled;
-      upperLines.push({
-        fromLane: laneIdx,
-        toLane: laneIdx,
-        color: incomingColor,
-        dashed: incomingDashed,
-      });
-    }
-
-    // 3. Prepare outgoing lanes for parents
+    const passingLanes: GraphPassingLane[] = [];
     const outgoingLanes = [...incomingLanes];
-    outgoingLanes[laneIdx] = null; // commit itself ends at the dot
-    laneOutgoingDashed.delete(laneIdx);
+
+    for (let lane = 0; lane < incomingLanes.length; lane++) {
+      const pending = incomingLanes[lane];
+      if (!pending) continue;
+      if (pending.commitId === c.id) {
+        upperLines.push({
+          fromLane: lane,
+          toLane: laneIdx,
+          color: pending.color,
+          dashed: pending.dashed,
+        });
+        outgoingLanes[lane] = null;
+      } else {
+        passingLanes.push({ lane, color: pending.color, dashed: pending.dashed });
+      }
+    }
 
     const lowerLines: GraphConnection[] = [];
-    const parentIds = c.parent_ids || [];
-
-    if (parentIds.length > 0) {
-      // First parent (main branch continuation)
-      const p0 = parentIds[0];
-      const existingLaneP0 = outgoingLanes.findIndex((id) => id === p0);
-      const outColor = dotColor;
-
-      if (existingLaneP0 !== -1) {
-        lowerLines.push({
-          fromLane: laneIdx,
-          toLane: existingLaneP0,
-          color: outColor,
-          dashed: isUnpulled,
-        });
-        laneOutgoingColor.set(existingLaneP0, outColor);
-        laneOutgoingDashed.set(
-          existingLaneP0,
-          Boolean(laneOutgoingDashed.get(existingLaneP0) && isUnpulled),
-        );
-      } else {
-        outgoingLanes[laneIdx] = p0;
-        lowerLines.push({
-          fromLane: laneIdx,
-          toLane: laneIdx,
-          color: outColor,
-          dashed: isUnpulled,
-        });
-        laneOutgoingColor.set(laneIdx, outColor);
-        laneOutgoingDashed.set(laneIdx, isUnpulled);
+    const parentIds = [...new Set(c.parent_ids ?? [])];
+    for (let parentIndex = 0; parentIndex < parentIds.length; parentIndex++) {
+      let parentLane = laneIdx;
+      if (parentIndex > 0) {
+        parentLane = outgoingLanes.findIndex((lane) => lane === null);
+        if (parentLane === -1) parentLane = outgoingLanes.length;
       }
-
-      // Merge parents (branch forks/merges)
-      for (let pIdx = 1; pIdx < parentIds.length; pIdx++) {
-        const pi = parentIds[pIdx];
-        const existingLanePi = outgoingLanes.findIndex((id) => id === pi);
-        if (existingLanePi !== -1) {
-          const targetBranchColor = GRAPH_COLORS[existingLanePi % GRAPH_COLORS.length];
-          lowerLines.push({
-            fromLane: laneIdx,
-            toLane: existingLanePi,
-            color: targetBranchColor,
-            dashed: isUnpulled,
-          });
-          laneOutgoingColor.set(existingLanePi, targetBranchColor);
-        } else {
-          let freeSlot = outgoingLanes.findIndex((id) => id === null);
-          if (freeSlot === -1) {
-            freeSlot = outgoingLanes.length;
-          }
-          outgoingLanes[freeSlot] = pi;
-          const newColor = GRAPH_COLORS[freeSlot % GRAPH_COLORS.length];
-          lowerLines.push({
-            fromLane: laneIdx,
-            toLane: freeSlot,
-            color: newColor,
-            dashed: isUnpulled,
-          });
-          laneOutgoingColor.set(freeSlot, newColor);
-          laneOutgoingDashed.set(freeSlot, isUnpulled);
-        }
-      }
+      const color = parentIndex === 0
+        ? dotColor
+        : GRAPH_COLORS[parentLane % GRAPH_COLORS.length];
+      outgoingLanes[parentLane] = { commitId: parentIds[parentIndex], color, dashed: isUnpulled };
+      lowerLines.push({ fromLane: laneIdx, toLane: parentLane, color, dashed: isUnpulled });
     }
 
-    // 4. Compute passing straight lines for other active lanes
-    const passingLanes: GraphPassingLane[] = [];
     const currentMax = Math.max(
       laneIdx,
-      ...upperLines.map((l) => Math.max(l.fromLane, l.toLane)),
-      ...lowerLines.map((l) => Math.max(l.fromLane, l.toLane)),
+      ...upperLines.map((line) => Math.max(line.fromLane, line.toLane)),
+      ...lowerLines.map((line) => Math.max(line.fromLane, line.toLane)),
+      ...passingLanes.map((line) => line.lane),
     );
-
-    for (let l = 0; l < incomingLanes.length; l++) {
-      if (
-        l !== laneIdx &&
-        incomingLanes[l] !== null &&
-        outgoingLanes[l] === incomingLanes[l]
-      ) {
-        passingLanes.push({
-          lane: l,
-          color: laneOutgoingColor.get(l) ?? GRAPH_COLORS[l % GRAPH_COLORS.length],
-          dashed: laneOutgoingDashed.get(l),
-        });
-      }
-    }
-
-    if (currentMax > globalMaxLane) {
-      globalMaxLane = currentMax;
-    }
-
+    globalMaxLane = Math.max(globalMaxLane, currentMax);
     while (outgoingLanes.length > 0 && outgoingLanes[outgoingLanes.length - 1] === null) {
       outgoingLanes.pop();
     }
@@ -244,6 +169,7 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
       lane: laneIdx,
       color: dotColor,
       isHead,
+      isMerge: parentIds.length > 1,
       isUnpushed,
       isUnpulled,
       upperLines,

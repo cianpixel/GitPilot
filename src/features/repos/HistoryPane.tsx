@@ -85,6 +85,7 @@ interface Props {
 type ExtraCommitAction = "branch" | "tag" | "compare" | "checkout" | "copyMessage" | "openRemote";
 
 const BOTTOM_ROW_HEIGHT = 28;
+const RIGHT_ROW_HEIGHT = 36;
 const OVERSCAN = 12;
 
 export function HistoryPane({
@@ -301,9 +302,41 @@ export function HistoryPane({
   const [hoveredCommit, setHoveredCommit] = useState<ipc.CommitInfo | null>(null);
   const [hoverCoords, setHoverCoords] = useState<{ top: number; left: number } | null>(null);
   const [hoverDetail, setHoverDetail] = useState<ipc.CommitDetail | null>(null);
+  const hoverCardRef = useRef<HTMLDivElement>(null);
+  const hoverAnchorRef = useRef<HTMLElement | null>(null);
   const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitDetailCacheRef = useRef<Record<string, ipc.CommitDetail>>({});
+
+  useLayoutEffect(() => {
+    const card = hoverCardRef.current;
+    const anchor = hoverAnchorRef.current;
+    if (!hoveredCommit || commitMenu || !card || !anchor) return;
+
+    const positionCard = () => {
+      const rect = anchor.getBoundingClientRect();
+      // offset dimensions exclude the hover card's entrance scale animation.
+      const width = card.offsetWidth;
+      const height = card.offsetHeight;
+      const padding = 16;
+      const gap = 10;
+      const spaceRight = window.innerWidth - rect.right;
+      const preferLeft = rect.left >= width + gap || rect.left > spaceRight;
+      const desiredLeft = preferLeft ? rect.left - width - gap : rect.right + gap;
+      const left = Math.max(padding, Math.min(desiredLeft, window.innerWidth - width - padding));
+      const top = Math.max(padding, Math.min(rect.top - 6, window.innerHeight - height - padding));
+      setHoverCoords((previous) => previous?.top === top && previous.left === left ? previous : { top, left });
+    };
+
+    positionCard();
+    const observer = new ResizeObserver(positionCard);
+    observer.observe(card);
+    window.addEventListener("resize", positionCard);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", positionCard);
+    };
+  }, [hoveredCommit, hoverDetail, commitMenu]);
 
   // Repo remote URL for GitHub links
   const [repoRemoteUrl, setRepoRemoteUrl] = useState<string | null>(null);
@@ -331,9 +364,11 @@ export function HistoryPane({
       leaveTimeoutRef.current = null;
     }
     const rect = e.currentTarget.getBoundingClientRect();
+    const anchor = e.currentTarget;
     const delay = hoveredCommit ? 80 : 250;
 
     hoverTimeoutRef.current = setTimeout(() => {
+      hoverAnchorRef.current = anchor;
       setHoveredCommit(commit);
       const CARD_WIDTH = Math.min(480, window.innerWidth - 32);
       const gap = 10;
@@ -354,9 +389,8 @@ export function HistoryPane({
         }
       }
 
-      // Vertical positioning: align roughly with commit row, clamping inside viewport
-      const maxTop = Math.max(16, window.innerHeight - 380);
-      const top = Math.max(16, Math.min(rect.top - 6, maxTop));
+      // The layout effect clamps against the card's actual rendered height.
+      const top = Math.max(16, rect.top - 6);
       setHoverCoords({ top, left });
 
       if (commitDetailCacheRef.current[commit.id]) {
@@ -1041,16 +1075,17 @@ export function HistoryPane({
               {filtered.length === 0 ? (
                 <CommitListEmpty loading={loading} t={t} />
               ) : (
-                <ul className="divide-y divide-border/30">
+                <ul>
                   {filtered.map((c) => {
                     const isExpanded = expandedOids.has(c.id);
                     const rowData = graphMap.get(c.id);
                     const numLanes = Math.max(totalMaxLanes + 1, (rowData?.maxLane ?? 0) + 1, 1);
                     const laneWidth = 14;
                     const graphWidth = numLanes * laneWidth;
-                    const dotX = (rowData?.lane ?? 0) * laneWidth + laneWidth / 2;
-                    const dotColor = rowData?.color ?? "currentColor";
-                    const hasDownwardLine = (c.parent_ids?.length ?? 0) > 0 || (rowData?.lowerLines?.length ?? 0) > 0;
+                    const continuationLanes = new Map<number, { color: string; dashed?: boolean }>();
+                    rowData?.lowerLines.forEach((line) => continuationLanes.set(line.toLane, line));
+                    // A passing lane keeps its own style when another edge joins it.
+                    rowData?.passingLanes.forEach((passing) => continuationLanes.set(passing.lane, passing));
                     const commitDetail = commitDetailsMap[c.id] ?? commitDetailCacheRef.current[c.id] ?? (selectedOid === c.id ? detail : null);
                     const isCommitLoading = loadingOids.has(c.id) && !commitDetail;
 
@@ -1058,18 +1093,19 @@ export function HistoryPane({
                       <li
                         key={c.id}
                         className={cn(
-                          "group transition-colors select-none",
+                          "group relative transition-colors select-none after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border/30",
                           isExpanded && "bg-accent/40",
                         )}
                       >
                         {/* Main Commit Row Header */}
                         <div
+                          style={{ height: RIGHT_ROW_HEIGHT }}
                           onContextMenu={(event) => openCommitMenu(event, c)}
                           onClick={() => toggleCommitExpand(c)}
                           onMouseEnter={(e) => handleCommitMouseEnter(e, c)}
                           onMouseLeave={handleCommitMouseLeave}
                           className={cn(
-                            "flex items-center gap-1.5 pl-1.5 pr-2 py-1.5 cursor-pointer hover:bg-accent/60 transition-colors",
+                            "flex items-center gap-1.5 pl-1.5 pr-2 cursor-pointer hover:bg-accent/60 transition-colors",
                             isExpanded && "bg-accent/50",
                             hashed &&
                               highlightSha &&
@@ -1081,7 +1117,7 @@ export function HistoryPane({
                           <div className="shrink-0">
                             <GitGraphCell
                               data={rowData}
-                              rowHeight={24}
+                              rowHeight={RIGHT_ROW_HEIGHT}
                               totalMaxLanes={totalMaxLanes}
                             />
                           </div>
@@ -1157,28 +1193,18 @@ export function HistoryPane({
                               <div className="flex gap-1.5 pl-1.5 pr-2">
                                 {/* Continuous Git Graph Lane Line */}
                                 <div style={{ width: graphWidth }} className="shrink-0 relative self-stretch">
-                                  {hasDownwardLine && (
+                                  {Array.from(continuationLanes, ([lane, line]) => (
                                     <div
+                                      key={`inline-lane-${lane}`}
                                       style={{
                                         position: "absolute",
-                                        left: dotX - 1,
+                                        left: lane * laneWidth + laneWidth / 2 - 1,
                                         top: 0,
                                         bottom: 0,
                                         width: 2,
-                                        backgroundColor: dotColor,
-                                      }}
-                                    />
-                                  )}
-                                  {rowData?.passingLanes.map((passing) => (
-                                    <div
-                                      key={`inline-pass-${passing.lane}`}
-                                      style={{
-                                        position: "absolute",
-                                        left: passing.lane * laneWidth + laneWidth / 2 - 1,
-                                        top: 0,
-                                        bottom: 0,
-                                        width: 2,
-                                        backgroundColor: passing.color,
+                                        background: line.dashed
+                                          ? `repeating-linear-gradient(to bottom, ${line.color} 0 3px, transparent 3px 5.5px)`
+                                          : line.color,
                                       }}
                                     />
                                   ))}
@@ -1292,6 +1318,7 @@ export function HistoryPane({
       {/* Floating Hover Card for Commit Info (VS Code Style) */}
       {!commitMenu && hoveredCommit && hoverCoords && typeof document !== "undefined" && createPortal(
         <div
+          ref={hoverCardRef}
           onMouseEnter={() => {
             if (leaveTimeoutRef.current) {
               clearTimeout(leaveTimeoutRef.current);
@@ -1305,7 +1332,8 @@ export function HistoryPane({
             left: hoverCoords.left,
             zIndex: 99999,
             width: 480,
-            maxHeight: "80vh",
+            maxWidth: "calc(100vw - 32px)",
+            maxHeight: "min(80vh, calc(100vh - 32px))",
           }}
           className="rounded-lg border border-border/80 bg-popover/95 p-3.5 shadow-2xl backdrop-blur-md text-popover-foreground text-xs overflow-y-auto animate-in fade-in zoom-in-95 duration-150 select-text"
         >
