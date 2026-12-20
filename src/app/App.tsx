@@ -21,6 +21,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { Toaster } from "sonner";
 import { RepoSidebar } from "@/features/repos/RepoSidebar";
+import { WorkspaceWelcome } from "@/features/repos/WorkspaceWelcome";
 import { RepoToolbar } from "@/features/repos/RepoToolbar";
 import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
@@ -88,6 +89,7 @@ export default function App() {
   const setTheme = useThemeStore((s) => s.set);
   const setPaletteOpen = usePaletteStore((s) => s.setOpen);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [reposLoaded, setReposLoaded] = useState(false);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const lastActionRefreshTimeRef = useRef(0);
 
@@ -211,7 +213,7 @@ export default function App() {
   const isRepoReady = isProbed && isGitRepo;
 
   useEffect(() => {
-    loadRepos();
+    void loadRepos().catch((error) => notify.error(error)).finally(() => setReposLoaded(true));
     loadAccounts();
   }, [loadRepos, loadAccounts]);
 
@@ -370,6 +372,7 @@ export default function App() {
 
       const uLeave = await listen("tauri://drag-leave", () => {
         useDropRoutingStore.getState().setActiveTarget(null);
+        setDragOver(false);
       });
       if (cancelled) {
         uLeave();
@@ -382,6 +385,10 @@ export default function App() {
         async (event) => {
           if (isProcessingDrop) return;
           isProcessingDrop = true;
+          // Keep routing information before clearing the completed drag's feedback.
+          const recentTarget = useDropRoutingStore.getState().getActiveOrRecentTarget(1500);
+          useDropRoutingStore.getState().setActiveTarget(null);
+          setDragOver(false);
 
           try {
             const { paths, position } = event.payload;
@@ -422,7 +429,7 @@ export default function App() {
             if (isOverSidebar) {
               target = { type: "repos" };
             } else if (!target) {
-              target = useDropRoutingStore.getState().getActiveOrRecentTarget(1500);
+              target = recentTarget;
             }
 
             // 3. Fallback when user is in explorer or sftp view and drops onto the workspace
@@ -578,6 +585,8 @@ export default function App() {
               notify.error(lastError);
             }
           } finally {
+            useDropRoutingStore.getState().setActiveTarget(null);
+            setDragOver(false);
             setTimeout(() => {
               isProcessingDrop = false;
             }, 500);
@@ -749,6 +758,7 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
     setDragOver(false);
+    useDropRoutingStore.getState().setActiveTarget(null);
     // Path is received via Tauri native event listener (tauri://drag-drop)
   }, []);
 
@@ -1004,7 +1014,9 @@ export default function App() {
               ),
             );
 
-        const gridTemplateColumns = !isBottom
+        const gridTemplateColumns = !activeRepo
+          ? `${safeSidebar}px 6px minmax(0, 1fr)`
+          : !isBottom
           ? `${safeSidebar}px 6px ${safeChanges}px 6px minmax(0, 1fr) 6px ${safeHistory}px`
           : isSplitMode
             ? isBottomSpanRight
@@ -1074,7 +1086,9 @@ export default function App() {
               display: isBottomCollapsed ? "none" : undefined,
             };
 
-        const bottomLeftSpanColumn = isBottomSpanRight
+        const bottomLeftSpanColumn = !activeRepo
+          ? isBottomSpanWindow ? "1 / -1" : "3 / -1"
+          : isBottomSpanRight
           ? "5"
           : isBottomSpanChanges
             ? "3 / span 3"
@@ -1151,6 +1165,13 @@ export default function App() {
               }}
             />
 
+            {!activeRepo && (
+              <div style={{ gridColumn: "3 / -1", gridRow: "1 / span 2" }} className="min-h-0 min-w-0 overflow-hidden">
+                <WorkspaceWelcome loading={!reposLoaded} onAdded={triggerRefresh} />
+              </div>
+            )}
+
+            {activeRepo && <>
             {/* Top Row: Git operations toolbar */}
             <div style={toolbarGridStyle} className="min-w-0">
               <RepoToolbar
@@ -1461,6 +1482,16 @@ export default function App() {
                     selectedCommitFilePath={commitDiffContext?.focusFile}
                   />
                 </div>
+
+            </>}
+
+                {!activeRepo && isBottom && !isBottomCollapsed && (
+                  <ResizeHandle
+                    style={{ gridColumn: bottomLeftSpanColumn, gridRow: "3" }}
+                    orientation="horizontal"
+                    onResize={(delta) => setTerminalHeight((h) => Math.max(140, Math.min(650, h - delta)))}
+                  />
+                )}
 
                 {/* Vertical Resizer between History (Left) and Terminal (Right) in Bottom Split Mode */}
                 {isSplitMode && (
