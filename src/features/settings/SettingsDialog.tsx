@@ -33,6 +33,7 @@ import { useSettingsStore } from "@/app/settings";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useAppVersion } from "@/lib/version";
+import { UpdateCheckButton } from "@/features/settings/UpdateCheckButton";
 
 interface Props {
   open: boolean;
@@ -559,9 +560,7 @@ export function SettingsDialog({ open, onClose }: Props) {
                 {/* Footer Info */}
                 <div className="border-t border-border/70 p-3 text-[11px] text-muted-foreground/60 flex items-center justify-between">
                   <span>GitPilot v{appVersion}</span>
-                  <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded font-mono">
-                    Tauri
-                  </span>
+                  <UpdateCheckButton currentVersion={appVersion} />
                 </div>
               </div>
 

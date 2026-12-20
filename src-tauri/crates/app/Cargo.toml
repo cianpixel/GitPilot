@@ -36,6 +36,8 @@ russh = { workspace = true }
 
 serde = { workspace = true }
 serde_json = { workspace = true }
+reqwest = { workspace = true }
+semver = "1"
 tokio = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }

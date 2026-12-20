@@ -67,6 +67,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::ping,
+            commands::updates::check_app_update,
             commands::accounts::list_accounts,
             commands::accounts::add_account,
             commands::accounts::update_account,

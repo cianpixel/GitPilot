@@ -61,6 +61,7 @@ import { useSettingsStore } from "@/app/settings";
 import { useThemeStore, useIsDark } from "@/app/theme";
 import { usePaletteStore } from "@/app/palette";
 import { useCommandBridge } from "@/app/useCommandBridge";
+import { useAutoUpdateCheck } from "@/app/useAutoUpdateCheck";
 import i18n from "@/lib/i18n";
 import type { DiffTarget } from "@/lib/ipc";
 import * as ipc from "@/lib/ipc";
@@ -72,6 +73,7 @@ export default function App() {
   const { t } = useTranslation();
   const tr = t; // alias for use in callbacks
   useShortcuts();
+  useAutoUpdateCheck();
   const { repos, activeRepoId, loadRepos } = useRepoStore();
   // Header reflects the account used by the *active* repo:
   // per-repo pin takes priority, then the global default. This keeps the

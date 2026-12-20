@@ -17,6 +17,20 @@ export function ping(): Promise<string> {
   return tauriInvoke<string>("ping");
 }
 
+// ----- App updates -----
+
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string;
+  release_notes: string | null;
+}
+
+export function checkAppUpdate(): Promise<AppUpdateInfo> {
+  return tauriInvoke<AppUpdateInfo>("check_app_update");
+}
+
 // ----- Accounts -----
 
 export type Provider = "github" | "gitlab";
