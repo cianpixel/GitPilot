@@ -29,6 +29,7 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
 import { formatActiveDocument } from "./formatCode";
 import { computeLineChanges, createGutterDecorations } from "./diffGutter";
+import { revealPendingLocation } from "./pendingReveal";
 import { useIsDark } from "@/app/theme";
 import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { notify } from "@/lib/toast";
@@ -228,25 +229,14 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     const curPath = activeTabPathRef.current;
     if (!curPath || !pathsEqual(curPath, pr.path)) return;
 
-    const model = editor.getModel();
-    if (!model || model.isDisposed()) return;
-
-    const lineCount = model.getLineCount();
-    // If the file is still loading and has fewer lines than target, wait for load completion
-    const curModelKey = currentModelKeyRef.current ?? "";
-    if (lineCount < pr.line && !loadedPathsRef.current.has(curModelKey)) {
-      return;
-    }
-
-    const targetLine = Math.min(lineCount, Math.max(1, pr.line));
-    editor.revealLineInCenter(targetLine);
-    editor.setPosition({
-      lineNumber: targetLine,
-      column: pr.column || 1,
-    });
-    editor.focus();
-    clearPendingReveal();
-  }, [clearPendingReveal]);
+    const tab = openTabsRef.current.find((item) => pathsEqual(item.path, curPath));
+    if (!tab || tab.isImage || tab.isDiff) return;
+    const isRemote = !!tab.isRemote || (isSftp && (tab.path.startsWith("/") || tab.path.startsWith("\\")));
+    const modelKey = isRemote ? `remote:::${tab.path}` : `${cleanPath(repoPath)}:::${cleanRelPath(tab.path)}`;
+    const expectedModel = modelsRef.current.get(modelKey);
+    const contentReady = isRemote || loadedPathsRef.current.has(modelKey) || Boolean(tab.isDirty);
+    if (revealPendingLocation(editor, expectedModel, pr, contentReady)) clearPendingReveal();
+  }, [clearPendingReveal, isSftp, repoPath]);
 
   const tryExecutePendingRevealRef = useRef(tryExecutePendingReveal);
   tryExecutePendingRevealRef.current = tryExecutePendingReveal;
@@ -254,12 +244,6 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   useEffect(() => {
     if (!pendingReveal) return;
     tryExecutePendingReveal();
-    const t1 = setTimeout(() => tryExecutePendingRevealRef.current(), 60);
-    const t2 = setTimeout(() => tryExecutePendingRevealRef.current(), 180);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
   }, [pendingReveal, activeTabPath, tryExecutePendingReveal]);
   const lastKnownDiskContentRef = useRef<Map<string, string>>(new Map());
   const gutterDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
@@ -881,8 +865,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         if (savedViewState) {
           editor.restoreViewState(savedViewState);
         }
-        tryExecutePendingRevealRef.current();
       }
+      // Retry after content updates too, not only when attaching a different model.
+      tryExecutePendingRevealRef.current();
       if (document.activeElement?.closest("[data-editor-pane]")) {
         editor.focus();
       }
@@ -1066,6 +1051,8 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         model.dispose();
         modelsRef.current.delete(key);
         viewStatesRef.current.delete(key);
+        loadedPathsRef.current.delete(key);
+        lastKnownDiskContentRef.current.delete(key);
       }
     });
   }, [openTabs, repoPath, isSftp]);
