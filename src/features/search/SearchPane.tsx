@@ -494,15 +494,15 @@ export function SearchPane({ repoPath }: Props) {
   }, [selectedMatch]);
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none">
+    <div className="@container/search flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground select-none">
       {/* VS Code Standard Search Header */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-b bg-card/40 shrink-0">
-        <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1.5 border-b bg-card/40 shrink-0">
+        <span className="min-w-0 break-words text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
           {t("search.title", "Search")}
         </span>
 
         {/* Action icons bar */}
-        <div className="flex items-center gap-0.5 text-muted-foreground">
+        <div className="flex max-w-full flex-wrap shrink-0 items-center gap-0.5 text-muted-foreground">
           {/* Toggle View Mode: List vs Tree */}
           <button
             type="button"
@@ -575,7 +575,7 @@ export function SearchPane({ repoPath }: Props) {
             {showReplace ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </button>
 
-          <div className="relative flex-1 flex items-center">
+          <div className="relative min-w-0 flex-1 flex flex-wrap items-center gap-y-1.5">
             <input
               ref={searchInputRef}
               type="text"
@@ -583,11 +583,11 @@ export function SearchPane({ repoPath }: Props) {
               onChange={(e) => handleQueryChange(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={t("search.placeholder", "Search")}
-              className="w-full rounded border bg-background py-1.5 pl-2.5 pr-20 text-xs outline-none ring-primary/40 focus:ring-1.5 font-mono shadow-2xs"
+              className="min-w-0 w-full rounded border bg-background py-1.5 px-2.5 @[320px]/search:pr-20 text-xs outline-none ring-primary/40 focus:ring-1.5 font-mono shadow-2xs"
             />
 
             {/* In-box modifier badges: Aa, \b, .* */}
-            <div className="absolute right-1 flex items-center gap-0.5">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 @[320px]/search:absolute @[320px]/search:right-1">
               <button
                 type="button"
                 onClick={() => {
@@ -643,7 +643,7 @@ export function SearchPane({ repoPath }: Props) {
         {/* Row 2: Replace Box (When toggled open) */}
         {showReplace && (
           <div className="flex items-center gap-1.5 pl-6">
-            <div className="relative flex-1 flex items-center">
+            <div className="relative min-w-0 flex-1 flex items-center">
               <input
                 type="text"
                 value={replacement}
@@ -654,7 +654,7 @@ export function SearchPane({ repoPath }: Props) {
                   }
                 }}
                 placeholder={t("search.replacePlaceholder", "Replace")}
-                className="w-full rounded border bg-background py-1.5 pl-2.5 pr-8 text-xs outline-none ring-primary/40 focus:ring-1.5 font-mono shadow-2xs"
+                className="min-w-0 w-full rounded border bg-background py-1.5 pl-2.5 pr-8 text-xs outline-none ring-primary/40 focus:ring-1.5 font-mono shadow-2xs"
               />
 
               {/* Replace All Button inside right */}
@@ -676,10 +676,10 @@ export function SearchPane({ repoPath }: Props) {
           <button
             type="button"
             onClick={() => setShowDetails(!showDetails)}
-            className="flex items-center gap-1 text-[11px] hover:text-foreground transition-colors cursor-pointer"
+            className="min-w-0 flex items-center gap-1 text-left text-[11px] hover:text-foreground transition-colors cursor-pointer"
             title={t("search.toggleDetails", "Toggle Search Details")}
           >
-            <MoreHorizontal className="size-3.5" />
+            <MoreHorizontal className="size-3.5 shrink-0" />
             <span>{showDetails ? t("search.hideDetails", "Fewer filters") : t("search.filesFilter", "Files to include / exclude")}</span>
           </button>
         </div>
@@ -689,7 +689,7 @@ export function SearchPane({ repoPath }: Props) {
           <div className="flex flex-col gap-2 pt-1 border-t border-border/30 text-xs pl-6">
             {/* Files to include */}
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                 <label className="text-[10px] uppercase font-semibold text-muted-foreground">
                   {t("search.filesToInclude", "files to include")}
                 </label>

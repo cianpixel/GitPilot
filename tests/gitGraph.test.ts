@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { CommitInfo } from "../src/lib/ipc.ts";
-import { computeCommitGraph, GRAPH_COLORS, UNPUSHED_COLOR } from "../src/features/repos/gitGraph.ts";
+import { computeCommitGraph, GRAPH_COLORS } from "../src/features/repos/gitGraph.ts";
 
 function commit(id: string, parents: string[], overrides: Partial<CommitInfo> = {}): CommitInfo {
   return {
@@ -43,7 +43,7 @@ test("a side branch joining main keeps the main lane's color", () => {
   assert.equal(base.color, GRAPH_COLORS[0]);
 });
 
-test("a merge into an occupied lane preserves its status color", () => {
+test("a merge into an occupied lane preserves its branch color", () => {
   const { graphMap } = computeCommitGraph([
     commit("local", ["base"], { is_unpushed: true }),
     commit("merge", ["other", "base"]),
@@ -53,9 +53,42 @@ test("a merge into an occupied lane preserves its status color", () => {
   const merge = graphMap.get("merge")!;
 
   assert.deepEqual(merge.lowerLines.map((line) => line.toLane), [1, 2]);
-  assert.equal(merge.passingLanes.find((line) => line.lane === 0)?.color, UNPUSHED_COLOR);
-  assert.equal(graphMap.get("base")!.upperLines[0].color, UNPUSHED_COLOR);
+  assert.equal(merge.passingLanes.find((line) => line.lane === 0)?.color, GRAPH_COLORS[0]);
+  assert.equal(graphMap.get("base")!.upperLines[0].color, GRAPH_COLORS[0]);
   assert.deepEqual(graphMap.get("base")!.upperLines.map((line) => line.fromLane), [0, 2]);
+});
+
+test("sync status changes line style without replacing branch colors", () => {
+  const commits = [
+    commit("remote-merge", ["remote-main", "remote-side"]),
+    commit("remote-main", ["local"]),
+    commit("remote-side", ["local"]),
+    commit("local", ["root"]),
+    commit("root", []),
+  ];
+  const baseline = computeCommitGraph(commits).graphMap;
+  const incoming = computeCommitGraph(commits.map((item, index) => ({
+    ...item,
+    is_unpulled: index < 3,
+    is_unpushed: index === 3,
+    is_head: index === 3,
+  }))).graphMap;
+
+  for (const item of commits) {
+    const before = baseline.get(item.id)!;
+    const after = incoming.get(item.id)!;
+    assert.equal(after.color, before.color);
+    assert.deepEqual(after.upperLines.map((line) => line.color), before.upperLines.map((line) => line.color));
+    assert.deepEqual(after.lowerLines.map((line) => line.color), before.lowerLines.map((line) => line.color));
+    assert.deepEqual(after.passingLanes.map((line) => line.color), before.passingLanes.map((line) => line.color));
+    assert.ok(after.lowerLines.every((line) => line.dashed === after.isUnpulled));
+  }
+  const local = incoming.get("local")!;
+  assert.ok(local.upperLines.every((line) => line.dashed));
+  assert.ok(local.lowerLines.every((line) => !line.dashed));
+  assert.equal(local.isHead, true);
+  assert.equal(local.isUnpushed, true);
+  assert.equal(incoming.get("remote-side")!.color, GRAPH_COLORS[1]);
 });
 
 function assertParentConnections(commits: CommitInfo[]) {

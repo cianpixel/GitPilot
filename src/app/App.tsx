@@ -12,9 +12,6 @@ import {
   AlertTriangle,
   ExternalLink,
   X,
-  FolderTree,
-  GitBranch,
-  Server,
   FolderPlus,
   Terminal as TerminalIcon,
 } from "lucide-react";
@@ -27,6 +24,7 @@ import { ChangesPane } from "@/features/repos/ChangesPane";
 import { HistoryPane } from "@/features/repos/HistoryPane";
 import type { CommitDiffContext } from "@/features/repos/DiffPane";
 import { ExplorerPane } from "@/features/editor/ExplorerPane";
+import { WorkspaceTabs } from "@/features/editor/WorkspaceTabs";
 import { SearchPane } from "@/features/search/SearchPane";
 import { useSearchStore } from "@/features/search/store";
 import { useEditorStore } from "@/features/editor/store";
@@ -1194,59 +1192,7 @@ export default function App() {
 
             {/* Pane 1: Changes / Explorer Pane */}
                 <div style={changesGridStyle} className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-                  {/* Workspace Tab Switcher: Changes ⟷ Explorer */}
-                  <div className="flex h-8 shrink-0 items-center justify-between border-b bg-card/60 px-2 select-none">
-                    <div className="flex items-center gap-1 bg-muted/40 p-0.5 rounded-md border border-border/40">
-                      <button
-                        onClick={() => setViewMode("changes")}
-                        className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
-                          viewMode === "changes"
-                            ? "bg-background text-foreground shadow-xs font-semibold"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <GitBranch className="size-3 text-primary" />
-                        <span>{t("workspace.changes", "Changes")}</span>
-                      </button>
-                      <button
-                        onClick={() => setViewMode("explorer")}
-                        className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
-                          viewMode === "explorer"
-                            ? "bg-background text-foreground shadow-xs font-semibold"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <FolderTree className="size-3 text-amber-500" />
-                        <span>{t("workspace.explorer", "Explorer")}</span>
-                      </button>
-                      <button
-                        onClick={() => setViewMode("search")}
-                        className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
-                          viewMode === "search"
-                            ? "bg-background text-foreground shadow-xs font-semibold"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <Search className="size-3 text-sky-500" />
-                        <span>{t("workspace.search", "Search")}</span>
-                      </button>
-                      <button
-                        onClick={() => setViewMode("sftp")}
-                        className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-medium transition-colors cursor-pointer",
-                          viewMode === "sftp"
-                            ? "bg-background text-foreground shadow-xs font-semibold"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <Server className="size-3 text-emerald-500" />
-                        <span>{t("workspace.sftp", "SFTP")}</span>
-                      </button>
-                    </div>
-                  </div>
+                  <WorkspaceTabs viewMode={viewMode} onChange={setViewMode} />
 
                   <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">
                     {viewMode === "changes" ? (

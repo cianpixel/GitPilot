@@ -143,10 +143,11 @@ export function GitIdentityPicker({
   }
 
   return (
-    <div className="relative" ref={popoverRef}>
+    <div className="relative min-w-0 w-full" ref={popoverRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className={cn(
           "inline-flex w-full max-w-full min-w-0 items-start gap-1.5 rounded-md border bg-background px-2 py-1 text-xs transition-colors hover:bg-accent",
           open && "bg-accent",
@@ -156,17 +157,18 @@ export function GitIdentityPicker({
             ? t(
                 "identities.repoAuthorHint",
                 `From repo config: ${implicit.name} <${implicit.email}>`,
+                { name: implicit.name, email: implicit.email },
               )
-            : undefined
+            : displayEmail ? `${displayName} <${displayEmail}>` : displayName
         }
       >
         <UserCircle2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs leading-tight">
-          <span className="break-all font-medium">
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-left text-xs leading-tight">
+          <span className="block min-w-0 max-w-full shrink-0 truncate font-medium" title={displayName}>
             {displayName}
           </span>
           {displayEmail && (
-            <span className="break-all text-muted-foreground">
+            <span className="block min-w-0 max-w-full shrink-0 truncate text-muted-foreground" title={displayEmail}>
               &lt;{displayEmail}&gt;
             </span>
           )}

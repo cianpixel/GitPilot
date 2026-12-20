@@ -33,6 +33,9 @@ import {
   FileCode,
   AlertTriangle,
   Archive,
+  Text,
+  ChevronsUpDown,
+  ChevronsDownUp,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as ipc from "@/lib/ipc";
@@ -44,6 +47,7 @@ import { GitIdentityFormDialog } from "@/features/identities/GitIdentityFormDial
 import { cn, pathsEqual, joinPath, getFileName, getFileExt, getDirName } from "@/lib/utils";
 import { notify } from "@/lib/toast";
 import { useSettingsStore } from "@/app/settings";
+import { AdaptiveToolbar } from "@/components/AdaptiveToolbar";
 
 
 import { useEditorStore } from "@/features/editor/store";
@@ -1142,10 +1146,10 @@ export function ChangesPane({
   if (!repo) return null;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col">
+    <div className="flex h-full min-h-0 min-w-0 w-full flex-col">
       <header className="flex flex-col gap-2 border-b px-4 py-3">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="truncate text-sm font-semibold">{repo.name}</h2>
               {!isGitRepo && (
@@ -1155,19 +1159,21 @@ export function ChangesPane({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+            <AdaptiveToolbar className="mt-0.5 text-xs text-muted-foreground" justify="start">
+              {(compact) => <>
               {isGitRepo ? (
                 <>
-                  <span className="text-emerald-500">
-                    {stagedCount} {t("common.staged", "staged")}
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-emerald-500" title={`${stagedCount} ${t("common.staged", "staged")}`}>
+                    {compact && <CheckCircle className="size-3 shrink-0" />}
+                    {stagedCount}{!compact && <> {t("common.staged", "staged")}</>}
                   </span>
-                  <span className="text-amber-500">
-                    {status?.unstaged_count ?? 0}{" "}
-                    {t("common.unstaged", "unstaged")}
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-amber-500" title={`${status?.unstaged_count ?? 0} ${t("common.unstaged", "unstaged")}`}>
+                    {compact && <Circle className="size-3 shrink-0" />}
+                    {status?.unstaged_count ?? 0}{!compact && <> {t("common.unstaged", "unstaged")}</>}
                   </span>
-                  <span className="text-violet-500">
-                    {status?.untracked_count ?? 0}{" "}
-                    {t("common.untracked", "untracked")}
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-violet-500" title={`${status?.untracked_count ?? 0} ${t("common.untracked", "untracked")}`}>
+                    {compact && <FileQuestion className="size-3 shrink-0" />}
+                    {status?.untracked_count ?? 0}{!compact && <> {t("common.untracked", "untracked")}</>}
                   </span>
                 </>
               ) : browseUninitialized ? (
@@ -1179,7 +1185,8 @@ export function ChangesPane({
                   {t("init.notRepo", "Not a Git Repository")}
                 </span>
               )}
-            </div>
+              </>}
+            </AdaptiveToolbar>
           </div>
           <button
             onClick={() => void refresh()}
@@ -1342,8 +1349,9 @@ export function ChangesPane({
                 )}
               </AnimatePresence>
             </div>
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-              <div className="flex items-center gap-1">
+            <AdaptiveToolbar className="px-3 py-1.5" wrap={false}>
+              {(compact) => <>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   onClick={() => {
                     setShowBody((s) => !s);
@@ -1352,33 +1360,30 @@ export function ChangesPane({
                       setTimeout(() => bodyRef.current?.focus(), 60);
                     }
                   }}
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className={cn("inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground", compact ? "w-6" : "gap-1 px-1.5", showBody && "bg-accent text-foreground")}
+                  aria-pressed={showBody}
+                  aria-label={showBody ? t("commit.hideBody", "Hide description") : t("commit.addBody", "Add description")}
                   title={
                     showBody
                       ? t("commit.hideBody", "Hide description")
                       : t("commit.addBody", "Add description")
                   }
                 >
-                  <ChevronDown
-                    className={cn(
-                      "size-3 transition-transform",
-                      showBody && "rotate-180",
-                    )}
-                  />
-                  {showBody
-                    ? t("commit.hideBody", "Hide description")
-                    : t("commit.addBody", "Add description")}
+                  <Text className="size-3.5" />
+                  {!compact && <span>{showBody ? t("commit.hideBody", "Hide description") : t("commit.addBody", "Add description")}</span>}
                 </button>
                 <button
                   onClick={() => generateMessage()}
                   disabled={aiBusy || committing}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                    "inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-[11px] transition-colors",
+                    compact ? "w-6" : "gap-1 px-1.5",
                     aiBusy
                       ? "text-primary"
                       : "text-muted-foreground hover:bg-accent hover:text-foreground",
                     aiBusy && "animate-pulse",
                   )}
+                  aria-label={t("commit.aiTitle", "Generate commit message from {{count}} file(s)", { count: checkedCount })}
                   title={
                     checkedCount === 0
                       ? t("commit.aiNoChanges", "Select files to summarize")
@@ -1391,26 +1396,23 @@ export function ChangesPane({
                 >
                   <Sparkles
                     className={cn(
-                      "size-3",
+                      "size-3.5 shrink-0",
                       aiBusy && "animate-pulse text-primary",
                     )}
                   />
-                  {aiBusy
-                    ? t("commit.aiBusy", "Generating…")
-                    : t("commit.aiButtonWithCount", "Generate ({{count}})", {
-                      count: checkedCount,
-                    })}
+                  {!compact && <span>{aiBusy ? t("commit.aiBusy", "Generating…") : t("commit.aiButtonWithCount", "Generate ({{count}})", { count: checkedCount })}</span>}
                 </button>
                 {isGitRepo && (
                   <button
                     type="button"
                     onClick={() => useStashStore.getState().setSaveDialogOpen(true, false)}
                     disabled={committing || (status?.entries.length ?? 0) === 0}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40"
+                    className={cn("inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer disabled:opacity-40", compact ? "w-6" : "gap-1 px-1.5")}
+                    aria-label={t("toolbar.stash", "Stash changes")}
                     title={t("toolbar.stash", "Stash changes")}
                   >
-                    <Archive className="size-3" />
-                    <span className="hidden xl:inline">{t("toolbar.stash", "Stash")}</span>
+                    <Archive className="size-3.5" />
+                    {!compact && <span>{t("toolbar.stash", "Stash")}</span>}
                   </button>
                 )}
               </div>
@@ -1418,7 +1420,7 @@ export function ChangesPane({
                 onClick={() => doCommit()}
                 disabled={committing}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 cursor-pointer",
+                  "ml-auto inline-flex min-w-0 max-w-full shrink whitespace-nowrap items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:bg-primary/90 disabled:opacity-50 cursor-pointer",
                 )}
                 title={
                   checkedCount === 0
@@ -1433,19 +1435,20 @@ export function ChangesPane({
                 }
               >
                 {committing ? (
-                  <Loader2 className="size-3 animate-spin" />
+                  <Loader2 className="size-3 shrink-0 animate-spin" />
                 ) : (
-                  <Send className="size-3" />
+                  <Send className="size-3 shrink-0" />
                 )}
-                {isGitRepo
+                <span className="min-w-0 truncate tabular-nums">{compact ? `(${checkedCount})` : isGitRepo
                   ? t("actions.commitWithCount", "Commit ({{count}})", {
                       count: checkedCount,
                     })
                   : t("init.commitBtn", "Initialize & Commit ({{count}})", {
                       count: checkedCount,
-                    })}
+                    })}</span>
               </button>
-            </div>
+              </>}
+            </AdaptiveToolbar>
           </div>
 
           {/* File list with checkbox model */}
@@ -1963,14 +1966,15 @@ function FileList({
 
   return (
     <div
-      className="flex flex-1 min-h-0 flex-col gap-1 relative"
+      className="flex flex-1 min-h-0 min-w-0 flex-col gap-1 relative"
       onClick={() => {
         if (contextMenu) setContextMenu(null);
       }}
     >
       {/* Master header + view mode controls */}
-      <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between border-b border-border/40 bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-2">
+      <AdaptiveToolbar className="sticky top-0 z-10 border-b border-border/40 bg-background px-2 py-1.5 text-[11px] text-muted-foreground">
+        {(compact) => <>
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             onClick={toggleAll}
             className={cn(
@@ -1988,24 +1992,26 @@ function FileList({
           >
             {allChecked && <CheckCircle className="size-3" />}
           </button>
-          <span className="tabular-nums font-mono text-xs">
-            {checked.size} / {allPaths.length} {t("common.selected", "selected")}
+          <span className="whitespace-nowrap tabular-nums font-mono text-[11px]" title={t("common.selected", "selected")} aria-label={`${checked.size} / ${allPaths.length} ${t("common.selected", "selected")}`}>
+            {checked.size} / {allPaths.length}
+            {!compact && <> {t("common.selected", "selected")}</>}
           </span>
           {checked.size > 0 && (
             <button
               onClick={() => useStashStore.getState().setSaveDialogOpen(true, false, Array.from(checked))}
-              className="inline-flex items-center gap-1 rounded bg-secondary/80 px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary hover:text-sky-400 transition-colors"
+              className={cn("inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-sky-400 transition-colors", compact ? "w-6" : "gap-1 px-1.5")}
+              aria-label={t("stash.stashSelected", "Stash selected files")}
               title={t("stash.stashSelected", "Stash selected files")}
             >
-              <Archive className="size-3 text-sky-400" />
-              <span>{t("stash.stashSelectedBtn", "Stash ({{count}})", { count: checked.size })}</span>
+              <Archive className="size-3.5 text-sky-400" />
+              {!compact && <span>{t("stash.stashSelectedBtn", "Stash ({{count}})", { count: checked.size })}</span>}
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {/* View mode toggle */}
-          <div className="flex items-center rounded border border-border/60 bg-muted/40 p-0.5">
+          <div className="flex shrink-0 items-center rounded border border-border/60 bg-muted/40 p-0.5">
             <button
               onClick={() => toggleViewMode("list")}
               className={cn(
@@ -2032,8 +2038,6 @@ function FileList({
             </button>
           </div>
 
-          <span className="text-[10px] text-muted-foreground/40">•</span>
-
           <button
             onClick={() => {
               setCollapsed((p) =>
@@ -2043,11 +2047,13 @@ function FileList({
                 setCollapsedFolders({});
               }
             }}
-            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+            className={cn("inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground", compact ? "w-6" : "gap-1 px-1.5")}
+            title={t("common.expandAll", "Expand all")}
+            aria-label={t("common.expandAll", "Expand all")}
           >
-            {t("common.expandAll", "Expand all")}
+            <ChevronsUpDown className="size-3.5" />
+            {!compact && <span>{t("common.expandAll", "Expand all")}</span>}
           </button>
-          <span className="text-[10px] text-muted-foreground/40">•</span>
           <button
             onClick={() => {
               if (viewMode === "tree") {
@@ -2062,12 +2068,16 @@ function FileList({
                 );
               }
             }}
-            className="text-[10px] text-muted-foreground underline hover:text-foreground"
+            className={cn("inline-flex h-6 shrink-0 whitespace-nowrap items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground", compact ? "w-6" : "gap-1 px-1.5")}
+            title={t("common.collapseAll", "Collapse all")}
+            aria-label={t("common.collapseAll", "Collapse all")}
           >
-            {t("common.collapseAll", "Collapse all")}
+            <ChevronsDownUp className="size-3.5" />
+            {!compact && <span>{t("common.collapseAll", "Collapse all")}</span>}
           </button>
         </div>
-      </div>
+        </>}
+      </AdaptiveToolbar>
 
       {/* Quick Search & Filter bar */}
       <div className="px-2 pt-1">
@@ -2508,7 +2518,7 @@ function Row({
       }}
       style={{ paddingLeft: indent !== undefined ? `${indent + 8}px` : undefined }}
       className={cn(
-        "group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors relative select-none overflow-hidden",
+        "@container/file-row group flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-sm transition-colors relative select-none overflow-hidden",
         indent === undefined && "pl-[42px]",
         selected
           ? "bg-primary/15 ring-1 ring-primary/40"
@@ -2558,12 +2568,12 @@ function Row({
       {/* File glyph + filename & directory path */}
       <FileGlyph path={entry.path} />
       <div
-        className="flex flex-1 items-baseline gap-1.5 min-w-0 truncate text-xs pr-7 group-hover:pr-[96px] transition-[padding] duration-150"
+        className="flex flex-1 items-baseline gap-1.5 min-w-0 overflow-hidden text-xs"
         title={entry.path}
       >
         <span
           className={cn(
-            "font-mono font-medium truncate shrink-0",
+            "min-w-0 max-w-full shrink-0 font-mono font-medium truncate",
             isDeleted && "line-through opacity-70",
             selected ? "text-foreground font-semibold" : !checked && "text-muted-foreground/80",
           )}
@@ -2578,9 +2588,9 @@ function Row({
       </div>
 
       {/* Right controls: Hover action buttons + Status badge */}
-      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
+      <div className="ml-auto flex h-4 shrink-0 items-center gap-1.5">
         {/* Hover Quick Action Buttons (Stage/Unstage, Rollback/Discard, More) */}
-        <div className="opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto flex items-center gap-0.5 transition-opacity duration-150">
+        <div className="hidden items-center gap-0.5 group-hover:flex group-focus-within:flex">
           {entry.status === "staged" && onUnstage && (
             <button
               type="button"
@@ -2589,7 +2599,7 @@ function Row({
                 e.stopPropagation();
                 onUnstage();
               }}
-              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
+              className="hidden @[200px]/file-row:flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
               title={t("actions.unstage", "Unstage file")}
             >
               {busy ? (
@@ -2608,7 +2618,7 @@ function Row({
                 e.stopPropagation();
                 onStage();
               }}
-              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
+              className="hidden @[200px]/file-row:flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-foreground text-muted-foreground transition-all cursor-pointer"
               title={t("actions.stage", "Stage file")}
             >
               {busy ? (
@@ -2627,7 +2637,7 @@ function Row({
                 e.stopPropagation();
                 onDiscard();
               }}
-              className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-amber-500 text-muted-foreground transition-all cursor-pointer"
+              className="hidden @[200px]/file-row:flex size-5 shrink-0 items-center justify-center rounded border border-border bg-background hover:bg-accent hover:text-amber-500 text-muted-foreground transition-all cursor-pointer"
               title={t("changes.rollback", "Rollback Changes...")}
             >
               <Undo2 className="size-3" />

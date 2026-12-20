@@ -26,8 +26,8 @@ export const GitGraphCell = React.memo(function GitGraphCell({
 
   const dotColor = data.color;
   const dotX = getX(data.lane);
-  const isDoubleRing = data.isHead || (data.isUnpushed && !data.isMerge);
-  const isHollow = !isDoubleRing && (data.isMerge || data.isUnpulled);
+  const isDoubleRing = data.isHead;
+  const isHollow = !isDoubleRing && data.isMerge;
   const ringRadius = data.isMerge ? 4.5 : 4;
 
   return (
@@ -150,10 +150,9 @@ export const GitGraphCell = React.memo(function GitGraphCell({
       </g>
 
       {/* 4. Commit node dot:
-            - HEAD / Unpushed non-merge: Double Ring (◎)
+            - HEAD: Double Ring (◎)
             - Merge commit: Hollow Ring (○)
-            - Unpulled remote: Hollow Ring (○)
-            - Synced commit: Solid Circle (●) */}
+            - Regular commit: Solid Circle (●), regardless of sync status */}
       {isDoubleRing ? (
         <g key="head-node">
           <circle
@@ -171,7 +170,7 @@ export const GitGraphCell = React.memo(function GitGraphCell({
             fill={dotColor}
           />
         </g>
-      ) : data.isMerge || data.isUnpulled ? (
+      ) : isHollow ? (
         <circle
           cx={dotX}
           cy={cy}

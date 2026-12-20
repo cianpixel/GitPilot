@@ -1,8 +1,5 @@
 import type * as ipc from "@/lib/ipc";
 
-export const UNPUSHED_COLOR = "#14b8a6"; // IntelliJ Teal for unpushed local changes
-export const UNPULLED_COLOR = "#f59e0b"; // Amber for incoming remote changes not yet pulled
-
 export const GRAPH_COLORS = [
   "#8b5cf6", // Purple / Violet (IntelliJ primary branch color)
   "#3b82f6", // Blue
@@ -50,8 +47,8 @@ export interface CommitGraphResult {
 
 /**
  * Computes topological lane assignments and connection paths for a chronological
- * list of commits (from newest to oldest), with IntelliJ-style differentiation
- * for local HEAD, unpushed local commits, and unpulled remote commits.
+ * list of commits (from newest to oldest). Lane colors stay independent of sync
+ * status; incoming edges are dashed and nodes retain HEAD and sync flags.
  */
 export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult {
   const result = new Map<string, GraphRowData>();
@@ -116,7 +113,7 @@ export function computeCommitGraph(commits: ipc.CommitInfo[]): CommitGraphResult
     }
 
     const branchColor = GRAPH_COLORS[laneIdx % GRAPH_COLORS.length];
-    const dotColor = isUnpulled ? UNPULLED_COLOR : isUnpushed ? UNPUSHED_COLOR : branchColor;
+    const dotColor = branchColor;
     const upperLines: GraphConnection[] = [];
     const passingLanes: GraphPassingLane[] = [];
     const outgoingLanes = [...incomingLanes];
