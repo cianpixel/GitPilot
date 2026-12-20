@@ -251,6 +251,12 @@
 
 
 /* DiffPane: Revert Hunk Button & Highlight */
+/* The overview viewport shares the markers' exact scale; the draggable scrollbar keeps its own minimum size. */
+.gitpilot-diff-overview .diffViewport {
+  top: var(--gitpilot-diff-viewport-top, 0px) !important;
+  height: var(--gitpilot-diff-viewport-height, 0px) !important;
+}
+
 /* Monaco Diff: Ensure margin layer floats above lines-content for tooltips */
 .monaco-diff-editor .margin,
 .monaco-editor .margin,

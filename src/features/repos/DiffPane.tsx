@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { monaco, scheduleAutoJumpToFirstDiff } from "@/lib/monaco";
+import { bindDiffOverviewViewport } from "@/lib/diffOverviewViewport";
 import {
   Loader2,
   Plus,
@@ -780,6 +781,7 @@ export function DiffPane({
 
   // Direct Native Monaco Diff Editor Ref & Lifecycle Management
   const diffEditorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
+  const overviewViewportCleanupRef = useRef<(() => void) | null>(null);
   const modelsRef = useRef<{
     original: monaco.editor.ITextModel | null;
     modified: monaco.editor.ITextModel | null;
@@ -1340,6 +1342,7 @@ export function DiffPane({
         });
 
         diffEditorRef.current = editor;
+        overviewViewportCleanupRef.current = bindDiffOverviewViewport(editor, node);
         monaco.editor.setTheme(currentTheme);
 
         editor.getModifiedEditor().updateOptions({
@@ -1362,6 +1365,8 @@ export function DiffPane({
           contentRef.current.fileKey,
         );
       } else {
+        overviewViewportCleanupRef.current?.();
+        overviewViewportCleanupRef.current = null;
         if (diffEditorRef.current) {
           diffListenerRef.current?.dispose();
           diffListenerRef.current = null;
