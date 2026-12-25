@@ -115,6 +115,9 @@ jobs:
       - run: npm run build
       - run: node scripts/test-repoActivity.mjs
       - run: node scripts/test-remoteProgress.mjs
+      - run: node scripts/test-diffOverviewViewport.mjs
+      - run: node scripts/test-diffModels.mjs
+      - run: node scripts/test-historyGraphLayout.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist

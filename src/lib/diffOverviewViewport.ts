@@ -19,6 +19,11 @@ export function bindDiffOverviewViewport(
   host: HTMLElement,
 ) {
   const modified = editor.getModifiedEditor();
+  let trackHeight = host.clientHeight;
+  let frame: number | null = null;
+  let viewportNode: HTMLElement | null = null;
+  let lastTop: number | null = null;
+  let lastHeight: number | null = null;
   let drag: { pointerId: number; offset: number; track: HTMLElement } | null =
     null;
 
@@ -27,15 +32,34 @@ export function bindDiffOverviewViewport(
       modified.getLayoutInfo().height,
       modified.getScrollHeight(),
       modified.getScrollTop(),
-      host.clientHeight,
+      trackHeight,
     );
   const update = () => {
+    frame = null;
+    const node = host.querySelector<HTMLElement>(".diffViewport");
+    if (!node) return;
+    if (viewportNode !== node) {
+      viewportNode = node;
+      lastTop = null;
+      lastHeight = null;
+    }
     const position = viewport();
-    host.style.setProperty("--gitpilot-diff-viewport-top", `${position.top}px`);
-    host.style.setProperty(
-      "--gitpilot-diff-viewport-height",
-      `${position.height}px`,
-    );
+    // An inherited variable on the host invalidates styles for every deleted
+    // line in an inline diff. Only the overview thumb needs these values.
+    if (position.top !== lastTop) {
+      node.style.setProperty("--gitpilot-diff-viewport-top", `${position.top}px`);
+      lastTop = position.top;
+    }
+    if (position.height !== lastHeight) {
+      node.style.setProperty(
+        "--gitpilot-diff-viewport-height",
+        `${position.height}px`,
+      );
+      lastHeight = position.height;
+    }
+  };
+  const scheduleUpdate = () => {
+    if (frame === null) frame = requestAnimationFrame(update);
   };
 
   const move = (event: PointerEvent) => {
@@ -84,19 +108,25 @@ export function bindDiffOverviewViewport(
 
   host.classList.add("gitpilot-diff-overview");
   const subscriptions = [
-    modified.onDidScrollChange(update),
-    modified.onDidLayoutChange(update),
-    editor.onDidUpdateDiff(update),
+    modified.onDidScrollChange((event) => {
+      if (event.scrollTopChanged || event.scrollHeightChanged) scheduleUpdate();
+    }),
+    modified.onDidLayoutChange(scheduleUpdate),
+    editor.onDidUpdateDiff(scheduleUpdate),
   ];
-  const observer = new ResizeObserver(update);
+  const observer = new ResizeObserver(() => {
+    trackHeight = host.clientHeight;
+    scheduleUpdate();
+  });
   observer.observe(host);
   host.addEventListener("pointerdown", down, true);
   host.addEventListener("pointermove", move, true);
   host.addEventListener("pointerup", end, true);
   host.addEventListener("pointercancel", end, true);
-  update();
+  scheduleUpdate();
 
   return () => {
+    if (frame !== null) cancelAnimationFrame(frame);
     if (drag && host.hasPointerCapture(drag.pointerId))
       host.releasePointerCapture(drag.pointerId);
     observer.disconnect();
@@ -106,7 +136,7 @@ export function bindDiffOverviewViewport(
     host.removeEventListener("pointerup", end, true);
     host.removeEventListener("pointercancel", end, true);
     host.classList.remove("gitpilot-diff-overview");
-    host.style.removeProperty("--gitpilot-diff-viewport-top");
-    host.style.removeProperty("--gitpilot-diff-viewport-height");
+    viewportNode?.style.removeProperty("--gitpilot-diff-viewport-top");
+    viewportNode?.style.removeProperty("--gitpilot-diff-viewport-height");
   };
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { monaco, scheduleAutoJumpToFirstDiff } from "@/lib/monaco";
 import { bindDiffOverviewViewport } from "@/lib/diffOverviewViewport";
+import { setDiffEditorModel } from "@/lib/diffModels";
 import {
   Loader2,
   Plus,
@@ -1249,7 +1250,7 @@ export function DiffPane({
       modelFileKeyRef.current = fileKey;
       modelLangRef.current = lang;
 
-      editor.setModel({
+      setDiffEditorModel(editor, {
         original: newOriginal,
         modified: newModified,
       });
@@ -1372,7 +1373,7 @@ export function DiffPane({
           diffListenerRef.current = null;
           removeAllWidgets();
           clearHoverDecorations();
-          diffEditorRef.current.setModel(null);
+          setDiffEditorModel(diffEditorRef.current, null);
           if (modelsRef.current.original) {
             modelsRef.current.original.dispose();
             modelsRef.current.original = null;

@@ -262,6 +262,10 @@ export default {
     downloadGit: "Download Git",
   },
   history: {
+    scrollGraph: "Scroll graph horizontally",
+    resizeGraph: "Resize graph column",
+    resizeGraphHint: "Drag to resize graph; double-click to reset",
+    noChangedFiles: "No changed files",
     copyMessage: "Copy commit message",
     messageCopied: "Commit message copied",
     openRemote: "Open on GitHub / GitLab",

@@ -21,6 +21,7 @@ import {
   FileCode,
 } from "lucide-react";
 import { monaco, scheduleAutoJumpToFirstDiff } from "@/lib/monaco";
+import { setDiffEditorModel } from "@/lib/diffModels";
 import * as ipc from "@/lib/ipc";
 import { useIsDark } from "@/app/theme";
 import { useSettingsStore } from "@/app/settings";
@@ -288,6 +289,7 @@ export function SftpDiffViewer({
   // Setup / update Monaco Diff Editor
   useEffect(() => {
     if (!containerRef.current || loading || error || isImageFile || isBinaryFile) {
+      if (diffEditorRef.current) setDiffEditorModel(diffEditorRef.current, null);
       originalModelRef.current?.dispose();
       modifiedModelRef.current?.dispose();
       originalModelRef.current = null;
@@ -336,15 +338,17 @@ export function SftpDiffViewer({
     const origModel = monaco.editor.createModel(localContent, language, origUri);
     const modModel = monaco.editor.createModel(remoteContent, language, modUri);
 
-    originalModelRef.current?.dispose();
-    modifiedModelRef.current?.dispose();
+    const previousOriginal = originalModelRef.current;
+    const previousModified = modifiedModelRef.current;
     originalModelRef.current = origModel;
     modifiedModelRef.current = modModel;
 
-    diffEditorRef.current.setModel({
+    setDiffEditorModel(diffEditorRef.current, {
       original: origModel,
       modified: modModel,
     });
+    previousOriginal?.dispose();
+    previousModified?.dispose();
 
     // Auto-jump to first diff
     return scheduleAutoJumpToFirstDiff(diffEditorRef.current);
@@ -365,6 +369,7 @@ export function SftpDiffViewer({
   // Cleanup Monaco models on unmount
   useEffect(() => {
     return () => {
+      if (diffEditorRef.current) setDiffEditorModel(diffEditorRef.current, null);
       originalModelRef.current?.dispose();
       modifiedModelRef.current?.dispose();
       originalModelRef.current = null;

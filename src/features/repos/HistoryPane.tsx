@@ -50,6 +50,7 @@ import { useSettingsStore, type HistoryBottomSpan } from "@/app/settings";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { computeCommitGraph } from "./gitGraph";
 import { GitGraphCell } from "./GitGraphCell";
+import { getHistoryGraphLayout, resizeHistoryGraphWidth, revealHistoryGraphLane, HISTORY_GRAPH_LANE_WIDTH } from "./historyGraphLayout";
 import { buildCompactTree, collectFolderPaths, type CompactTreeNode } from "./treeUtils";
 import { CreateBranchDialog } from "./CreateBranchDialog";
 import { TreePaginationFooter } from "./TreePaginationFooter";
@@ -173,6 +174,23 @@ export function HistoryPane({
   const [bottomViewportHeight, setBottomViewportHeight] = useState(400);
 
   const rightScrollRef = useRef<HTMLDivElement>(null);
+  const graphScrollbarRef = useRef<HTMLDivElement>(null);
+  const [rightPaneWidth, setRightPaneWidth] = useState(360);
+  const [graphOffset, setGraphOffset] = useState(0);
+  const [preferredGraphWidth, setPreferredGraphWidth] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = rightScrollRef.current;
+    if (!el) return;
+    setRightPaneWidth(el.clientWidth);
+    const observer = new ResizeObserver(() => setRightPaneWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [placement, isCollapsed, repo?.id]);
+
+  useEffect(() => {
+    setGraphOffset(0);
+  }, [activeRepoId, placement, scope, selectedBranch, filter, onlyUnpulled]);
 
   useEffect(() => {
     const el = bottomScrollRef.current;
@@ -479,6 +497,22 @@ export function HistoryPane({
     () => computeCommitGraph(filtered),
     [filtered],
   );
+  const graphLayout = getHistoryGraphLayout(totalMaxLanes, rightPaneWidth, preferredGraphWidth);
+  const visibleGraphOffset = Math.min(graphOffset, graphLayout.maxScroll);
+  const historyContentWidth = rightPaneWidth - graphLayout.viewportWidth;
+  const visibleRefCount = historyContentWidth < 320 ? 1 : 2;
+  const maximumGraphWidth = getHistoryGraphLayout(totalMaxLanes, rightPaneWidth, Number.MAX_SAFE_INTEGER).viewportWidth;
+  const resizeGraph = (delta: number) => setPreferredGraphWidth((current) =>
+    resizeHistoryGraphWidth(totalMaxLanes, rightPaneWidth, current, delta),
+  );
+
+  useLayoutEffect(() => {
+    if (graphScrollbarRef.current) graphScrollbarRef.current.scrollLeft = visibleGraphOffset;
+  }, [visibleGraphOffset, graphLayout.viewportWidth, graphLayout.maxScroll]);
+
+  const revealGraphLane = (lane: number) => setGraphOffset(revealHistoryGraphLane(
+    lane, visibleGraphOffset, graphLayout.viewportWidth, graphLayout.maxScroll,
+  ));
 
   // Virtual slicing calculations for bottom mode
   const totalBottomHeight = filtered.length * BOTTOM_ROW_HEIGHT;
@@ -1068,9 +1102,10 @@ export function HistoryPane({
             </div>
           ) : (
             /* Right Column Mode: VS Code Style Inline Expandable List */
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               ref={rightScrollRef}
-              className="flex-1 overflow-y-auto scrollbar-thin"
+              className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scrollbar-thin"
             >
               {filtered.length === 0 ? (
                 <CommitListEmpty loading={loading} t={t} />
@@ -1079,9 +1114,7 @@ export function HistoryPane({
                   {filtered.map((c) => {
                     const isExpanded = expandedOids.has(c.id);
                     const rowData = graphMap.get(c.id);
-                    const numLanes = Math.max(totalMaxLanes + 1, (rowData?.maxLane ?? 0) + 1, 1);
-                    const laneWidth = 14;
-                    const graphWidth = numLanes * laneWidth;
+                    const laneWidth = HISTORY_GRAPH_LANE_WIDTH;
                     const continuationLanes = new Map<number, { color: string; dashed?: boolean }>();
                     rowData?.lowerLines.forEach((line) => continuationLanes.set(line.toLane, line));
                     // A passing lane keeps its own style when another edge joins it.
@@ -1101,11 +1134,14 @@ export function HistoryPane({
                         <div
                           style={{ height: RIGHT_ROW_HEIGHT }}
                           onContextMenu={(event) => openCommitMenu(event, c)}
-                          onClick={() => toggleCommitExpand(c)}
+                          onClick={() => {
+                            revealGraphLane(rowData?.lane ?? 0);
+                            toggleCommitExpand(c);
+                          }}
                           onMouseEnter={(e) => handleCommitMouseEnter(e, c)}
                           onMouseLeave={handleCommitMouseLeave}
                           className={cn(
-                            "flex items-center gap-1.5 pl-1.5 pr-2 cursor-pointer hover:bg-accent/60 transition-colors",
+                            "flex min-w-0 items-center gap-1.5 pl-1.5 pr-2 cursor-pointer hover:bg-accent/60 transition-colors",
                             isExpanded && "bg-accent/50",
                             hashed &&
                               highlightSha &&
@@ -1114,12 +1150,14 @@ export function HistoryPane({
                           )}
                         >
                           {/* Git Graph Node Dot & Branch Lines */}
-                          <div className="shrink-0">
+                          <div style={{ width: graphLayout.viewportWidth }} className="shrink-0 overflow-hidden">
+                            <div style={{ transform: `translateX(${-visibleGraphOffset}px)` }}>
                             <GitGraphCell
                               data={rowData}
                               rowHeight={RIGHT_ROW_HEIGHT}
                               totalMaxLanes={totalMaxLanes}
                             />
+                            </div>
                           </div>
 
                           {/* Status Badges */}
@@ -1142,7 +1180,7 @@ export function HistoryPane({
 
                           {/* Commit Summary (Primary) */}
                           <span
-                            className="flex-1 truncate text-xs font-normal text-foreground"
+                            className="min-w-0 flex-1 truncate text-xs font-normal text-foreground"
                             title={c.summary}
                           >
                             {c.summary}
@@ -1150,25 +1188,25 @@ export function HistoryPane({
 
                           {/* Branch / Tag Badges */}
                           {c.refs.length > 0 && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              {c.refs.slice(0, 2).map((r) => (
+                            <div style={{ maxWidth: Math.floor(historyContentWidth * 0.35) }} className="flex min-w-0 items-center gap-1">
+                              {c.refs.slice(0, visibleRefCount).map((r) => (
                                 <RefBadge key={r} name={r} />
                               ))}
-                              {c.refs.length > 2 && (
-                                <span className="text-[10px] text-muted-foreground">
-                                  +{c.refs.length - 2}
+                              {c.refs.length > visibleRefCount && (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                  +{c.refs.length - visibleRefCount}
                                 </span>
                               )}
                             </div>
                           )}
 
                           {/* Author name (VS Code style subtle at the right) */}
-                          <span
-                            className="shrink-0 text-xs text-muted-foreground/75 max-w-[110px] truncate"
+                          {historyContentWidth >= 380 && <span
+                            className="max-w-[90px] shrink truncate text-xs text-muted-foreground/75"
                             title={c.author_email || c.author_name}
                           >
                             {c.author_name}
-                          </span>
+                          </span>}
 
                           {/* Commit Time */}
                           <time
@@ -1192,7 +1230,8 @@ export function HistoryPane({
                             >
                               <div className="flex gap-1.5 pl-1.5 pr-2">
                                 {/* Continuous Git Graph Lane Line */}
-                                <div style={{ width: graphWidth }} className="shrink-0 relative self-stretch">
+                                <div style={{ width: graphLayout.viewportWidth }} className="shrink-0 relative self-stretch overflow-hidden">
+                                  <div className="absolute inset-y-0 left-0" style={{ width: graphLayout.naturalWidth, transform: `translateX(${-visibleGraphOffset}px)` }}>
                                   {Array.from(continuationLanes, ([lane, line]) => (
                                     <div
                                       key={`inline-lane-${lane}`}
@@ -1208,6 +1247,7 @@ export function HistoryPane({
                                       }}
                                     />
                                   ))}
+                                  </div>
                                 </div>
 
                                 {/* Files list */}
@@ -1222,8 +1262,8 @@ export function HistoryPane({
                                       Loading changed files…
                                     </div>
                                   ) : (commitDetail?.files ?? []).length === 0 ? (
-                                    <div className="py-2 text-xs text-muted-foreground italic pl-1">
-                                      No changed files
+                                    <div className="truncate py-2 pl-1 text-xs text-muted-foreground italic">
+                                      {t("history.noChangedFiles", "No changed files")}
                                     </div>
                                   ) : (
                                     (commitDetail?.files ?? []).map((file) => {
@@ -1241,21 +1281,23 @@ export function HistoryPane({
                                             }
                                           }}
                                           className={cn(
-                                            "group/file flex items-center justify-between gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
+                                            "group/file flex min-w-0 items-center justify-between gap-2 px-2 py-1 rounded text-xs transition-colors cursor-pointer",
                                             selectedCommitFilePath === file.path
                                               ? "bg-primary/20 text-primary font-medium"
                                               : "hover:bg-accent/60 text-foreground/90",
                                           )}
                                           title={`${file.path} (${file.status})`}
                                         >
-                                          <div className="flex items-center gap-2 min-w-0">
+                                          <div className="flex min-w-0 flex-1 items-center gap-2">
                                             <FileIcon name={fileName} className="size-3.5 shrink-0" />
-                                            <span className="font-medium text-foreground truncate">{fileName}</span>
+                                            <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+                                            <span className="max-w-full shrink-0 truncate font-medium text-foreground">{fileName}</span>
                                             {dirPath && (
-                                              <span className="text-[11px] text-muted-foreground/60 truncate font-mono">
+                                              <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/60">
                                                 {dirPath}
                                               </span>
                                             )}
+                                            </span>
                                           </div>
                                           <FileStatusBadge status={file.status as FileStatus} />
                                         </div>
@@ -1272,6 +1314,53 @@ export function HistoryPane({
                   })}
                 </ul>
               )}
+            </div>
+            {filtered.length > 0 && graphLayout.naturalWidth > HISTORY_GRAPH_LANE_WIDTH && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("history.resizeGraph", "Resize graph column")}
+                aria-valuemin={HISTORY_GRAPH_LANE_WIDTH}
+                aria-valuemax={maximumGraphWidth}
+                aria-valuenow={graphLayout.viewportWidth}
+                tabIndex={0}
+                className="absolute top-0 z-20 outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                style={{ left: graphLayout.viewportWidth + 6, bottom: graphLayout.maxScroll > 0 ? 20 : 0 }}
+                onDoubleClick={() => setPreferredGraphWidth(null)}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                    event.preventDefault();
+                    resizeGraph(event.key === "ArrowLeft" ? -HISTORY_GRAPH_LANE_WIDTH : HISTORY_GRAPH_LANE_WIDTH);
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    setPreferredGraphWidth(null);
+                  }
+                }}
+              >
+                <ResizeHandle
+                  className="h-full"
+                  title={t("history.resizeGraphHint", "Drag to resize graph; double-click to reset")}
+                  onResize={resizeGraph}
+                />
+              </div>
+            )}
+            {filtered.length > 0 && graphLayout.maxScroll > 0 && (
+              <div className="flex h-5 shrink-0 items-center gap-2 border-t border-border/40 pl-1.5 pr-2 text-[10px] text-muted-foreground">
+                <div
+                  ref={graphScrollbarRef}
+                  role="region"
+                  tabIndex={0}
+                  aria-label={t("history.scrollGraph", "Scroll graph horizontally")}
+                  title={t("history.scrollGraph", "Scroll graph horizontally")}
+                  style={{ width: graphLayout.viewportWidth }}
+                  className="h-4 shrink-0 overflow-x-auto overflow-y-hidden scrollbar-thin"
+                  onScroll={(event) => setGraphOffset(event.currentTarget.scrollLeft)}
+                >
+                  <div style={{ width: graphLayout.naturalWidth, height: 1 }} />
+                </div>
+                <span className="truncate">{t("history.scrollGraph", "Scroll graph horizontally")}</span>
+              </div>
+            )}
             </div>
           )}
         </>
@@ -1464,15 +1553,15 @@ function RefBadge({ name }: { name: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded px-1 font-mono text-[10px]",
+        "inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1 font-mono text-[10px]",
         isRemote
           ? "bg-purple-500/15 text-purple-700 dark:text-purple-300"
           : "bg-sky-500/10 text-sky-700 dark:text-sky-300",
       )}
       title={name}
     >
-      <Icon className="size-2.5" />
-      {name}
+      <Icon className="size-2.5 shrink-0" />
+      <span className="truncate">{name}</span>
     </span>
   );
 }

@@ -6,6 +6,7 @@ interface ResizeHandleProps {
   orientation?: "vertical" | "horizontal";
   className?: string;
   style?: React.CSSProperties;
+  title?: string;
 }
 
 export function ResizeHandle({
@@ -13,6 +14,7 @@ export function ResizeHandle({
   orientation = "vertical",
   className,
   style,
+  title,
 }: ResizeHandleProps) {
   const [dragging, setDragging] = useState(false);
   const startPosRef = useRef<number>(0);
@@ -117,7 +119,7 @@ export function ResizeHandle({
           dragging && "bg-primary",
           className,
         )}
-        title={isVertical ? "Drag to resize width" : "Drag to resize height"}
+        title={title ?? (isVertical ? "Drag to resize width" : "Drag to resize height")}
       >
         {/* Visual line marker */}
         <div

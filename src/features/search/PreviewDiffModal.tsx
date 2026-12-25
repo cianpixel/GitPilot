@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Check, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { monaco } from "@/lib/monaco";
+import { setDiffEditorModel } from "@/lib/diffModels";
 import { detectLanguage } from "@/features/editor/store";
 import { useSearchStore } from "./store";
 import { useIsDark } from "@/app/theme";
@@ -44,6 +45,7 @@ export function PreviewDiffModal({ repoPath }: Props) {
     const originalUri = monaco.Uri.parse(`preview://original/${previewDiff.path}`);
     const modifiedUri = monaco.Uri.parse(`preview://modified/${previewDiff.path}`);
 
+    setDiffEditorModel(diffEditorRef.current, null);
     if (originalModelRef.current) originalModelRef.current.dispose();
     if (modifiedModelRef.current) modifiedModelRef.current.dispose();
 
@@ -58,12 +60,13 @@ export function PreviewDiffModal({ repoPath }: Props) {
       modifiedUri,
     );
 
-    diffEditorRef.current.setModel({
+    setDiffEditorModel(diffEditorRef.current, {
       original: originalModelRef.current,
       modified: modifiedModelRef.current,
     });
 
     return () => {
+      if (diffEditorRef.current) setDiffEditorModel(diffEditorRef.current, null);
       if (originalModelRef.current) {
         originalModelRef.current.dispose();
         originalModelRef.current = null;
@@ -78,6 +81,7 @@ export function PreviewDiffModal({ repoPath }: Props) {
   useEffect(() => {
     return () => {
       if (diffEditorRef.current) {
+        setDiffEditorModel(diffEditorRef.current, null);
         diffEditorRef.current.dispose();
         diffEditorRef.current = null;
       }

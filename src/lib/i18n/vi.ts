@@ -285,6 +285,10 @@ export default {
     downloadGit: "Tải Git",
   },
   history: {
+    scrollGraph: "Cuộn ngang đồ thị",
+    resizeGraph: "Đổi chiều rộng cột đồ thị",
+    resizeGraphHint: "Kéo để đổi chiều rộng đồ thị; nhấp đúp để đặt lại",
+    noChangedFiles: "Không có file thay đổi",
     copyMessage: "Sao chép nội dung commit",
     messageCopied: "Đã sao chép nội dung commit",
     openRemote: "Mở trên GitHub / GitLab",
