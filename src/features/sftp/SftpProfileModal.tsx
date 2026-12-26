@@ -13,11 +13,13 @@ import {
 } from "lucide-react";
 import type { SftpProfile, SftpServer } from "@/lib/ipc";
 import { confirmAction } from "@/lib/confirm";
+import { useSettingsStore } from "@/app/settings";
 import { useRepoStore } from "@/features/repos/store";
 import { useSftpStore } from "./store";
 import { SftpFolderBrowserModal } from "./SftpFolderBrowserModal";
 import { SftpLocalFolderBrowserModal } from "./SftpLocalFolderBrowserModal";
 import { SftpServerModal } from "./SftpServerModal";
+import { normalizeSftpLocalPath } from "./editorPaths";
 import {
   cleanPath,
   cleanRelPath,
@@ -62,6 +64,8 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
   const [serverId, setServerId] = useState<string>("");
   const [remotePath, setRemotePath] = useState("/");
   const [localPath, setLocalPath] = useState("");
+  const defaultRespectGitignore = useSettingsStore((s) => s.sftpRespectGitignore);
+  const [respectGitignore, setRespectGitignore] = useState(defaultRespectGitignore);
   const [ignorePatterns, setIgnorePatterns] = useState(DEFAULT_IGNORE_PATTERNS);
   const [targetRepoId, setTargetRepoId] = useState<string | null>(repoId);
   const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState(false);
@@ -72,6 +76,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
 
   useEffect(() => {
     if (editingProfile) {
+      setRespectGitignore(editingProfile.respect_gitignore ?? defaultRespectGitignore);
       setName(editingProfile.name);
       setServerId(editingProfile.server_id || servers[0]?.id || "");
       setRemotePath(editingProfile.remote_path || "/");
@@ -85,6 +90,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
         .join("\n");
       setIgnorePatterns(formatted);
     } else {
+      setRespectGitignore(defaultRespectGitignore);
       setName("");
       setServerId(servers[0]?.id || "");
       setRemotePath("/");
@@ -94,7 +100,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
     }
     setIsFolderBrowserOpen(false);
     setIsLocalFolderBrowserOpen(false);
-  }, [editingProfile, isOpen, repoId, servers]);
+  }, [editingProfile, isOpen, repoId, servers, defaultRespectGitignore]);
 
   if (!isOpen) return null;
 
@@ -115,13 +121,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
 
     const normalizedRemotePath = cleanPath(remotePath) || "/";
 
-    const trimmedLocal = localPath.trim();
-    const normalizedLocalPath =
-      !trimmedLocal || trimmedLocal === "." || trimmedLocal === "/"
-        ? null
-        : (/^[a-zA-Z]:/.test(trimmedLocal.replace(/\\/g, "/")) || (trimmedLocal.startsWith("/") && !currentRepoPath)
-            ? cleanPath(trimmedLocal)
-            : cleanRelPath(trimmedLocal)) || null;
+    const normalizedLocalPath = normalizeSftpLocalPath(currentRepoPath ?? "", localPath);
 
     return {
       id: editingProfile ? editingProfile.id : crypto.randomUUID(),
@@ -131,6 +131,7 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
       remote_path: normalizedRemotePath,
       local_path: normalizedLocalPath,
       ignore_patterns: cleanIgnore,
+      respect_gitignore: respectGitignore,
       created_at: editingProfile ? editingProfile.created_at : now,
       updated_at: now,
 
@@ -405,6 +406,28 @@ export function SftpProfileModal({ isOpen, onClose, repoId, repoPath }: SftpProf
                   <span>{t("sftp.globalAllRepos", "All Repositories (Global)")}</span>
                 </label>
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 p-3">
+              <div>
+                <div id="profile-gitignore-label" className="font-medium text-foreground">
+                  {t("sftp.respectGitignoreTitle", "Exclude files matched by .gitignore")}
+                </div>
+                <p id="profile-gitignore-hint" className="mt-1 text-xs text-muted-foreground">
+                  {t("sftp.profileGitignoreHint", "Hide matching local and remote files from this profile's comparison. SFTP ignore patterns below always apply.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-labelledby="profile-gitignore-label"
+                aria-describedby="profile-gitignore-hint"
+                aria-checked={respectGitignore}
+                onClick={() => setRespectGitignore(!respectGitignore)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-primary ${respectGitignore ? "bg-primary" : "bg-muted-foreground/30"}`}
+              >
+                <span className={`pointer-events-none inline-block size-5 rounded-full bg-background shadow-lg transition-transform ${respectGitignore ? "translate-x-5" : "translate-x-0"}`} />
+              </button>
             </div>
 
             {/* 5. Ignore Patterns */}

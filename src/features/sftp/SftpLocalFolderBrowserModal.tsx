@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { editor, type ProjectFileEntry } from "@/lib/ipc";
 import { cn, cleanRelPath, getFileName, getEffectiveLocalPath } from "@/lib/utils";
+import { getSftpLocalBase, getSftpLocalEditorPath, normalizeSftpRelativePath } from "./editorPaths";
 
 interface TreeFolderNode {
   name: string;
@@ -124,14 +125,15 @@ export function SftpLocalFolderBrowserModal({
     if (initializedOpenRef.current) return;
     initializedOpenRef.current = true;
 
-    const startRel = cleanRelPath(initialPath);
+    const startRel = getSftpLocalEditorPath(repoPath, getSftpLocalBase(repoPath, initialPath), "");
+    const canExpandInRepo = startRel !== ".." && !startRel.startsWith("../") && normalizeSftpRelativePath(startRel) !== null;
     setSelectedPath(startRel);
     setSearchQuery("");
 
     // Load root folder first and expand ancestors of initialPath
     void (async () => {
       await loadFolderChildren("");
-      if (startRel) {
+      if (startRel && canExpandInRepo) {
         const segments = startRel.split("/").filter(Boolean);
         const newExpanded: Record<string, boolean> = { "": true };
 

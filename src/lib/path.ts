@@ -22,6 +22,7 @@ export function cleanPath(p?: string | null): string {
   if (!p) return "";
   const trimmed = p.trim().replace(/\\/g, "/");
   if (trimmed === "/" || !trimmed) return trimmed;
+  if (/^[a-z]:\/+$/i.test(trimmed)) return `${trimmed.slice(0, 2)}/`;
   return trimmed.replace(/\/+$/, "");
 }
 
@@ -64,8 +65,8 @@ export function joinPath(
   if (cleanSegments.length === 0) {
     return cleanBase;
   }
-  if (cleanBase === "/") {
-    return `/${cleanSegments.join("/")}`;
+  if (cleanBase.endsWith("/")) {
+    return `${cleanBase}${cleanSegments.join("/")}`;
   }
   return `${cleanBase}/${cleanSegments.join("/")}`;
 }
@@ -319,6 +320,7 @@ export function getEffectiveLocalPath(repoPath?: string | null, localPath?: stri
   // Check for absolute path (e.g. "C:/...", "D:/..." or starting with "/" on Unix when repoPath starts with "/")
   const isAbsolute =
     /^[a-zA-Z]:/.test(normalizedSlashes) ||
+    normalizedSlashes.startsWith("//") ||
     (normalizedSlashes.startsWith("/") && (!cleanBase || cleanBase.startsWith("/")));
 
   if (isAbsolute) {

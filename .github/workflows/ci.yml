@@ -118,6 +118,7 @@ jobs:
       - run: node scripts/test-diffOverviewViewport.mjs
       - run: node scripts/test-diffModels.mjs
       - run: node scripts/test-historyGraphLayout.mjs
+      - run: node scripts/test-sftpEditorPaths.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist

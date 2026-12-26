@@ -28,6 +28,8 @@ import { FileIcon } from "@/features/editor/fileIcons";
 import { cn, formatBytes, getFileName } from "@/lib/utils";
 import type { SftpCompareResult } from "@/lib/ipc";
 import { useSftpStore } from "./store";
+import { useRepoStore } from "@/features/repos/store";
+import { getSftpGitignoreTarget } from "./editorPaths";
 import { useSettingsStore } from "@/app/settings";
 
 interface SftpCompareTableProps {
@@ -149,7 +151,14 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
   const handleAddToGitignore = async (path: string) => {
     if (!localBase) return;
     try {
-      await ipc.repos.ignorePath(localBase, path);
+      const repos = useRepoStore.getState();
+      const repoPath = repos.repos.find((repo) => repo.id === repos.activeRepoId)?.path ?? "";
+      const target = getSftpGitignoreTarget(repoPath, localBase, path);
+      if (!target) {
+        notify.error(t("sftp.localOutsideRepository", "This local file is outside the current repository."));
+        return;
+      }
+      await ipc.repos.ignorePath(target.repoPath, target.pattern);
       notify.success(t("actions.ignoreSuccess", "Added {{pattern}} to .gitignore", { pattern: path }));
     } catch (e) {
       notify.error(e);
@@ -841,7 +850,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           {(contextMenu.item.status === "modified" || contextMenu.item.status === "local_only") && (
             <button
               disabled={isTransferring}
-              onClick={closeMenuAnd(() => uploadSingle(localBase, contextMenu.item.relative_path))}
+              onClick={closeMenuAnd(async () => { await uploadSingle(localBase, contextMenu.item.relative_path); })}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer disabled:opacity-40"
             >
               <ArrowUpRight className="size-3.5" />
@@ -852,7 +861,7 @@ export function SftpCompareTable({ localBase, onOpenDiff }: SftpCompareTableProp
           {(contextMenu.item.status === "modified" || contextMenu.item.status === "remote_only") && (
             <button
               disabled={isTransferring}
-              onClick={closeMenuAnd(() => downloadSingle(localBase, contextMenu.item.relative_path))}
+              onClick={closeMenuAnd(async () => { await downloadSingle(localBase, contextMenu.item.relative_path); })}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-amber-500 cursor-pointer disabled:opacity-40"
             >
               <ArrowDownLeft className="size-3.5" />

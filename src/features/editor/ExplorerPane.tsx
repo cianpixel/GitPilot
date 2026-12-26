@@ -32,12 +32,13 @@ import * as ipc from "@/lib/ipc";
 import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
+import { getSftpUploadSelection } from "@/features/sftp/editorPaths";
 import { useSettingsStore } from "@/app/settings";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
-import { cleanPath, cleanRelPath, joinPath, pathsEqual, getFileName } from "@/lib/path";
+import { cleanPath, cleanRelPath, joinPath, pathsEqual, getFileName, getDirName } from "@/lib/path";
 import { useFileClipboardStore } from "@/lib/fileClipboard";
 import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { useDropRoutingStore } from "@/lib/dropRouting";
@@ -146,8 +147,6 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
   } = useEditorStore();
 
   const {
-    activeProfileId,
-    uploadSingle,
     cancelTransfer,
     isTransferring,
     activeTransfer,
@@ -748,10 +747,12 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
             for (const remPath of clip.paths) {
               const fileName = getFileName(remPath) || "file";
               const dest = targetDir ? joinPath(repoPath, targetDir, fileName) : joinPath(repoPath, fileName);
-              await ipc.sftp.downloadFile(clip.profileId, remPath, dest);
+              await ipc.sftp.downloadFile(clip.profileId, remPath, dest, useSettingsStore.getState().sftpPreserveMtime);
               downloadedRelPaths.push(targetDir ? `${cleanPath(targetDir)}/${fileName}` : fileName);
               if (clip.isCut) {
-                await ipc.sftp.deleteRemote(clip.profileId, remPath, false);
+                const remoteItem = (await ipc.sftp.listRemote(clip.profileId, getDirName(remPath) || "."))
+                  .find((item) => item.name === fileName);
+                await ipc.sftp.deleteRemote(clip.profileId, remPath, remoteItem?.is_dir ?? false);
               }
             }
             if (clip.isCut) {
@@ -970,7 +971,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
         for (const remPath of activeDrag.paths) {
           const fileName = getFileName(remPath) || "file";
           const dest = targetFolder ? joinPath(repoPath, targetFolder, fileName) : joinPath(repoPath, fileName);
-          await ipc.sftp.downloadFile(activeDrag.profileId, remPath, dest);
+          await ipc.sftp.downloadFile(activeDrag.profileId, remPath, dest, useSettingsStore.getState().sftpPreserveMtime);
           downloadedRelPaths.push(targetFolder ? `${cleanPath(targetFolder)}/${fileName}` : fileName);
         }
         notify.success(
@@ -1198,20 +1199,26 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
     }
   }, [allVisibleSelected, flatVisibleRows]);
 
-  const handleBatchUpload = async () => {
-    let currentProfileId = activeProfileId;
-    if (!currentProfileId) {
+  const handleBatchUpload = async (paths = Array.from(selectedPaths)) => {
+    let currentProfileId = useSftpStore.getState().activeProfileId;
+    let profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
+    if (!profile || (profile.repo_id && profile.repo_id !== activeRepoId)) {
       await loadProfiles(activeRepoId);
       currentProfileId = useSftpStore.getState().activeProfileId;
+      profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
     }
     if (!currentProfileId) {
       setViewMode("sftp");
       notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
       return;
     }
-    const profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
     if (!profile || !repoPath) return;
-    const paths = Array.from(selectedPaths);
+    const mapping = getSftpUploadSelection(repoPath, profile, paths);
+    const context = useEditorStore.getState().remoteContextKey;
+    if (!mapping) {
+      notify.error(t("sftp.selectionOutsideMapping", "Selection includes items outside the profile's local directory."));
+      return;
+    }
     try {
       useSftpStore.setState({
         isTransferring: true,
@@ -1225,14 +1232,15 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       });
       const count = await ipc.sftp.uploadBatch(
         currentProfileId,
-        repoPath,
+        mapping.localBase,
         profile.remote_path,
-        paths,
+        mapping.relativePaths,
+        useSettingsStore.getState().sftpPreserveMtime,
       );
       notify.success(
         t("sftp.uploadedCount", "Uploaded {{count}} file(s) to server.", { count }),
       );
-      void useSftpStore.getState().markPendingRemoteTabReloads(repoPath, paths);
+      void useSftpStore.getState().markPendingRemoteTabReloads(mapping.localBase, mapping.relativePaths, context);
     } catch (err: unknown) {
       const msg = notify.fromError(err);
       if (!msg.toLowerCase().includes("cancel")) {
@@ -1240,6 +1248,25 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
       }
     } finally {
       useSftpStore.setState({ isTransferring: false, activeTransfer: null });
+    }
+  };
+
+  const handleSftpIgnorePaths = async (paths: string[]) => {
+    let state = useSftpStore.getState();
+    let profile = state.profiles.find((p) => p.id === state.activeProfileId);
+    if (!profile || (profile.repo_id && profile.repo_id !== activeRepoId)) {
+      await state.loadProfiles(activeRepoId);
+      state = useSftpStore.getState();
+      profile = state.profiles.find((p) => p.id === state.activeProfileId);
+    }
+    const mapping = profile && getSftpUploadSelection(repoPath, profile, paths);
+    if (!mapping || mapping.relativePaths.includes(".")) {
+      notify.error(t("sftp.selectionOutsideMapping", "Selection includes items outside the profile's local directory."));
+      return;
+    }
+    for (const path of mapping.relativePaths) {
+      if (useSftpStore.getState().activeProfileId !== profile!.id) break;
+      await useSftpStore.getState().addIgnorePattern(path);
     }
   };
 
@@ -1526,7 +1553,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
 
           <div className="flex items-center gap-1 shrink-0">
             <button
-              onClick={handleBatchUpload}
+              onClick={() => void handleBatchUpload()}
               className="flex items-center gap-1.5 h-6 px-2 py-0.5 rounded border border-border/70 bg-background/80 hover:bg-accent text-foreground text-[11px] font-medium transition-all shadow-2xs cursor-pointer whitespace-nowrap"
               title={t("sftp.uploadSelected", "Upload to Server")}
             >
@@ -2115,46 +2142,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               <button
                 onClick={async () => {
                   setContextMenu(null);
-                  let currentProfileId = activeProfileId;
-                  if (!currentProfileId) {
-                    await loadProfiles(activeRepoId);
-                    currentProfileId = useSftpStore.getState().activeProfileId;
-                  }
-                  if (!currentProfileId) {
-                    setViewMode("sftp");
-                    notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
-                    return;
-                  }
-                  const profile = useSftpStore.getState().profiles.find((p) => p.id === currentProfileId);
-                  if (!profile) return;
-                  const paths = Array.from(selectedPaths);
-                  try {
-                    useSftpStore.setState({
-                      isTransferring: true,
-                      activeTransfer: {
-                        file: paths[0] || "",
-                        current: 0,
-                        total: 0,
-                        percent: 0,
-                        direction: "upload",
-                      },
-                    });
-                    const count = await ipc.sftp.uploadBatch(
-                      currentProfileId,
-                      repoPath,
-                      profile.remote_path,
-                      paths,
-                    );
-                    notify.success(`Uploaded ${count} file(s) to server.`);
-                    void useSftpStore.getState().markPendingRemoteTabReloads(repoPath, paths);
-                  } catch (err: unknown) {
-                    const msg = notify.fromError(err);
-                    if (!msg.toLowerCase().includes("cancel")) {
-                      notify.error(notify.humanize(msg));
-                    }
-                  } finally {
-                    useSftpStore.setState({ isTransferring: false, activeTransfer: null });
-                  }
+                  await handleBatchUpload();
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
               >
@@ -2208,10 +2196,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               <button
                 onClick={async () => {
                   setContextMenu(null);
-                  const paths = Array.from(selectedPaths);
-                  for (const p of paths) {
-                    await useSftpStore.getState().addIgnorePattern(p);
-                  }
+                  await handleSftpIgnorePaths(Array.from(selectedPaths));
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
               >
@@ -2452,7 +2437,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               <button
                 onClick={async () => {
                   setContextMenu(null);
-                  await useSftpStore.getState().addIgnorePattern(node.path);
+                  await handleSftpIgnorePaths([node.path]);
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent cursor-pointer"
               >
@@ -2464,17 +2449,7 @@ export function ExplorerPane({ refreshKey, onRefresh, onViewDiff }: Props) {
               <button
                 onClick={async () => {
                   setContextMenu(null);
-                  let currentProfileId = activeProfileId;
-                  if (!currentProfileId) {
-                    await loadProfiles(activeRepoId);
-                    currentProfileId = useSftpStore.getState().activeProfileId;
-                  }
-                  if (!currentProfileId) {
-                    setViewMode("sftp");
-                    notify.info(t("sftp.selectProfileFirst", "Please configure an SFTP profile first"));
-                    return;
-                  }
-                  await uploadSingle(repoPath, node.path);
+                  await handleBatchUpload([node.path]);
                 }}
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent text-primary cursor-pointer"
               >

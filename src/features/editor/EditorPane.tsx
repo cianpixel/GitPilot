@@ -24,6 +24,8 @@ import {
   getEditorMonacoUri,
 } from "@/features/editor/store";
 import { useSftpStore } from "@/features/sftp/store";
+import { useRepoStore } from "@/features/repos/store";
+import { getSftpEditorTarget, getSftpLocalEditorPath, getSftpLocalBase } from "@/features/sftp/editorPaths";
 import { SftpDiffViewer } from "@/features/sftp/SftpDiffViewer";
 import { FileIcon } from "@/features/editor/fileIcons";
 import { toggleSmartLineComment, toggleSmartBlockComment } from "./smartComment";
@@ -35,7 +37,7 @@ import { useContextMenuAutoPosition } from "@/lib/useContextMenuAutoPosition";
 import { notify } from "@/lib/toast";
 import { confirmAction } from "@/lib/confirm";
 import { cn, formatBytes } from "@/lib/utils";
-import { cleanPath, cleanRelPath, stripPrefix, pathsEqual, getEffectiveLocalPath, joinPath } from "@/lib/path";
+import { cleanPath, cleanRelPath, pathsEqual } from "@/lib/path";
 
 interface Props {
   repoPath: string;
@@ -182,7 +184,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   );
 
   const effectiveLocalBase = useMemo(
-    () => getEffectiveLocalPath(repoPath, activeProfile?.local_path),
+    () => getSftpLocalBase(repoPath, activeProfile?.local_path),
     [repoPath, activeProfile?.local_path],
   );
 
@@ -285,11 +287,35 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     }
   }, []);
 
+  const getEditorTransferTarget = useCallback(async (path: string, source: "local" | "remote") => {
+    let state = useSftpStore.getState();
+    const repoId = useRepoStore.getState().repos.find((r) => pathsEqual(r.path, repoPath))?.id;
+    let profile = state.profiles.find((p) => p.id === state.activeProfileId);
+    if (!profile || (profile.repo_id && profile.repo_id !== repoId)) {
+      await state.loadProfiles(repoId ?? null);
+      state = useSftpStore.getState();
+      profile = state.profiles.find((p) => p.id === state.activeProfileId);
+    }
+    if (!profile) {
+      notify.error(t("sftp.noActiveProfile", "No active SFTP connection"));
+      return null;
+    }
+    const target = getSftpEditorTarget(repoPath, profile, path, source);
+    if (!target) {
+      notify.error(t("sftp.fileOutsideMapping", "File is outside the profile's configured {{side}} directory: {{path}}", {
+        side: source,
+        path,
+      }));
+      return null;
+    }
+    return { ...target, profileId: profile.id, context: useEditorStore.getState().remoteContextKey };
+  }, [repoPath, t]);
+
   // Save active file
   const handleSave = useCallback(async () => {
     const curPath = activeTabPathRef.current;
     const activeTab = activeTabRef.current;
-    if (!activeTab || activeTab.isImage || activeTab.isDiff || saving || !curPath) return;
+    if (!activeTab || activeTab.isImage || activeTab.isDiff || saving || !curPath) return false;
 
     // Read directly from editor model if available for exact fresh content
     const model = editorRef.current?.getModel();
@@ -300,36 +326,42 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
     setSaving(true);
     try {
-      const isRemote =
-        !!activeTab.isRemote ||
-        isSftp ||
-        curPath.startsWith("/") ||
-        curPath.startsWith("\\") ||
-        (!repoPath && curPath);
+      const isRemote = activeTab.isRemote ?? isSftp;
 
       if (isRemote) {
         const activeProfileId = useSftpStore.getState().activeProfileId;
         if (activeProfileId) {
+          const context = useEditorStore.getState().remoteContextKey;
+          const profile = useSftpStore.getState().profiles.find((p) => p.id === activeProfileId);
           await ipc.sftp.writeRemoteFile(activeProfileId, curPath, content);
+          if (useSftpStore.getState().activeProfileId !== activeProfileId || useEditorStore.getState().remoteContextKey !== context) return true;
           markSaved(curPath, content);
           notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
-          void useSftpStore.getState().handleRemoteFileSaved(curPath, content, repoPath);
+          const mapping = profile && getSftpEditorTarget(repoPath, profile, curPath, "remote");
+          if (mapping) void useSftpStore.getState().handleRemoteFileSaved(curPath, content, mapping.localBase);
           onFileSaved?.(curPath);
-          return;
+          return true;
         }
+        notify.error(t("sftp.noActiveProfile", "No active SFTP connection"));
+        return false;
       }
 
-      if (!repoPath) return;
+      if (!repoPath) return false;
       await ipc.editor.saveFile(repoPath, curPath, content);
       const cleanRepo = cleanPath(repoPath);
       const cleanRel = cleanRelPath(curPath);
       lastKnownDiskContentRef.current.set(`${cleanRepo}:::${cleanRel}`, content);
       markSaved(curPath, content);
       notify.success(t("editor.fileSaved", "Saved {{name}}", { name: activeTab.title }));
-      void useSftpStore.getState().handleLocalFileSaved(curPath, content, repoPath);
+      const sftpState = useSftpStore.getState();
+      const profile = sftpState.profiles.find((p) => p.id === sftpState.activeProfileId);
+      const mapping = profile && getSftpEditorTarget(repoPath, profile, curPath, "local");
+      if (mapping) void sftpState.handleLocalFileSaved(mapping.relativePath, content, mapping.localBase);
       onFileSaved?.(curPath);
+      return true;
     } catch (e) {
       notify.error(e);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -338,8 +370,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
   const handleUploadActiveFile = useCallback(async () => {
     if (!activeTab) return;
     const curPath = activeTab.path;
-    const isRemote =
-      !!activeTab.isRemote || isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
+    const isRemote = activeTab.isRemote ?? isSftp;
 
     if (isRemote) {
       if (activeTab.isDirty) {
@@ -347,15 +378,13 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         return;
       }
       // If activeTab is not dirty and repoPath is available, upload corresponding local file to remote
-      const { activeProfileId, profiles } = useSftpStore.getState();
-      if (repoPath && activeProfileId) {
+      const target = await getEditorTransferTarget(curPath, "remote");
+      if (target) {
         try {
-          const profile = profiles.find((p) => p.id === activeProfileId);
-          const cleanRoot = cleanPath(profile?.remote_path);
-          const relativePath = stripPrefix(curPath, cleanRoot);
-          await uploadSingle(repoPath, relativePath);
+          if (!(await uploadSingle(target.localBase, target.relativePath))) return;
           // Reload remote tab content from SFTP server
-          const res = await ipc.sftp.readRemoteFile(activeProfileId, curPath);
+          const res = await ipc.sftp.readRemoteFile(target.profileId, target.remotePath);
+          if (useEditorStore.getState().remoteContextKey !== target.context) return;
           setTabContent(
             curPath,
             res.content,
@@ -365,7 +394,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             res.size,
           );
           markSaved(curPath, res.content);
-          if (editorRef.current) {
+          if (activeTabPathRef.current === curPath && editorRef.current) {
             const model = editorRef.current.getModel();
             if (model && model.getValue() !== res.content) {
               model.setValue(res.content);
@@ -378,37 +407,25 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         }
       }
 
-      notify.info(
-        t("editor.remoteFileAlreadySynced", "Remote file is already synced with server"),
-      );
       return;
     }
 
     if (!repoPath) return;
-    if (activeTab.isDirty) {
-      await handleSave();
-    }
+    if (activeTab.isDirty && !(await handleSave())) return;
     try {
-      const cleanRel = cleanRelPath(curPath);
-      await uploadSingle(repoPath, cleanRel);
+      const target = await getEditorTransferTarget(curPath, "local");
+      if (target) await uploadSingle(target.localBase, target.relativePath);
     } catch (e) {
       notify.error(e);
     }
-  }, [repoPath, isSftp, activeTab, handleSave, uploadSingle, markSaved, setTabContent, t]);
+  }, [repoPath, isSftp, activeTab, handleSave, uploadSingle, markSaved, setTabContent, getEditorTransferTarget]);
 
   const handleDownloadActiveFile = useCallback(async () => {
     if (!activeTab) return;
     const curPath = activeTab.path;
-    const isRemote =
-      isSftp || curPath.startsWith("/") || curPath.startsWith("\\") || (!repoPath && curPath);
+    const isRemote = activeTab.isRemote ?? isSftp;
 
     if (isRemote) {
-      const { activeProfileId, profiles } = useSftpStore.getState();
-      if (!activeProfileId) {
-        notify.error(t("sftp.noActiveProfile", "No active SFTP connection"));
-        return;
-      }
-
       if (activeTab.isDirty) {
         const ok = await confirmAction({
           title: t("editor.reloadFromServer", "Reload from SFTP server"),
@@ -423,14 +440,12 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
       }
 
       try {
-        if (repoPath) {
-          const profile = profiles.find((p) => p.id === activeProfileId);
-          const cleanRoot = cleanPath(profile?.remote_path);
-          const relativePath = stripPrefix(curPath, cleanRoot);
-          await downloadSingle(repoPath, relativePath);
-        }
+        const target = await getEditorTransferTarget(curPath, "remote");
+        if (!target) return;
+        if (!(await downloadSingle(target.localBase, target.relativePath))) return;
 
-        const res = await ipc.sftp.readRemoteFile(activeProfileId, curPath);
+        const res = await ipc.sftp.readRemoteFile(target.profileId, target.remotePath);
+        if (useEditorStore.getState().remoteContextKey !== target.context) return;
         setTabContent(
           curPath,
           res.content,
@@ -440,7 +455,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
           res.size,
         );
         markSaved(curPath, res.content);
-        if (editorRef.current) {
+        if (activeTabPathRef.current === curPath && editorRef.current) {
           const model = editorRef.current.getModel();
           if (model && model.getValue() !== res.content) {
             model.setValue(res.content);
@@ -467,9 +482,12 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     }
     try {
       const cleanRel = cleanRelPath(curPath);
-      await downloadSingle(repoPath, cleanRel);
+      const target = await getEditorTransferTarget(curPath, "local");
+      if (!target) return;
+      if (!(await downloadSingle(target.localBase, target.relativePath))) return;
       // Reload disk content into Monaco editor
-      const res = await ipc.repos.readFileContent(repoPath, cleanRel);
+      const res = await ipc.repos.readFileContent(target.localBase, target.relativePath);
+      if (!pathsEqual(useEditorStore.getState().currentRepoPath, repoPath)) return;
       const cleanRepo = cleanPath(repoPath);
       const modelKey = `${cleanRepo}:::${cleanRel}`;
       lastKnownDiskContentRef.current.set(modelKey, res.content);
@@ -482,7 +500,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
         res.size,
       );
       markSaved(curPath, res.content);
-      if (editorRef.current) {
+      if (activeTabPathRef.current === curPath && editorRef.current) {
         const model = editorRef.current.getModel();
         if (model && model.getValue() !== res.content) {
           model.setValue(res.content);
@@ -491,7 +509,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
     } catch (e) {
       notify.error(e);
     }
-  }, [repoPath, isSftp, activeTab, downloadSingle, markSaved, setTabContent, t]);
+  }, [repoPath, isSftp, activeTab, downloadSingle, markSaved, setTabContent, getEditorTransferTarget, t]);
 
   // Keyboard shortcut Ctrl+S / Cmd+S at window level
   useEffect(() => {
@@ -507,7 +525,9 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
 
   // Flush debounced draft before unmount
   useEffect(() => {
+    window.addEventListener("gitpilot:flush-editor-draft", flushDebouncedDraft);
     return () => {
+      window.removeEventListener("gitpilot:flush-editor-draft", flushDebouncedDraft);
       flushDebouncedDraft();
     };
   }, [flushDebouncedDraft]);
@@ -1322,9 +1342,7 @@ export function EditorPane({ repoPath, refreshKey, onViewDiff, onFileSaved }: Pr
             onFileSaved={onFileSaved}
             onEditFile={(path, content) => {
               closeTab(activeTab.path, true);
-              const targetRepoRelPath = activeProfile?.local_path
-                ? joinPath(activeProfile.local_path, path)
-                : path;
+              const targetRepoRelPath = getSftpLocalEditorPath(repoPath, activeTab.localBase || effectiveLocalBase, path);
               openFile(targetRepoRelPath, content || undefined, false, false, undefined, undefined, false);
               useEditorStore.getState().setViewMode("explorer");
             }}

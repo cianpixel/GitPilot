@@ -6,7 +6,8 @@ import { useRepoStore } from "@/features/repos/store";
 import { useEditorStore } from "@/features/editor/store";
 import { useSettingsStore } from "@/app/settings";
 import i18n from "@/lib/i18n";
-import { cleanPath, cleanRelPath, getEffectiveLocalPath, joinPath, normalizePath, normalizeRelPath, stripPrefix } from "@/lib/path";
+import { cleanPath, cleanRelPath, joinPath } from "@/lib/path";
+import { getSftpLocalBase, getSftpProfileContext, getSftpRemoteRelativePath, getSftpTransferRoot, normalizeSftpRelativePath } from "./editorPaths";
 
 export interface SftpProgressInfo {
   file: string;
@@ -92,8 +93,8 @@ interface SftpState {
   downloadSelected: (localBase: string) => Promise<void>;
   syncUp: (localBase: string) => Promise<void>;
   syncDown: (localBase: string) => Promise<void>;
-  uploadSingle: (localBase: string, relativePath: string) => Promise<void>;
-  downloadSingle: (localBase: string, relativePath: string) => Promise<void>;
+  uploadSingle: (localBase: string, relativePath: string) => Promise<boolean>;
+  downloadSingle: (localBase: string, relativePath: string) => Promise<boolean>;
   cancelTransfer: () => Promise<void>;
   deleteRemoteItem: (remotePath: string, isDir: boolean) => Promise<void>;
   createRemoteFolder: (folderName: string) => Promise<void>;
@@ -106,7 +107,7 @@ interface SftpState {
   pendingRemoteTabUpdates: Record<string, string>;
   setPendingRemoteTabUpdate: (path: string, content: string | null) => void;
   setPendingRemoteTabUpdates: (updates: Record<string, string>) => void;
-  markPendingRemoteTabReloads: (localBase: string, paths: string[]) => Promise<void>;
+  markPendingRemoteTabReloads: (localBase: string, paths: string[], context?: string | null) => Promise<void>;
 
   // Remote tree cache by profile ID
   remoteDirCacheByProfile: Record<string, Record<string, ipc.SftpRemoteItem[]>>;
@@ -122,18 +123,50 @@ interface SftpState {
 
 let progressUnlisten: UnlistenFn | null = null;
 let progressDismissTimeout: ReturnType<typeof setTimeout> | null = null;
+let compareSettingsGeneration = 0;
+let profileLoadGeneration = 0;
+let transferGeneration = 0;
+
+function profileRepoPath(profile: ipc.SftpProfile) {
+  const state = useRepoStore.getState();
+  return state.repos.find((repo) => repo.id === (profile.repo_id ?? state.activeRepoId))?.path ?? "";
+}
+
+function profileContext(profile: ipc.SftpProfile | null | undefined) {
+  return profile ? getSftpProfileContext(profile, profileRepoPath(profile)) : null;
+}
+
+function isCurrentProfile(profile: ipc.SftpProfile, context = profileContext(profile)) {
+  const state = useSftpStore.getState();
+  return context === profileContext(state.profiles.find((p) => p.id === state.activeProfileId));
+}
+
+function resolveTransferRoot(profile: ipc.SftpProfile, localBase: string) {
+  const root = getSftpTransferRoot(profileRepoPath(profile), profile, localBase);
+  if (!root) notify.error(i18n.t("sftp.localRootChanged", "The local directory no longer matches this profile. Reopen or rescan before transferring."));
+  return root;
+}
+
+function validateTransferPaths(paths: string[]) {
+  const normalized = paths.map(normalizeSftpRelativePath);
+  if (normalized.some((path) => path === null)) {
+    notify.error(i18n.t("sftp.invalidTransferPath", "Transfer paths must stay inside the configured directory."));
+    return null;
+  }
+  return [...new Set(normalized as string[])];
+}
 
 function closeDiffTabsForPaths(paths: string[]) {
   try {
     const editorStore = useEditorStore.getState();
-    const cleanLowerSet = new Set(paths.map(normalizeRelPath));
+    const targetSet = new Set(paths.map(cleanRelPath));
     const allTabs = [...editorStore.remoteOpenTabs, ...editorStore.openTabs];
     for (const tab of allTabs) {
       if (tab.isDiff && tab.path.startsWith("diff:")) {
-        const diffRel = normalizeRelPath(tab.path.slice(5));
+        const diffRel = cleanRelPath(tab.path.slice(5));
         const isMatched =
-          cleanLowerSet.has(diffRel) ||
-          Array.from(cleanLowerSet).some((p) => diffRel.startsWith(p + "/"));
+          targetSet.has(diffRel) ||
+          Array.from(targetSet).some((p) => p === "." || diffRel.startsWith(p + "/"));
         if (isMatched) {
           editorStore.closeTab(tab.path);
         }
@@ -146,12 +179,12 @@ function closeDiffTabsForPaths(paths: string[]) {
 
 function removePathsFromSelected(selectedPaths: Set<string>, pathsToRemove: string[]): Set<string> {
   const next = new Set(selectedPaths);
-  const removeLower = new Set(pathsToRemove.map(normalizeRelPath));
+  const removeSet = new Set(pathsToRemove.map(cleanRelPath));
   for (const p of Array.from(next)) {
-    const pLower = normalizeRelPath(p);
+    const normalizedPath = cleanRelPath(p);
     const isMatched =
-      removeLower.has(pLower) ||
-      Array.from(removeLower).some((prefix) => pLower.startsWith(prefix + "/"));
+      removeSet.has(normalizedPath) ||
+      Array.from(removeSet).some((prefix) => prefix === "." || normalizedPath.startsWith(prefix + "/"));
     if (isMatched) {
       next.delete(p);
     }
@@ -159,32 +192,30 @@ function removePathsFromSelected(selectedPaths: Set<string>, pathsToRemove: stri
   return next;
 }
 
-async function markPendingRemoteTabReloads(localBase: string, paths: string[]) {
+async function markPendingRemoteTabReloads(localBase: string, paths: string[], expectedContext?: string | null) {
   try {
     const editorStore = useEditorStore.getState();
     const { activeProfileId, profiles, setPendingRemoteTabUpdates } = useSftpStore.getState();
     if (!activeProfileId || editorStore.remoteOpenTabs.length === 0 || paths.length === 0) return;
     const profile = profiles.find((p) => p.id === activeProfileId);
     if (!profile) return;
+    const context = profileContext(profile);
+    if (expectedContext !== undefined && expectedContext !== context) return;
 
-    const remPrefix = cleanPath(profile.remote_path);
-    const cleanPaths = paths.map((p) => normalizePath(p));
+    if (!getSftpTransferRoot(profileRepoPath(profile), profile, localBase)) return;
+    const cleanPaths = paths.map(cleanRelPath);
 
     const updates: Record<string, string> = {};
 
     for (const tab of editorStore.remoteOpenTabs) {
       if (tab.isDiff) continue;
-      const tabClean = cleanPath(tab.path);
-      const tabRel = stripPrefix(tab.path, remPrefix);
-      const tabRelLower = tabRel.toLowerCase();
+      const tabRel = getSftpRemoteRelativePath(profile.remote_path, tab.path);
+      if (!tabRel) continue;
 
       // Match exact file path or if file is inside an uploaded folder
       const isMatched = cleanPaths.some(
         (p) =>
-          tabRelLower === p ||
-          tabRelLower.startsWith(p + "/") ||
-          tabClean.toLowerCase() === `/${p}` ||
-          tabClean.toLowerCase().endsWith("/" + p),
+          p === "." || tabRel === p || tabRel.startsWith(p + "/"),
       );
 
       if (isMatched && tabRel) {
@@ -197,7 +228,7 @@ async function markPendingRemoteTabReloads(localBase: string, paths: string[]) {
       }
     }
 
-    if (Object.keys(updates).length > 0) {
+    if (isCurrentProfile(profile, context) && Object.keys(updates).length > 0) {
       setPendingRemoteTabUpdates(updates);
     }
   } catch (err) {
@@ -218,12 +249,12 @@ function updateOptimisticCompareSync(
   direction: "upload" | "download",
 ): ipc.SftpCompareResult[] {
   if (compareResults.length === 0 || targetPaths.length === 0) return compareResults;
-  const pathSet = new Set(targetPaths.map(normalizeRelPath));
+  const pathSet = new Set(targetPaths.map(cleanRelPath));
   return compareResults.map((item) => {
-    const itemPath = normalizeRelPath(item.relative_path);
+    const itemPath = cleanRelPath(item.relative_path);
     const isMatched =
       pathSet.has(itemPath) ||
-      Array.from(pathSet).some((p) => itemPath.startsWith(p + "/"));
+      Array.from(pathSet).some((p) => p === "." || itemPath.startsWith(p + "/"));
     if (!isMatched) return item;
     return {
       ...item,
@@ -342,8 +373,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
         },
       }));
     },
-    markPendingRemoteTabReloads: async (localBase, paths) => {
-      await markPendingRemoteTabReloads(localBase, paths);
+    markPendingRemoteTabReloads: async (localBase, paths, context) => {
+      await markPendingRemoteTabReloads(localBase, paths, context);
     },
 
     remoteDirCacheByProfile: {},
@@ -491,25 +522,41 @@ export const useSftpStore = create<SftpState>((set, get) => {
     setIsServerManagerOpen: (isServerManagerOpen) => set({ isServerManagerOpen }),
 
     loadProfiles: async (repoId) => {
+      const generation = ++profileLoadGeneration;
       set({ isLoadingProfiles: true });
       try {
         // Always ensure servers are loaded in tandem
         get().loadServers();
         const list = await ipc.sftp.listProfiles(repoId);
+        if (generation !== profileLoadGeneration) return;
 
         const current = get().activeProfileId;
         const willKeepCurrent = current && list.some((p) => p.id === current);
         const newActiveId = willKeepCurrent ? current : (list[0]?.id ?? null);
+        const next = list.find((p) => p.id === newActiveId);
+        const contextChanged = useEditorStore.getState().remoteContextKey !== profileContext(next);
+        const previous = get().profiles.find((profile) => profile.id === current);
+        const defaultPolicy = useSettingsStore.getState().sftpRespectGitignore;
+        const policyChanged = (previous?.respect_gitignore ?? defaultPolicy) !== (next?.respect_gitignore ?? defaultPolicy);
+        const hadComparison = get().compareResults.length > 0 || get().isScanning;
+        if (policyChanged) compareSettingsGeneration++;
+
+        useEditorStore.getState().setRemoteContext(profileContext(next));
+        if (contextChanged) get().clearRemoteCache(newActiveId ?? undefined);
 
         set({
           profiles: list,
           activeProfileId: newActiveId,
           // Always clear stale comparison & transfer results when active profile changed or when list is empty
-          ...(!willKeepCurrent
+          ...(contextChanged || !willKeepCurrent
             ? {
                 compareResults: [],
                 selectedPaths: new Set(),
                 remoteFiles: [],
+                currentRemoteDir: "",
+                remoteDirHistory: [],
+                pendingRemoteTabUpdates: {},
+                isScanning: false,
                 searchQuery: "",
                 isConnected: false,
                 connectionBanner: null,
@@ -517,18 +564,28 @@ export const useSftpStore = create<SftpState>((set, get) => {
               }
             : {}),
         });
+        if (policyChanged && !contextChanged) {
+          set({ compareResults: [], selectedPaths: new Set(), isScanning: false });
+          if (hadComparison && next) void get().scanCompare(getSftpLocalBase(profileRepoPath(next), next.local_path));
+        }
       } catch (err: unknown) {
         notify.error(err);
       } finally {
-        set({ isLoadingProfiles: false });
+        if (generation === profileLoadGeneration) set({ isLoadingProfiles: false });
       }
     },
 
     setActiveProfileId: (id) => {
+      const profile = get().profiles.find((p) => p.id === id);
+      useEditorStore.getState().setRemoteContext(profileContext(profile));
       set({
         activeProfileId: id,
         compareResults: [],
         remoteFiles: [],
+        currentRemoteDir: "",
+        remoteDirHistory: [],
+        pendingRemoteTabUpdates: {},
+        isScanning: false,
         selectedPaths: new Set(),
         isConnected: false,
         connectionBanner: null,
@@ -587,8 +644,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
         await ipc.sftp.upsertProfile(profile);
         notify.success("SFTP profile saved.");
         await get().loadProfiles(profile.repo_id);
+        if (get().activeProfileId !== profile.id) get().setActiveProfileId(profile.id);
         set({
-          activeProfileId: profile.id,
           isProfileModalOpen: false,
           editingProfile: null,
         });
@@ -608,6 +665,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           compareResults: [],
           remoteFiles: [],
         });
+        get().setActiveProfileId(remaining[0]?.id ?? null);
       } catch (err: unknown) {
         notify.error(err);
       }
@@ -760,6 +818,10 @@ export const useSftpStore = create<SftpState>((set, get) => {
       }
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
+      const settingsGeneration = compareSettingsGeneration;
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return;
 
       set({ isScanning: true });
       try {
@@ -781,7 +843,9 @@ export const useSftpStore = create<SftpState>((set, get) => {
           hashMaxSizeFallback,
           hashIgnoreExtsFallback,
           hashStreamFallback,
+          profile.respect_gitignore ?? settings.sftpRespectGitignore,
         );
+        if (!isCurrentProfile(profile, context) || settingsGeneration !== compareSettingsGeneration) return;
         set({
           compareResults: results,
           isConnected: true,
@@ -791,7 +855,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       } catch (err: unknown) {
         notify.error(err);
       } finally {
-        set({ isScanning: false });
+        if (isCurrentProfile(profile, context) && settingsGeneration === compareSettingsGeneration) set({ isScanning: false });
       }
     },
 
@@ -800,6 +864,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
 
       const targetDir =
         dir !== undefined ? dir : get().currentRemoteDir || profile.remote_path;
@@ -807,6 +872,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       set({ isScanning: true });
       try {
         const items = await ipc.sftp.listRemote(activeProfileId, targetDir);
+        if (!isCurrentProfile(profile, context)) return;
         set({
           remoteFiles: items,
           currentRemoteDir: targetDir,
@@ -815,7 +881,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
       } catch (err: unknown) {
         notify.error(err);
       } finally {
-        set({ isScanning: false });
+        if (isCurrentProfile(profile, context)) set({ isScanning: false });
       }
     },
 
@@ -849,9 +915,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId || selectedPaths.size === 0) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return;
 
-      const paths = Array.from(selectedPaths);
+      const paths = validateTransferPaths(Array.from(selectedPaths));
+      if (!paths?.length) return;
       const isAllFiles = subView === "compare";
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -872,6 +943,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           useSettingsStore.getState().sftpPreserveMtime,
           isAllFiles,
         );
+        if (generation !== transferGeneration) return;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return;
+        }
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
@@ -880,14 +956,17 @@ export const useSftpStore = create<SftpState>((set, get) => {
         
         // Optimistic in-memory update for compare list
         const { compareResults, currentRemoteDir } = get();
-        if (compareResults.length > 0) {
+        if (compareResults.length > 0 && (!isAllFiles || count === paths.length)) {
           set({ compareResults: updateOptimisticCompareSync(compareResults, paths, "upload") });
+        } else if (isAllFiles && count < paths.length) {
+          void get().scanCompare(localBase);
         }
 
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
       }
@@ -898,9 +977,14 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId || selectedPaths.size === 0) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return;
 
-      const paths = Array.from(selectedPaths);
+      const paths = validateTransferPaths(Array.from(selectedPaths));
+      if (!paths?.length) return;
       const isAllFiles = subView === "compare";
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -921,6 +1005,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           useSettingsStore.getState().sftpPreserveMtime,
           isAllFiles,
         );
+        if (generation !== transferGeneration) return;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return;
+        }
         closeDiffTabsForPaths(paths);
         const nextSelected = removePathsFromSelected(get().selectedPaths, paths);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
@@ -936,6 +1025,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
       }
@@ -946,16 +1036,21 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return;
 
-      const targets = compareResults
+      const targets = validateTransferPaths(compareResults
         .filter((r) => (r.status === "modified" || r.status === "local_only") && !r.is_dir)
-        .map((r) => r.relative_path);
+        .map((r) => r.relative_path));
 
+      if (!targets) return;
       if (targets.length === 0) {
         notify.info("Everything is already synced with server.");
         return;
       }
 
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -976,6 +1071,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           useSettingsStore.getState().sftpPreserveMtime,
           true,
         );
+        if (generation !== transferGeneration) return;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return;
+        }
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         if (count < targets.length) {
@@ -987,8 +1087,10 @@ export const useSftpStore = create<SftpState>((set, get) => {
         
         // Optimistic in-memory update for compare list
         const { compareResults } = get();
-        if (compareResults.length > 0) {
+        if (compareResults.length > 0 && count === targets.length) {
           set({ compareResults: updateOptimisticCompareSync(compareResults, targets, "upload") });
+        } else if (count < targets.length) {
+          void get().scanCompare(localBase);
         }
 
         const { currentRemoteDir: freshRemoteDir } = get();
@@ -996,6 +1098,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           get().fetchRemoteDir(freshRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
       }
@@ -1006,16 +1109,21 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!activeProfileId) return;
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return;
 
-      const targets = compareResults
+      const targets = validateTransferPaths(compareResults
         .filter((r) => (r.status === "modified" || r.status === "remote_only") && !r.is_dir)
-        .map((r) => r.relative_path);
+        .map((r) => r.relative_path));
 
+      if (!targets) return;
       if (targets.length === 0) {
         notify.info("Everything is already up to date locally.");
         return;
       }
 
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -1036,6 +1144,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           useSettingsStore.getState().sftpPreserveMtime,
           true,
         );
+        if (generation !== transferGeneration) return;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return;
+        }
         closeDiffTabsForPaths(targets);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: new Set() });
         if (count < targets.length) {
@@ -1055,6 +1168,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
       }
@@ -1068,11 +1182,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
         activeProfileId = get().activeProfileId;
         profiles = get().profiles;
       }
-      if (!activeProfileId) return;
+      if (!activeProfileId) return false;
       const profile = profiles.find((p) => p.id === activeProfileId);
-      if (!profile) return;
+      if (!profile) return false;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return false;
 
-      const cleanRel = cleanRelPath(relativePath);
+      const cleanRel = normalizeSftpRelativePath(relativePath);
+      if (!cleanRel) {
+        notify.error(i18n.t("sftp.invalidTransferPath", "Transfer paths must stay inside the configured directory."));
+        return false;
+      }
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -1092,6 +1214,16 @@ export const useSftpStore = create<SftpState>((set, get) => {
           [cleanRel],
           useSettingsStore.getState().sftpPreserveMtime,
         );
+        if (generation !== transferGeneration) return false;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return false;
+        }
+        if (count === 0) {
+          set({ isTransferring: false, activeTransfer: null });
+          notify.info(i18n.t("sftp.noFilesTransferred", "No files were transferred. Check the selected paths and ignore rules."));
+          return false;
+        }
         closeDiffTabsForPaths([cleanRel]);
         const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
@@ -1110,9 +1242,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
+        return true;
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return false;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
+        return false;
       }
     },
 
@@ -1124,11 +1259,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
         activeProfileId = get().activeProfileId;
         profiles = get().profiles;
       }
-      if (!activeProfileId) return;
+      if (!activeProfileId) return false;
       const profile = profiles.find((p) => p.id === activeProfileId);
-      if (!profile) return;
+      if (!profile) return false;
+      const context = profileContext(profile);
+      localBase = resolveTransferRoot(profile, localBase) ?? "";
+      if (!localBase) return false;
 
-      const cleanRel = cleanRelPath(relativePath);
+      const cleanRel = normalizeSftpRelativePath(relativePath);
+      if (!cleanRel) {
+        notify.error(i18n.t("sftp.invalidTransferPath", "Transfer paths must stay inside the configured directory."));
+        return false;
+      }
+      const generation = ++transferGeneration;
       set({
         isTransferring: true,
         activeTransfer: {
@@ -1148,6 +1291,11 @@ export const useSftpStore = create<SftpState>((set, get) => {
           [cleanRel],
           useSettingsStore.getState().sftpPreserveMtime,
         );
+        if (generation !== transferGeneration) return false;
+        if (!isCurrentProfile(profile, context)) {
+          set({ isTransferring: false, activeTransfer: null });
+          return false;
+        }
         closeDiffTabsForPaths([cleanRel]);
         const nextSelected = removePathsFromSelected(get().selectedPaths, [cleanRel]);
         set({ isTransferring: false, activeTransfer: null, selectedPaths: nextSelected });
@@ -1165,15 +1313,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
         if (currentRemoteDir) {
           get().fetchRemoteDir(currentRemoteDir).catch(() => {});
         }
+        return true;
       } catch (err: unknown) {
+        if (generation !== transferGeneration) return false;
         set({ isTransferring: false, activeTransfer: null });
         notifyTransferError(err);
+        return false;
       }
     },
 
     cancelTransfer: async () => {
       try {
         await ipc.sftp.cancelTransfer();
+        transferGeneration++;
         set({ isTransferring: false, activeTransfer: null });
         notify.info(i18n.t("sftp.transferCancelled", "File transfer cancelled."));
       } catch (err: unknown) {
@@ -1216,9 +1368,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!cleanRel) return;
 
       const profile = profiles.find((p) => p.id === activeProfileId);
+      if (!profile) return;
+      const context = profileContext(profile);
+      const settingsGeneration = compareSettingsGeneration;
       const activeRepoPath = useRepoStore.getState().repos.find((r) => r.id === useRepoStore.getState().activeRepoId)?.path || "";
-      const base = localBase || getEffectiveLocalPath(activeRepoPath, profile?.local_path) || "";
-      if (!base) return;
+      const base = localBase || getSftpLocalBase(activeRepoPath, profile?.local_path) || "";
+      if (!base || !getSftpTransferRoot(activeRepoPath, profile, base)) return;
 
       try {
         const settings = useSettingsStore.getState();
@@ -1237,16 +1392,17 @@ export const useSftpStore = create<SftpState>((set, get) => {
           hashFallbackMtime,
           hashMaxSizeFallback,
           hashIgnoreExtsFallback,
+          profile.respect_gitignore ?? settings.sftpRespectGitignore,
         );
+        if (!isCurrentProfile(profile, context) || settingsGeneration !== compareSettingsGeneration) return;
         const current = get().compareResults;
-        const cleanLower = cleanRel.toLowerCase();
 
         if (result) {
-          const exists = current.some((r) => r.relative_path.toLowerCase() === cleanLower);
+          const exists = current.some((r) => r.relative_path === cleanRel);
           let updated: ipc.SftpCompareResult[];
           if (exists) {
             updated = current.map((item) =>
-              item.relative_path.toLowerCase() === cleanLower ? result : item
+              item.relative_path === cleanRel ? result : item
             );
           } else {
             updated = [...current, result];
@@ -1254,7 +1410,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
           set({ compareResults: updated });
         } else {
           // File was deleted or does not exist on both sides
-          const updated = current.filter((r) => r.relative_path.toLowerCase() !== cleanLower);
+          const updated = current.filter((r) => r.relative_path !== cleanRel);
           set({ compareResults: updated });
         }
       } catch {
@@ -1267,13 +1423,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
       if (!cleanRel) return;
 
       const { compareResults } = get();
-      const cleanLower = cleanRel.toLowerCase();
       const newSize = new Blob([content]).size;
 
       // 1. Instant optimistic in-memory update
       if (compareResults.length > 0) {
         const updated = compareResults.map((item) => {
-          if (item.relative_path.toLowerCase() !== cleanLower) return item;
+          if (item.relative_path !== cleanRel) return item;
           let status: ipc.SftpSyncStatus;
           if (item.remote_size === null || item.remote_size === undefined) {
             status = "local_only";
@@ -1301,16 +1456,15 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const profile = profiles.find((p) => p.id === activeProfileId);
       if (!profile) return;
 
-      const cleanRel = stripPrefix(remoteFullPath, profile.remote_path);
+      const cleanRel = getSftpRemoteRelativePath(profile.remote_path, remoteFullPath);
       if (!cleanRel) return;
 
-      const cleanLower = cleanRel.toLowerCase();
       const newSize = new Blob([content]).size;
 
       // 1. Instant optimistic in-memory update
       if (compareResults.length > 0) {
         const updated = compareResults.map((item) => {
-          if (item.relative_path.toLowerCase() !== cleanLower) return item;
+          if (item.relative_path !== cleanRel) return item;
           let status: ipc.SftpSyncStatus;
           if (item.local_size === null || item.local_size === undefined) {
             status = "remote_only";
@@ -1333,4 +1487,19 @@ export const useSftpStore = create<SftpState>((set, get) => {
       await get().recompareSingleFile(cleanRel, localBase);
     },
   };
+});
+
+// Rebuild comparison results when the exclusion policy changes. Old in-flight
+// results must not restore files that the new policy excludes.
+useSettingsStore.subscribe((settings, previous) => {
+  if (settings.sftpRespectGitignore === previous.sftpRespectGitignore) return;
+  const state = useSftpStore.getState();
+  if (state.profiles.find((item) => item.id === state.activeProfileId)?.respect_gitignore != null) return;
+  compareSettingsGeneration++;
+  const hadComparison = state.compareResults.length > 0 || state.isScanning;
+  useSftpStore.setState({ compareResults: [], selectedPaths: new Set(), isScanning: false });
+  const profile = state.profiles.find((item) => item.id === state.activeProfileId);
+  if (hadComparison && profile) {
+    void state.scanCompare(getSftpLocalBase(profileRepoPath(profile), profile.local_path));
+  }
 });

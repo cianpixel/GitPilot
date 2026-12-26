@@ -1344,6 +1344,7 @@ export interface SftpProfile {
   remote_path: string;
   local_path?: string | null;
   ignore_patterns: string;
+  respect_gitignore?: boolean | null;
   created_at: string;
   updated_at: string;
 
@@ -1423,6 +1424,7 @@ export const sftp = {
     hashMaxSizeFallback?: string | null,
     hashIgnoreExtsFallback?: string | null,
     hashStreamFallback?: string | null,
+    respectGitignore?: boolean,
   ) =>
     tauriInvoke<SftpCompareResult[]>("sftp_compare_workspace", {
       profileId,
@@ -1436,6 +1438,7 @@ export const sftp = {
       hashMaxSizeFallback: hashMaxSizeFallback ?? null,
       hashIgnoreExtsFallback: hashIgnoreExtsFallback ?? null,
       hashStreamFallback: hashStreamFallback ?? null,
+      respectGitignore: respectGitignore ?? true,
     }),
   compareSingleFile: (
     profileId: string,
@@ -1447,6 +1450,7 @@ export const sftp = {
     hashFallbackMtime?: boolean | null,
     hashMaxSizeFallback?: string | null,
     hashIgnoreExtsFallback?: string | null,
+    respectGitignore?: boolean,
   ) =>
     tauriInvoke<SftpCompareResult | null>("sftp_compare_single_file", {
       profileId,
@@ -1458,6 +1462,7 @@ export const sftp = {
       hashFallbackMtime: hashFallbackMtime ?? null,
       hashMaxSizeFallback: hashMaxSizeFallback ?? null,
       hashIgnoreExtsFallback: hashIgnoreExtsFallback ?? null,
+      respectGitignore: respectGitignore ?? true,
     }),
   uploadFile: (
     profileId: string,

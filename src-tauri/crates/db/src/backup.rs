@@ -115,6 +115,8 @@ pub struct BackupSftpProfileItem {
     #[serde(default)]
     pub local_path: Option<String>,
     pub ignore_patterns: String,
+    #[serde(default)]
+    pub respect_gitignore: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -419,6 +421,7 @@ pub fn export_backup(db: &Db, preferences: Option<serde_json::Value>) -> DbResul
             remote_path: p.remote_path,
             local_path: p.local_path,
             ignore_patterns: p.ignore_patterns,
+            respect_gitignore: p.respect_gitignore,
         });
     }
 
@@ -741,8 +744,8 @@ pub fn import_backup(
             }
 
             let mut insert_profile_stmt = tx.prepare(
-                "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, local_path, ignore_patterns, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "INSERT INTO sftp_profiles (id, server_id, repo_id, name, remote_path, local_path, ignore_patterns, created_at, updated_at, respect_gitignore)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(id) DO UPDATE SET
                     server_id = excluded.server_id,
                     repo_id = excluded.repo_id,
@@ -750,6 +753,7 @@ pub fn import_backup(
                     remote_path = excluded.remote_path,
                     local_path = excluded.local_path,
                     ignore_patterns = excluded.ignore_patterns,
+                    respect_gitignore = excluded.respect_gitignore,
                     updated_at = excluded.updated_at",
             )?;
 
@@ -771,6 +775,7 @@ pub fn import_backup(
                     p.ignore_patterns,
                     now_dt,
                     now_dt,
+                    p.respect_gitignore,
                 ])?;
                 report.sftp_profiles_imported += 1;
             }

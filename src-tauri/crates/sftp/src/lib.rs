@@ -1,5 +1,6 @@
 pub mod client;
 pub mod error;
+mod gitignore;
 pub mod ops;
 pub mod types;
 

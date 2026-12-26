@@ -30,6 +30,8 @@ import {
 import { FileIcon } from "@/features/editor/fileIcons";
 import { confirmAction } from "@/lib/confirm";
 import { useSftpStore } from "./store";
+import { getSftpRemoteRelativePath, getSftpGitignoreTarget } from "./editorPaths";
+import { useRepoStore } from "@/features/repos/store";
 import { useTerminalStore } from "@/features/terminal/store";
 import { useSettingsStore } from "@/app/settings";
 import { useEditorStore, isImagePath } from "@/features/editor/store";
@@ -43,7 +45,6 @@ import {
   getFileName,
   joinPath,
   pathsEqual,
-  stripPrefix,
   toImageDataUrl,
 } from "@/lib/utils";
 import type { SftpRemoteItem } from "@/lib/ipc";
@@ -244,8 +245,10 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   const loadRemoteDirectory = useCallback(
     async (dirPath: string) => {
       if (!activeProfileId) return;
-      if (inFlightDirsRef.current.has(dirPath)) return;
-      inFlightDirsRef.current.add(dirPath);
+      const context = useEditorStore.getState().remoteContextKey;
+      const requestKey = `${context}:${dirPath}`;
+      if (inFlightDirsRef.current.has(requestKey)) return;
+      inFlightDirsRef.current.add(requestKey);
 
       setLoadingDirs((prev) => ({ ...prev, [dirPath]: true }));
       try {
@@ -258,12 +261,12 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
           return a.is_dir ? -1 : 1;
         });
 
-        setRemoteDirCache(activeProfileId, dirPath, sorted);
+        if (useEditorStore.getState().remoteContextKey === context) setRemoteDirCache(activeProfileId, dirPath, sorted);
       } catch (err) {
         console.error(`[SftpRemoteTree] Failed to list "${dirPath}":`, err);
         notify.error(err);
       } finally {
-        inFlightDirsRef.current.delete(dirPath);
+        inFlightDirsRef.current.delete(requestKey);
         setLoadingDirs((prev) => ({ ...prev, [dirPath]: false }));
       }
     },
@@ -374,9 +377,11 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       return;
     }
 
+    const context = useEditorStore.getState().remoteContextKey;
     setOpeningFilePath(item.path);
     try {
       const res = await ipc.sftp.readRemoteFile(activeProfileId, item.path);
+      if (useEditorStore.getState().remoteContextKey !== context) return;
       const openFile = useEditorStore.getState().openFile;
       const isImage = isImagePath(item.path);
 
@@ -403,13 +408,14 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   };
 
   const getRelativePath = (remotePath: string) => {
-    return stripPrefix(remotePath, rootRemotePath) || remotePath;
+    return getSftpRemoteRelativePath(rootRemotePath, remotePath);
   };
 
   // Download single file or folder to local workspace
   const handleDownloadItem = async (item: SftpRemoteItem) => {
     if (!localBase) return;
     const relativePath = getRelativePath(item.path);
+    if (!relativePath) return;
     await downloadSingle(localBase, relativePath);
   };
 
@@ -424,7 +430,11 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
     const rel = getRelativePath(remotePath);
     if (!rel) return;
     try {
-      await ipc.repos.ignorePath(localBase, rel);
+      const repos = useRepoStore.getState();
+      const repoPath = repos.repos.find((repo) => repo.id === repos.activeRepoId)?.path ?? "";
+      const target = getSftpGitignoreTarget(repoPath, localBase, rel);
+      if (!target) throw new Error(t("sftp.localOutsideRepository", "This local file is outside the current repository."));
+      await ipc.repos.ignorePath(target.repoPath, target.pattern);
       notify.success(t("actions.addedToGitignore", "Added to .gitignore: {{path}}", { path: rel }));
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -433,7 +443,9 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   };
 
   const handleBatchAddToSftpIgnore = async () => {
+    const context = useEditorStore.getState().remoteContextKey;
     for (const path of selectedRemotePaths) {
+      if (useEditorStore.getState().remoteContextKey !== context) return;
       const rel = getRelativePath(path);
       if (rel) {
         await addIgnorePattern(rel);
@@ -447,9 +459,14 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
       const rel = getRelativePath(path);
       if (rel) {
         try {
-          await ipc.repos.ignorePath(localBase, rel);
+          const repos = useRepoStore.getState();
+          const repoPath = repos.repos.find((repo) => repo.id === repos.activeRepoId)?.path ?? "";
+          const target = getSftpGitignoreTarget(repoPath, localBase, rel);
+          if (!target) throw new Error(t("sftp.localOutsideRepository", "This local file is outside the current repository."));
+          await ipc.repos.ignorePath(target.repoPath, target.pattern);
         } catch (e) {
-          console.error(e);
+          notify.error(e);
+          return;
         }
       }
     }
@@ -614,7 +631,7 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
         for (const localPath of localFilePaths) {
           const fileName = getFileName(localPath) || "file";
           const destPath = joinPath(cleanTarget || "/", fileName);
-          await ipc.sftp.uploadFile(activeProfileId, localPath, destPath);
+          await ipc.sftp.uploadFile(activeProfileId, localPath, destPath, useSettingsStore.getState().sftpPreserveMtime);
         }
         notify.success(
           t("editor.uploadedItems", "Uploaded {{count}} item(s)", {
@@ -963,12 +980,19 @@ export function SftpRemoteTree({ localBase }: SftpRemoteTreeProps) {
   // Batch download
   const handleBatchDownload = async () => {
     if (!localBase || selectedRemotePaths.size === 0) return;
+    const context = useEditorStore.getState().remoteContextKey;
     for (const path of selectedRemotePaths) {
-      const relativePath =
-        stripPrefix(path, rootRemotePath) || getFileName(path);
-      await downloadSingle(localBase, relativePath);
+      if (useEditorStore.getState().remoteContextKey !== context) return;
+      const relativePath = getRelativePath(path);
+      if (!relativePath) continue;
+      if (!(await downloadSingle(localBase, relativePath))) return;
+      if (useEditorStore.getState().remoteContextKey !== context) return;
+      setSelectedRemotePaths((previous) => {
+        const remaining = new Set(previous);
+        remaining.delete(path);
+        return remaining;
+      });
     }
-    setSelectedRemotePaths(new Set());
   };
 
   // Batch delete

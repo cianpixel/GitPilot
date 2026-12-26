@@ -1,5 +1,6 @@
 use crate::client::{RemoteStat, SftpConnection, SftpSessionWrapper};
 use crate::error::SftpError;
+use crate::gitignore::GitignoreFilter;
 use crate::types::{CompareMode, FileCompareResult, RemoteFileContent, RemoteItem, SyncStatus};
 use chrono::{DateTime, TimeZone, Utc};
 use gitpilot_db::SftpProfileRecord;
@@ -8,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub fn is_path_ignored(rel_path: &str, file_name: &str, ignore_patterns: &[String]) -> bool {
     let clean_rel = rel_path.replace('\\', "/").trim_matches('/').to_string();
@@ -110,6 +112,7 @@ fn collect_remote_tree(
     base_path: &Path,
     current_rel: &str,
     ignore_set: &[String],
+    gitignore: &GitignoreFilter,
     ignored_ext_list: &[String],
     ext_fallback: &str,
     max_hash_bytes: u64,
@@ -147,7 +150,7 @@ fn collect_remote_tree(
             None => continue,
         };
 
-        if file_name == "." || file_name == ".." {
+        if file_name == "." || file_name == ".." || file_name == ".git" {
             continue;
         }
 
@@ -163,6 +166,9 @@ fn collect_remote_tree(
         }
 
         let is_dir = stat.is_dir();
+        if gitignore.is_ignored(&rel_path, is_dir) {
+            continue;
+        }
         let size = stat.size.unwrap_or(0);
 
         // Early filter in Checksum mode if excluded from comparison
@@ -194,6 +200,7 @@ fn collect_remote_tree(
                 base_path,
                 &rel_path,
                 ignore_set,
+                gitignore,
                 ignored_ext_list,
                 ext_fallback,
                 max_hash_bytes,
@@ -382,7 +389,15 @@ pub fn compare_workspace(
     hash_max_size_fallback: Option<&str>,
     hash_ignore_exts_fallback: Option<&str>,
     hash_stream_fallback: Option<&str>,
+    respect_gitignore: Option<bool>,
 ) -> Result<Vec<FileCompareResult>, SftpError> {
+    let gitignore = Arc::new(GitignoreFilter::new(
+        local_base,
+        profile
+            .respect_gitignore
+            .or(respect_gitignore)
+            .unwrap_or(true),
+    )?);
     let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
     let size_fallback = parse_fallback_mode(hash_max_size_fallback, hash_fallback_mtime);
     let ext_fallback = parse_fallback_mode(hash_ignore_exts_fallback, hash_fallback_mtime);
@@ -422,6 +437,7 @@ pub fn compare_workspace(
         &remote_path_buf,
         "",
         &ignore_patterns,
+        &gitignore,
         &ignored_ext_list,
         ext_fallback,
         max_hash_bytes,
@@ -435,12 +451,15 @@ pub fn compare_workspace(
     let mut local_map = HashMap::new();
     let mut walker_builder = WalkBuilder::new(local_base);
     walker_builder.hidden(false);
-    walker_builder.git_ignore(true);
-    walker_builder.git_global(true);
-    walker_builder.git_exclude(true);
+    walker_builder.ignore(false);
+    walker_builder.git_ignore(false);
+    walker_builder.git_global(false);
+    walker_builder.git_exclude(false);
+    walker_builder.parents(false);
 
     let ignore_set_for_filter = ignore_patterns.clone();
     let local_base_buf = local_base.to_path_buf();
+    let local_gitignore = Arc::clone(&gitignore);
     walker_builder.filter_entry(move |entry| {
         let path = entry.path();
         if path == local_base_buf {
@@ -452,7 +471,10 @@ pub fn compare_workspace(
         }
         if let Ok(rel) = path.strip_prefix(&local_base_buf) {
             let rel_str = rel.to_string_lossy().replace('\\', "/");
-            if is_path_ignored(&rel_str, &file_name, &ignore_set_for_filter) {
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            if local_gitignore.is_ignored(&rel_str, is_dir)
+                || is_path_ignored(&rel_str, &file_name, &ignore_set_for_filter)
+            {
                 return false;
             }
         }
@@ -858,6 +880,7 @@ pub fn compare_single_file(
     hash_fallback_mtime: Option<bool>,
     hash_max_size_fallback: Option<&str>,
     hash_ignore_exts_fallback: Option<&str>,
+    respect_gitignore: Option<bool>,
 ) -> Result<Option<FileCompareResult>, SftpError> {
     let mode = CompareMode::from(compare_mode.unwrap_or("size_mtime"));
     let size_fallback = parse_fallback_mode(hash_max_size_fallback, hash_fallback_mtime);
@@ -884,7 +907,29 @@ pub fn compare_single_file(
         return Ok(None);
     }
 
+    let ignore_patterns: Vec<String> = profile
+        .ignore_patterns
+        .split([',', '\n', '\r'])
+        .map(|pattern| pattern.trim().to_string())
+        .filter(|pattern| !pattern.is_empty())
+        .collect();
+    let file_name = clean_rel.rsplit('/').next().unwrap_or("");
+    if clean_rel.split('/').any(|part| part == ".git")
+        || is_path_ignored(&clean_rel, file_name, &ignore_patterns)
+    {
+        return Ok(None);
+    }
+    let gitignore = GitignoreFilter::new(
+        local_base,
+        profile
+            .respect_gitignore
+            .or(respect_gitignore)
+            .unwrap_or(true),
+    )?;
     let local_full_path = local_base.join(Path::new(&clean_rel));
+    if gitignore.is_ignored(&clean_rel, local_full_path.is_dir()) {
+        return Ok(None);
+    }
     let local_meta = std::fs::metadata(&local_full_path).ok();
     let local_exists = local_meta.is_some();
     let local_is_dir = local_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
@@ -1199,6 +1244,12 @@ pub fn upload_batch_cancel(
                 continue;
             }
             let local_path = local_root.join(&clean_rel);
+            if !local_path.exists() {
+                return Err(SftpError::Other(format!(
+                    "Local upload source does not exist: {}",
+                    local_path.display()
+                )));
+            }
 
             if local_path.is_file() {
                 let file_name = local_path
@@ -1221,6 +1272,12 @@ pub fn upload_batch_cancel(
                 continue;
             }
             let local_path = local_root.join(&clean_rel);
+            if !local_path.exists() {
+                return Err(SftpError::Other(format!(
+                    "Local upload source does not exist: {}",
+                    local_path.display()
+                )));
+            }
 
             if local_path.is_file() {
                 let file_name = local_path
@@ -1243,7 +1300,11 @@ pub fn upload_batch_cancel(
                 for result in walker_builder.build() {
                     let entry = match result {
                         Ok(e) => e,
-                        Err(_) => continue,
+                        Err(error) => {
+                            return Err(SftpError::Other(format!(
+                                "Failed to list upload source: {error}"
+                            )))
+                        }
                     };
                     let path = entry.path();
                     if path == local_path {
@@ -1251,7 +1312,11 @@ pub fn upload_batch_cancel(
                     }
                     let sub_rel = match path.strip_prefix(local_root) {
                         Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                        Err(_) => continue,
+                        Err(error) => {
+                            return Err(SftpError::Other(format!(
+                                "Failed to list upload source: {error}"
+                            )))
+                        }
                     };
                     let file_name = entry.file_name().to_string_lossy();
                     if is_path_ignored(&sub_rel, &file_name, &ignore_patterns) {
@@ -1292,10 +1357,14 @@ pub fn upload_batch_cancel(
             format!("{}/{}", rem_prefix, dir_rel)
         };
         let rem_target = Path::new(&rem_dir);
-        let _ = ensure_remote_parent_dirs_cached(&conn.sftp, rem_target, &mut created_dirs);
+        ensure_remote_parent_dirs_cached(&conn.sftp, rem_target, &mut created_dirs)?;
         let rem_dir_clean = rem_dir.replace('\\', "/");
         if !created_dirs.contains(&rem_dir_clean) {
-            let _ = conn.sftp.mkdir(rem_target, 0o755);
+            if let Err(error) = conn.sftp.mkdir(rem_target, 0o755) {
+                if !conn.sftp.stat(rem_target).is_ok_and(|stat| stat.is_dir()) {
+                    return Err(error);
+                }
+            }
             created_dirs.insert(rem_dir_clean);
         }
     }
@@ -1309,6 +1378,7 @@ pub fn upload_batch_cancel(
     on_progress(&files_to_upload[0], 1, total, 0, 0, true);
 
     let mut successful_count = 0;
+    let mut first_error = None;
     for (idx, clean_rel) in files_to_upload.iter().enumerate() {
         if is_cancelled() {
             return Err(SftpError::Other("Transfer cancelled by user".to_string()));
@@ -1364,12 +1434,18 @@ pub fn upload_batch_cancel(
                     return Err(e);
                 }
                 tracing::warn!("Failed to upload {}: {}", clean_rel, e);
+                first_error.get_or_insert_with(|| format!("{}: {}", clean_rel, e));
                 let overall_percent = (((idx + 1) as f64 / total as f64) * 100.0).round() as u32;
                 on_progress(clean_rel, idx + 1, total, 100, overall_percent, false);
             }
         }
     }
 
+    if let Some(error) = first_error {
+        return Err(SftpError::Other(format!(
+            "Transfer incomplete: {successful_count}/{total} files succeeded. {error}"
+        )));
+    }
     Ok(successful_count)
 }
 
@@ -1402,6 +1478,60 @@ pub fn download_file(
 }
 
 pub fn download_file_with_progress_cancel(
+    sftp: &SftpSessionWrapper,
+    remote_path: &str,
+    local_path: &Path,
+    preserve_mtime: bool,
+    mut on_progress: impl FnMut(u64, u64),
+    is_cancelled: impl Fn() -> bool,
+) -> Result<u64, SftpError> {
+    if is_cancelled() {
+        return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+    }
+    if sftp.stat(Path::new(remote_path))?.is_dir() {
+        let plan = collect_download_tree(
+            Path::new(remote_path),
+            &mut |path| sftp.readdir(path),
+            &is_cancelled,
+        )?;
+        std::fs::create_dir_all(local_path)?;
+        for dir in &plan.directories {
+            if is_cancelled() {
+                return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+            }
+            std::fs::create_dir_all(local_path.join(dir))?;
+        }
+        let total: u64 = plan.files.iter().map(|(_, size)| size).sum();
+        let mut completed = 0;
+        on_progress(0, total);
+        for (relative, _) in plan.files {
+            let remote_file = Path::new(remote_path)
+                .join(&relative)
+                .to_string_lossy()
+                .replace('\\', "/");
+            completed += download_single_file_with_progress_cancel(
+                sftp,
+                &remote_file,
+                &local_path.join(relative),
+                preserve_mtime,
+                |current, _| on_progress(completed + current, total),
+                &is_cancelled,
+            )?;
+        }
+        on_progress(completed, total);
+        return Ok(completed);
+    }
+    download_single_file_with_progress_cancel(
+        sftp,
+        remote_path,
+        local_path,
+        preserve_mtime,
+        on_progress,
+        is_cancelled,
+    )
+}
+
+fn download_single_file_with_progress_cancel(
     sftp: &SftpSessionWrapper,
     remote_path: &str,
     local_path: &Path,
@@ -1483,18 +1613,24 @@ pub fn download_file_with_sftp(
     download_file_with_progress(sftp, remote_path, local_path, |_, _| {})
 }
 
-fn collect_remote_file_paths(
-    sftp: &SftpSessionWrapper,
+#[derive(Default, Debug)]
+struct DownloadTree {
+    files: Vec<(String, u64)>,
+    directories: Vec<String>,
+}
+
+fn collect_download_tree(
     remote_base: &Path,
-    current_rel: &str,
-    out: &mut Vec<String>,
-) -> Result<(), SftpError> {
-    let full = if current_rel.is_empty() {
-        remote_base.to_path_buf()
-    } else {
-        remote_base.join(current_rel)
-    };
-    if let Ok(entries) = sftp.readdir(&full) {
+    read_dir: &mut impl FnMut(&Path) -> Result<Vec<(PathBuf, RemoteStat)>, SftpError>,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<DownloadTree, SftpError> {
+    let mut result = DownloadTree::default();
+    let mut pending = vec![String::new()];
+    while let Some(current_rel) = pending.pop() {
+        if is_cancelled() {
+            return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+        }
+        let entries = read_dir(&remote_base.join(&current_rel))?;
         for (path, stat) in entries {
             let name = match path.file_name().and_then(|n| n.to_str()) {
                 Some(n) => n,
@@ -1509,13 +1645,14 @@ fn collect_remote_file_paths(
                 format!("{}/{}", current_rel, name)
             };
             if stat.is_dir() {
-                let _ = collect_remote_file_paths(sftp, remote_base, &rel, out);
+                result.directories.push(rel.clone());
+                pending.push(rel);
             } else {
-                out.push(rel);
+                result.files.push((rel, stat.size.unwrap_or(0)));
             }
         }
     }
-    Ok(())
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1534,6 +1671,7 @@ pub fn download_batch_cancel(
 
     let mut files_to_download = Vec::with_capacity(relative_paths.len());
     let mut seen = std::collections::HashSet::with_capacity(relative_paths.len());
+    let mut directories_to_create = std::collections::HashSet::new();
 
     if all_files {
         // Fast-path: When caller guarantees paths are files (e.g. syncDown or compare selection),
@@ -1566,9 +1704,16 @@ pub fn download_batch_cancel(
             let rem_path = Path::new(&rem_target);
             if let Ok(stat) = conn.sftp.stat(rem_path) {
                 if stat.is_dir() {
-                    let mut out = Vec::new();
-                    let _ = collect_remote_file_paths(&conn.sftp, rem_path, "", &mut out);
-                    for sub in out {
+                    let tree = collect_download_tree(
+                        rem_path,
+                        &mut |path| conn.sftp.readdir(path),
+                        &is_cancelled,
+                    )?;
+                    directories_to_create.insert(clean_rel.clone());
+                    for sub in tree.directories {
+                        directories_to_create.insert(format!("{}/{}", clean_rel, sub));
+                    }
+                    for (sub, _) in tree.files {
                         let combined_rel = format!("{}/{}", clean_rel, sub);
                         if seen.insert(combined_rel.clone()) {
                             files_to_download.push(combined_rel);
@@ -1583,6 +1728,12 @@ pub fn download_batch_cancel(
         }
     }
 
+    for relative in directories_to_create {
+        if is_cancelled() {
+            return Err(SftpError::Other("Transfer cancelled by user".to_string()));
+        }
+        std::fs::create_dir_all(local_root.join(relative))?;
+    }
     let total = files_to_download.len();
     if total == 0 {
         return Ok(0);
@@ -1592,6 +1743,7 @@ pub fn download_batch_cancel(
     on_progress(&files_to_download[0], 1, total, 0, 0, true);
 
     let mut successful_count = 0;
+    let mut first_error = None;
     for (idx, clean_rel) in files_to_download.iter().enumerate() {
         if is_cancelled() {
             return Err(SftpError::Other("Transfer cancelled by user".to_string()));
@@ -1626,7 +1778,7 @@ pub fn download_batch_cancel(
             }
         };
 
-        match download_file_with_progress_cancel(
+        match download_single_file_with_progress_cancel(
             &conn.sftp,
             &rem_file,
             &local_file,
@@ -1646,12 +1798,18 @@ pub fn download_batch_cancel(
                     return Err(e);
                 }
                 tracing::warn!("Failed to download {}: {}", clean_rel, e);
+                first_error.get_or_insert_with(|| format!("{}: {}", clean_rel, e));
                 let overall_percent = (((idx + 1) as f64 / total as f64) * 100.0).round() as u32;
                 on_progress(clean_rel, idx + 1, total, 100, overall_percent, false);
             }
         }
     }
 
+    if let Some(error) = first_error {
+        return Err(SftpError::Other(format!(
+            "Transfer incomplete: {successful_count}/{total} files succeeded. {error}"
+        )));
+    }
     Ok(successful_count)
 }
 
@@ -1832,4 +1990,95 @@ pub fn write_remote_file(
         ))
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn stat(is_dir: bool, size: u64) -> RemoteStat {
+        RemoteStat {
+            size: Some(size),
+            mtime: None,
+            is_dir,
+            perm: None,
+        }
+    }
+
+    #[test]
+    fn directory_download_keeps_nested_and_empty_folders() {
+        let tree = collect_download_tree(
+            Path::new("/root"),
+            &mut |path| {
+                Ok(
+                    match path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("")
+                    {
+                        "root" => vec![
+                            (PathBuf::from("nested"), stat(true, 0)),
+                            (PathBuf::from("empty"), stat(true, 0)),
+                            (PathBuf::from("root.txt"), stat(false, 10)),
+                            (PathBuf::from("."), stat(true, 0)),
+                            (PathBuf::from(".."), stat(true, 0)),
+                        ],
+                        "nested" => vec![
+                            (PathBuf::from("file.txt"), stat(false, 20)),
+                            (PathBuf::from("empty-child"), stat(true, 0)),
+                        ],
+                        _ => vec![],
+                    },
+                )
+            },
+            &|| false,
+        )
+        .unwrap();
+        let mut directories = tree.directories;
+        directories.sort();
+        assert_eq!(directories, ["empty", "nested", "nested/empty-child"]);
+        let mut files = tree.files;
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                ("nested/file.txt".to_string(), 20),
+                ("root.txt".to_string(), 10)
+            ]
+        );
+    }
+
+    #[test]
+    fn directory_download_does_not_hide_listing_errors() {
+        let result = collect_download_tree(
+            Path::new("/root"),
+            &mut |_| Err(SftpError::Sftp("permission denied".to_string())),
+            &|| false,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn directory_listing_honors_cancellation() {
+        let calls = Cell::new(0);
+        let result = collect_download_tree(
+            Path::new("/root"),
+            &mut |_| {
+                calls.set(calls.get() + 1);
+                Ok(vec![(PathBuf::from("nested"), stat(true, 0))])
+            },
+            &|| calls.get() > 0,
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn empty_remote_directory_is_a_successful_empty_plan() {
+        let tree =
+            collect_download_tree(Path::new("/root"), &mut |_| Ok(vec![]), &|| false).unwrap();
+        assert!(tree.files.is_empty());
+        assert!(tree.directories.is_empty());
+    }
 }

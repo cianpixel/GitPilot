@@ -26,6 +26,8 @@ import * as ipc from "@/lib/ipc";
 import { useIsDark } from "@/app/theme";
 import { useSettingsStore } from "@/app/settings";
 import { useSftpStore } from "./store";
+import { useRepoStore } from "@/features/repos/store";
+import { getSftpLocalEditorPath } from "./editorPaths";
 import { detectLanguage, useEditorStore } from "@/features/editor/store";
 import { notify } from "@/lib/toast";
 import {
@@ -69,6 +71,8 @@ export function SftpDiffViewer({
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
 
   const [loading, setLoading] = useState(true);
+  const loadGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
   const [error, setError] = useState<string | null>(null);
   const [localContent, setLocalContent] = useState<string>("");
   const [remoteContent, setRemoteContent] = useState<string>("");
@@ -135,13 +139,13 @@ export function SftpDiffViewer({
   const prevFile = () => {
     if (!hasPrevFile) return;
     const target = diffFileList[currentIndex - 1];
-    useEditorStore.getState().openDiffTab(target);
+    useEditorStore.getState().openDiffTab(target, localBase);
   };
 
   const nextFile = () => {
     if (!hasNextFile) return;
     const target = diffFileList[currentIndex + 1];
-    useEditorStore.getState().openDiffTab(target);
+    useEditorStore.getState().openDiffTab(target, localBase);
   };
 
   const nextDiff = () => {
@@ -166,10 +170,13 @@ export function SftpDiffViewer({
     if (onEditFile) {
       onEditFile(cleanRel, localContent);
     } else {
-      useEditorStore.getState().closeTab(cleanRel, true);
+      const repoState = useRepoStore.getState();
+      const repoPath = repoState.repos.find((repo) => repo.id === repoState.activeRepoId)?.path ?? "";
+      const editorPath = getSftpLocalEditorPath(repoPath, localBase, cleanRel);
+      useEditorStore.getState().closeTab(`diff:${cleanRel}`, true);
       useEditorStore
         .getState()
-        .openFile(cleanRel, localContent || undefined, false, false, undefined, undefined, false);
+        .openFile(editorPath, localContent || undefined, false, false, undefined, undefined, false);
       useEditorStore.getState().setViewMode("explorer");
     }
   };
@@ -181,6 +188,8 @@ export function SftpDiffViewer({
 
 
   const loadDiffData = useCallback(async () => {
+    if (!mountedRef.current) return;
+    const generation = ++loadGenerationRef.current;
     if (!cleanRel || !activeProfileId || !activeProfile) {
       setLoading(false);
       return;
@@ -236,6 +245,7 @@ export function SftpDiffViewer({
         remText = "";
       }
 
+      if (generation !== loadGenerationRef.current) return;
       setLocalExists(locExists);
       setRemoteExists(remExists);
       setLocalContent(localText);
@@ -246,14 +256,20 @@ export function SftpDiffViewer({
       setRemoteSize(remSz);
       setIsBinaryFile(isBin);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (generation === loadGenerationRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (generation === loadGenerationRef.current) setLoading(false);
     }
   }, [cleanRel, activeProfileId, activeProfile, localBase, isImageFile]);
 
   useEffect(() => {
+    const generationRef = loadGenerationRef;
+    mountedRef.current = true;
     void loadDiffData();
+    return () => {
+      mountedRef.current = false;
+      generationRef.current++;
+    };
   }, [loadDiffData]);
 
   // Handle uploading local to remote and refreshing diff
@@ -261,7 +277,7 @@ export function SftpDiffViewer({
     if (actionBusy || isTransferring) return;
     setActionBusy(true);
     try {
-      await uploadSingle(localBase, cleanRel);
+      if (!(await uploadSingle(localBase, cleanRel))) return;
       onFileSaved?.(cleanRel);
       await loadDiffData();
     } catch (e) {
@@ -276,7 +292,7 @@ export function SftpDiffViewer({
     if (actionBusy || isTransferring) return;
     setActionBusy(true);
     try {
-      await downloadSingle(localBase, cleanRel);
+      if (!(await downloadSingle(localBase, cleanRel))) return;
       onFileSaved?.(cleanRel);
       await loadDiffData();
     } catch (e) {

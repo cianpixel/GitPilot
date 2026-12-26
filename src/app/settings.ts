@@ -51,6 +51,8 @@ interface SettingsState {
   setSftpBadgeStyle: (style: SftpBadgeStyle) => void;
 
   // SFTP Compare Mode
+  sftpRespectGitignore: boolean;
+  setSftpRespectGitignore: (respect: boolean) => void;
   sftpCompareMode: SftpCompareMode;
   setSftpCompareMode: (mode: SftpCompareMode) => void;
   sftpHashIgnoreExtensions: string;
@@ -331,6 +333,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   // SFTP Compare Mode
+  sftpRespectGitignore: localStorage.getItem(STORAGE_KEYS.SFTP_RESPECT_GITIGNORE) !== "false",
+  setSftpRespectGitignore: (respect) => {
+    localStorage.setItem(STORAGE_KEYS.SFTP_RESPECT_GITIGNORE, String(respect));
+    set({ sftpRespectGitignore: respect });
+  },
   sftpCompareMode: readStoredCompareMode(),
   setSftpCompareMode: (mode) => {
     if (mode === get().sftpCompareMode) return;

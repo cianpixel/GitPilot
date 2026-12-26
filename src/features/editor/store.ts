@@ -47,6 +47,9 @@ interface EditorState {
   // Remote SFTP tabs & active path
   remoteOpenTabs: EditorTab[];
   activeRemoteTabPath: string | null;
+  remoteContextKey: string | null;
+  remoteTabsByContext: Record<string, { tabs: EditorTab[]; activePath: string | null }>;
+  setRemoteContext: (key: string | null) => void;
 
   // Folder expansion in Explorer
   expandedFolders: Record<string, boolean>;
@@ -380,6 +383,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeTabPath: null,
   remoteOpenTabs: [],
   activeRemoteTabPath: null,
+  remoteContextKey: null,
+  remoteTabsByContext: {},
+  setRemoteContext: (key) => {
+    if (get().remoteContextKey === key) return;
+    // Capture the latest Monaco draft before parking a profile's tabs.
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("gitpilot:flush-editor-draft"));
+    const state = get();
+    const saved = { ...state.remoteTabsByContext };
+    if (state.remoteContextKey) {
+      saved[state.remoteContextKey] = { tabs: state.remoteOpenTabs, activePath: state.activeRemoteTabPath };
+    }
+    const restored = key ? saved[key] : undefined;
+    set({
+      remoteContextKey: key,
+      remoteTabsByContext: saved,
+      remoteOpenTabs: restored?.tabs ?? [],
+      activeRemoteTabPath: restored?.activePath ?? null,
+    });
+  },
   expandedFolders: {},
 
   pendingReveal: null,

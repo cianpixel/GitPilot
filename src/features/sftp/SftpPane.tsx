@@ -24,7 +24,8 @@ import { useEditorStore } from "@/features/editor/store";
 import { useSftpStore } from "./store";
 import { useTerminalStore } from "@/features/terminal/store";
 import { useSettingsStore } from "@/app/settings";
-import { cn, getEffectiveLocalPath } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { getSftpLocalBase } from "./editorPaths";
 import type { SftpProfile } from "@/lib/ipc";
 import { SftpProfileModal } from "./SftpProfileModal";
 import { SftpCompareTable } from "./SftpCompareTable";
@@ -99,7 +100,7 @@ export function SftpPane() {
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId);
   const effectiveLocalBase = useMemo(() => {
-    return getEffectiveLocalPath(repoPath, activeProfile?.local_path);
+    return getSftpLocalBase(repoPath, activeProfile?.local_path);
   }, [repoPath, activeProfile?.local_path]);
 
   const { stats, totalFiles } = useMemo(() => {

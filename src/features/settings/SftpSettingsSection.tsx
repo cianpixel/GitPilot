@@ -58,6 +58,8 @@ export function SftpSettingsSection() {
   const setSftpBadgeStyle = useSettingsStore((s) => s.setSftpBadgeStyle);
   const sftpCompareMode = useSettingsStore((s) => s.sftpCompareMode);
   const setSftpCompareMode = useSettingsStore((s) => s.setSftpCompareMode);
+  const sftpRespectGitignore = useSettingsStore((s) => s.sftpRespectGitignore);
+  const setSftpRespectGitignore = useSettingsStore((s) => s.setSftpRespectGitignore);
   const sftpHashIgnoreExtensions = useSettingsStore((s) => s.sftpHashIgnoreExtensions);
   const setSftpHashIgnoreExtensions = useSettingsStore((s) => s.setSftpHashIgnoreExtensions);
   const sftpHashIgnoreExtsEnabled = useSettingsStore((s) => s.sftpHashIgnoreExtsEnabled);
@@ -366,6 +368,34 @@ export function SftpSettingsSection() {
               "Configure criteria for detecting changes and timestamp preservation"
             )}
           </p>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-border/60 bg-muted/10">
+          <div>
+            <div id="sftp-gitignore-label" className="text-xs font-medium text-foreground">
+              {t("sftp.respectGitignoreTitle", "Exclude files matched by .gitignore")}
+            </div>
+            <p id="sftp-gitignore-hint" className="text-[11px] text-muted-foreground mt-0.5 max-w-md">
+              {t("sftp.respectGitignoreHint", "Default for new profiles. You can override this setting in Edit SFTP Profile. Matching files are excluded from both sides of Compare Files.")}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-labelledby="sftp-gitignore-label"
+            aria-describedby="sftp-gitignore-hint"
+            aria-checked={sftpRespectGitignore}
+            onClick={() => setSftpRespectGitignore(!sftpRespectGitignore)}
+            className={cn(
+              "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-2 focus-visible:outline-primary",
+              sftpRespectGitignore ? "bg-primary" : "bg-muted-foreground/30"
+            )}
+          >
+            <span className={cn(
+              "pointer-events-none inline-block size-5 rounded-full bg-background shadow-lg transition-transform",
+              sftpRespectGitignore ? "translate-x-5" : "translate-x-0"
+            )} />
+          </button>
         </div>
 
         {/* SFTP Compare Mode */}

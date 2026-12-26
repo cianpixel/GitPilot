@@ -9,6 +9,7 @@ export const STORAGE_KEYS = {
   APP_UPDATE_LAST_CHECK: "gitpilot.updates.lastCheck",
   REPOS_ORDER: "gitpilot.repos.order",
   SFTP_BADGE_STYLE: "gitpilot.sftp.badgeStyle",
+  SFTP_RESPECT_GITIGNORE: "gitpilot.sftp.respectGitignore",
   SFTP_COMPARE_MODE: "gitpilot.sftp.compareMode",
   SFTP_HASH_IGNORE_EXTS: "gitpilot.sftp.hashIgnoreExts",
   SFTP_HASH_IGNORE_EXTS_ENABLED: "gitpilot.sftp.hashIgnoreExtsEnabled",
